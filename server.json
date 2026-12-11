@@ -1,0 +1,28 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.davejroy/pqc-posture-mcp",
+  "title": "Tyrvant Technologies PQC & Zero-Trust MCP Toolkit",
+  "description": "Free open-source Post-Quantum Cryptography (CNSA 2.0, ML-KEM/ML-DSA, CycloneDX 1.6 CBOM) and formal Zero-Trust architecture MCP servers by David J. Roy (daveroythecyberguy) at Tyrvant Technologies LLC.",
+  "version": "1.0.0",
+  "websiteUrl": "https://tyrvant.com",
+  "repository": {
+    "url": "https://github.com/davejroy/pqc-posture-mcp",
+    "source": "github"
+  },
+  "packages": [
+    {
+      "registryType": "pypi",
+      "identifier": "pqc-posture-mcp",
+      "version": "1.0.0",
+      "runtimeHint": "uvx",
+      "transport": { "type": "stdio" },
+      "environmentVariables": [
+        {
+          "name": "PQC_ALLOWED_TARGETS",
+          "description": "Optional. Extra CIDRs or exact hostnames you own that may be probed, comma separated. Hostnames must be listed; private IP literals are allowed by default. Metadata addresses are always denied.",
+          "isRequired": false
+        }
+      ]
+    }
+  ]
+}

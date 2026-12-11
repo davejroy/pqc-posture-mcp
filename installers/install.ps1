@@ -1,0 +1,134 @@
+# Copyright 2026 The pqc-posture-mcp Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# PQC toolkit installer for Windows (PowerShell 5.1 or 7).
+#
+#   irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 | iex
+#
+# Prefer to read it first?  Download it, open it in Notepad, then run:
+#   powershell -ExecutionPolicy Bypass -File .\install-all.ps1
+#
+# What it does (add -DryRun to see the steps without changing anything):
+#   1. Finds uv (a Python tool manager). If missing, installs it from astral.sh unless you pass -NoUvInstall.
+#   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
+#   3. Checks the SHA-512 of the download. If it does not match, it stops.
+#   4. Installs it with `uv tool install` into its own private folder.
+#   5. Runs `pqc-setup install`, which adds it to Claude Desktop and/or Claude Code. It backs up the
+#      config file first and leaves your other servers alone.
+# It does not need administrator rights and sends no data anywhere.
+#
+# Options: -Flavor all|posture|skills  -Client auto|desktop|code|codex|gemini|cursor|print  -Targets "a,b"
+#          -Fips  -FipsStrict  -DryRun  -Uninstall  -NoUvInstall
+
+[CmdletBinding()]
+param(
+  [ValidateSet('all', 'posture', 'skills')] [string]$Flavor = '@FLAVOR@',
+  [ValidateSet('auto', 'desktop', 'code', 'codex', 'gemini', 'cursor', 'print')] [string]$Client = 'auto',
+  [string]$Targets = '',
+  [switch]$Fips,
+  [switch]$FipsStrict,
+  [switch]$DryRun,
+  [switch]$Uninstall,
+  [switch]$NoUvInstall
+)
+
+$ErrorActionPreference = 'Stop'
+$Version = '@VERSION@'
+# An unstamped copy (run straight from the repo) has no flavor or version baked in.
+if ($Version.StartsWith('@')) { $Version = $env:PQC_VERSION }
+if ($Flavor.StartsWith('@')) { $Flavor = 'all' }
+if (-not $Version) { throw 'Stopped: no version set. Use the installer from the GitHub release page (or set PQC_VERSION).' }
+if ($Version -notmatch '^[0-9A-Za-z._-]+$') { throw 'Stopped: version has odd characters.' }
+$Repo = 'davejroy/pqc-posture-mcp'
+$BaseUrl = if ($env:PQC_BASE_URL) { $env:PQC_BASE_URL } else { "https://github.com/$Repo/releases/download/v$Version" }
+if ($BaseUrl -notmatch '^https://' -and $BaseUrl -notmatch '^http://(127\.0\.0\.1|localhost)[:/]') { throw 'Stopped: downloads must use https.' }
+$Wheel = "pqc_posture_mcp-$Version-py3-none-any.whl"
+$Exe = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { '.exe' } else { '' }
+
+function Say($m) { Write-Host $m }
+function Run($exe, [string[]]$a) {
+  if ($DryRun) { Say "  would run: $exe $($a -join ' ')"; return }
+  & $exe @a
+  if ($LASTEXITCODE -ne 0) { throw "Stopped: '$exe' failed with exit code $LASTEXITCODE." }
+}
+function Find-Uv {
+  $c = Get-Command uv -ErrorAction SilentlyContinue
+  if ($c) { return $c.Source }
+  foreach ($p in @("$HOME\.local\bin\uv$Exe", "$HOME\.cargo\bin\uv$Exe")) { if (Test-Path $p) { return $p } }
+  return $null
+}
+
+Say "PQC toolkit installer: flavor=$Flavor version=$Version client=$Client"
+if ($DryRun) { Say 'DRY RUN: nothing will be changed.' }
+
+if ([Environment]::OSVersion.Platform -ne 'Win32NT') { Say 'Note: this installer is for Windows. On macOS or Linux use install.sh.' }
+
+$uv = Find-Uv
+
+if ($Uninstall) {
+  Say 'Removing the PQC entries from Claude and the installed program.'
+  if ($uv) {
+    $bin = (& $uv tool dir --bin).Trim()
+    $setup = Join-Path $bin "pqc-setup$Exe"
+    if (Test-Path $setup) { Run $setup @('uninstall', '--client', $Client) }
+    if (-not $DryRun) { & $uv tool uninstall pqc-posture-mcp } else { Say "  would run: $uv tool uninstall pqc-posture-mcp" }
+  } else { Say 'uv is not installed, so there is nothing of ours to remove.' }
+  Say 'Done.'; return
+}
+
+# 1. uv
+if (-not $uv) {
+  if ($NoUvInstall) { throw 'Stopped: uv is not installed. Install it from https://docs.astral.sh/uv/ and run this again.' }
+  Say 'Step 1: uv is not installed. Installing it from https://astral.sh/uv/install.ps1 (the official installer).'
+  if ($DryRun) { Say '  would run: irm https://astral.sh/uv/install.ps1 | iex'; $uv = 'uv' }
+  else {
+    $tmpuv = Join-Path ([IO.Path]::GetTempPath()) ("uv-install-" + [guid]::NewGuid() + '.ps1')
+    Invoke-WebRequest -UseBasicParsing -Uri 'https://astral.sh/uv/install.ps1' -OutFile $tmpuv
+    & powershell -NoProfile -ExecutionPolicy Bypass -File $tmpuv | Out-Null
+    Remove-Item $tmpuv -Force -ErrorAction SilentlyContinue
+    $uv = Find-Uv
+    if (-not $uv) { throw 'Stopped: uv installed but was not found. Open a new PowerShell window and run this again.' }
+  }
+} else { Say "Step 1: uv found at $uv" }
+
+# 2 + 3. download and verify
+$tmp = Join-Path ([IO.Path]::GetTempPath()) ("pqc-" + [guid]::NewGuid())
+New-Item -ItemType Directory -Path $tmp | Out-Null
+try {
+  Say "Step 2: download $Wheel and SHA512SUMS from $BaseUrl"
+  $wheelPath = Join-Path $tmp $Wheel
+  if ($DryRun) { Say '  would download and verify the SHA-512 of the wheel' }
+  else {
+    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA512SUMS" -OutFile (Join-Path $tmp 'SHA512SUMS')
+    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Wheel" -OutFile $wheelPath
+    $line = Get-Content (Join-Path $tmp 'SHA512SUMS') | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($Wheel) + '$') } | Select-Object -First 1
+    if (-not $line) { throw "Stopped: SHA512SUMS has no entry for $Wheel." }
+    $want = ($line -split '\s+')[0].ToLower()
+    $got = (Get-FileHash -Algorithm SHA512 $wheelPath).Hash.ToLower()
+    if ($want -ne $got) { throw "Stopped: SHA-512 does not match for $Wheel. The download was not installed." }
+    Say "Step 3: SHA-512 verified: $($got.Substring(0, 24))..."
+  }
+
+  # 4. install
+  if ($Fips -or $FipsStrict) {
+    Say 'Step 4: installing with uv using system Python (FIPS 140-3 mode)'
+    Run $uv @('tool', 'install', '--force', '--python-preference', 'only-system', '--python', '>=3.12', $wheelPath)
+  } else {
+    Say 'Step 4: installing with uv (dependencies come from PyPI)'
+    Run $uv @('tool', 'install', '--force', '--python', '>=3.12', $wheelPath)
+  }
+
+  # 5. configure client(s)
+  Say 'Step 5: connecting to your AI client'
+  $bin = if ($DryRun) { '<uv tool bin>' } else { (& $uv tool dir --bin).Trim() }
+  $args2 = @('install', '--flavor', $Flavor, '--client', $Client)
+  if ($Targets) { $args2 += @('--targets', $Targets) }
+  if ($Fips) { $args2 += '--fips' }
+  if ($FipsStrict) { $args2 += '--fips-strict' }
+  Run (Join-Path $bin "pqc-setup$Exe") $args2
+}
+finally { Remove-Item $tmp -Recurse -Force -ErrorAction SilentlyContinue }
+
+Say ''
+Say "Finished. To check it any time:  & '$bin\pqc-setup$Exe' doctor"
+Say 'Bottom line: fully quit and reopen Claude Desktop, then ask it to read the getting-started doc.'

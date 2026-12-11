@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pqc-all": {
+      "command": "pqc-all-mcp",
+      "args": [],
+      "env": {
+        "PQC_ALLOWED_TARGETS": ""
+      }
+    }
+  }
+}

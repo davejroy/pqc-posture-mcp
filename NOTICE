@@ -1,0 +1,11 @@
+pqc-posture-mcp
+Copyright 2026 Tyrvant Technologies LLC (David J. Roy) and Contributors
+
+This product includes software developed by David J. Roy (daveroythecyberguy)
+and Tyrvant Technologies LLC (https://tyrvant.com | https://daveroythecyberguy.com |
+info@tyrvant.com), a Service-Disabled Veteran-Owned Small Business (SDVOSB)
+specializing in Post-Quantum Cryptography, Zero-Trust Architecture, and
+Governed AI Engineering.
+
+Built on FastMCP (https://github.com/PrefectHQ/fastmcp), Apache-2.0.
+CycloneDX CBOM validation uses cyclonedx-python-lib, Apache-2.0.

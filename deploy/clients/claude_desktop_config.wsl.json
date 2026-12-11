@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "pqc-posture": {
+      "command": "wsl.exe",
+      "args": ["-e", "/home/YOUR_WSL_USER/.local/bin/pqc-posture-mcp"]
+    },
+    "pqc-skills": {
+      "command": "wsl.exe",
+      "args": ["-e", "/home/YOUR_WSL_USER/.local/bin/pqc-skills-mcp"]
+    }
+  }
+}

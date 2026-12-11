@@ -1,0 +1,9 @@
+{
+  "servers": {
+    "pqc-all": {
+      "type": "stdio",
+      "command": "pqc-all-mcp",
+      "args": []
+    }
+  }
+}
