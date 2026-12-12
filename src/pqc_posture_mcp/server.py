@@ -799,6 +799,87 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             except (ScopeError, ValueError) as exc:
                 raise ToolError(str(exc)) from exc
 
+    # -------------------------------------------------------- diagnostics
+    @mcp.tool(annotations={**RO, "title": "Self-diagnostic health check"}, tags={"diagnostics"})
+    def pqc_health_check() -> dict:
+        """Read-only, zero-network self-diagnostic of this MCP server environment.
+
+        Reports package version, Python & OpenSSL versions, whether live ML-KEM TLS 1.3
+        handshakes are available locally (PQC-E401 if OpenSSL 3.5+ is absent), FIPS 140-3
+        posture, CBOM data directory health (PQC-E104), and probe allowlist mode. Never
+        reads or returns secrets.
+        """
+        import platform as _platform
+        import ssl as _ssl
+
+        from pqc_mcp_common.errors import error_spec
+        from pqc_mcp_common.fips import fips_status
+        from pqc_posture_mcp.scope import DEFAULT_ALLOWED, DEFAULT_HOSTNAMES, load_scope
+        from pqc_posture_mcp.tls_handshake import pq_handshake_possible
+
+        checks: list[dict] = []
+
+        def _add(cid: str, status: str, detail: str, *, code: str | None = None) -> None:
+            row: dict = {"id": cid, "status": status, "detail": detail}
+            if code:
+                sp = error_spec(code)
+                row["error_code"] = sp.code
+                row["hint"] = sp.hint
+                row["docs"] = f"docs/ERROR-CODES.md#{sp.docs_anchor}"
+            checks.append(row)
+
+        pq_ready = pq_handshake_possible()
+        if pq_ready:
+            _add("openssl_mlkem", "ok", f"live ML-KEM TLS 1.3 handshakes ready ({_ssl.OPENSSL_VERSION})")
+        else:
+            _add("openssl_mlkem", "warn",
+                 f"OpenSSL 3.5+ not detected locally ({_ssl.OPENSSL_VERSION}); offline tools/math/SSH still work",
+                 code="PQC-E401")
+
+        try:
+            db.list_assets()
+            data_ok = True
+            _add("data_dir", "ok", "CBOM store directory is readable and writable")
+        except Exception as exc:  # noqa: BLE001
+            data_ok = False
+            _add("data_dir", "fail", f"CBOM store check failed: {type(exc).__name__}", code="PQC-E104")
+
+        try:
+            sc = load_scope()
+            extra_nets = max(0, len(sc.networks) - len(DEFAULT_ALLOWED))
+            extra_hosts = max(0, len(sc.hostnames) - len(DEFAULT_HOSTNAMES))
+            allowlist_mode = "custom-extended" if (extra_nets or extra_hosts) else "default-private-only"
+            _add("allowlist", "ok",
+                 f"{allowlist_mode} ({len(sc.networks)} CIDRs, {len(sc.hostnames)} hostnames)")
+        except ScopeError as exc:
+            allowlist_mode = "invalid"
+            _add("allowlist", "fail", sanitize_text(str(exc), max_len=160), code="PQC-E202")
+
+        fst = fips_status()
+        if fst["fips_strict"] and not fst["fips_active"]:
+            _add("fips", "fail", "PQC_FIPS_STRICT=1 requested but host FIPS 140-3 is inactive", code="PQC-E402")
+        elif fst["fips_mode_requested"] and not fst["fips_active"]:
+            _add("fips", "warn", "PQC_FIPS_MODE=1 requested but host FIPS 140-3 is inactive", code="PQC-E402")
+        else:
+            _add("fips", "ok", f"fips_active={fst['fips_active']} (requested={fst['fips_mode_requested']})")
+
+        has_fail = any(c["status"] == "fail" for c in checks)
+        has_warn = any(c["status"] == "warn" for c in checks)
+        overall = "error" if has_fail else ("degraded" if has_warn else "ok")
+        return attach_integrity({
+            "status": overall,
+            "version": __version__,
+            "python": _platform.python_version(),
+            "openssl_python": _ssl.OPENSSL_VERSION,
+            "pq_tls_handshake_ready": pq_ready,
+            "data_dir_ok": data_ok,
+            "allowlist_mode": allowlist_mode,
+            "fips_active": fst["fips_active"],
+            "fips_mode_requested": fst["fips_mode_requested"],
+            "checks": checks,
+            "error_codes_doc": "docs/ERROR-CODES.md",
+        })
+
     # -------------------------------------------------------- local checks
     if os.environ.get("PQC_ENABLE_LOCAL_CHECKS") == "1":
         @mcp.tool(annotations={**RO, "title": "Local crypto capability checks"}, tags={"local"})

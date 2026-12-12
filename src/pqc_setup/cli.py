@@ -628,47 +628,135 @@ async def _count(flavor: str) -> tuple[int, int, int]:
         return len(await c.list_tools()), len(await c.list_resources()), len(await c.list_prompts())
 
 
-def cmd_doctor(a: argparse.Namespace) -> int:
-    ok = True
+def collect_doctor_report(*, check_fips: bool = False) -> dict:
+    """Run non-destructive environment & integrity diagnostics. Never leaks secrets."""
+    import ssl
+
+    from pqc_mcp_common.errors import error_spec
+
+    checks: list[dict] = []
+
+    def add(check_id: str, status: str, detail: str, *, error_code: str | None = None) -> None:
+        entry: dict = {"id": check_id, "status": status, "detail": detail}
+        if error_code:
+            spec = error_spec(error_code)
+            entry["error_code"] = spec.code
+            entry["hint"] = spec.hint
+            entry["docs"] = f"docs/ERROR-CODES.md#{spec.docs_anchor}"
+        checks.append(entry)
+
     if sys.version_info < (3, 12):  # noqa: UP036
-        _say(f"FAIL  Python {platform.python_version()} is too old (need 3.12+)")
-        ok = False
+        add("python", "fail", f"Python {platform.python_version()} is too old (need 3.12+)", error_code="PQC-E101")
     else:
-        _say(f"ok    Python {platform.python_version()}")
+        add("python", "ok", f"Python {platform.python_version()}")
+
     for flavor in ("posture", "skills", "all"):
         try:
             t, r, p = asyncio.run(_count(flavor))
-            _say(f"ok    {flavor}: {t} tools, {r} resources, {p} prompts load")
+            add(f"server_{flavor}", "ok", f"{flavor}: {t} tools, {r} resources, {p} prompts load")
         except Exception as exc:  # noqa: BLE001
-            _say(f"FAIL  {flavor}: {type(exc).__name__}: {str(exc)[:200]}")
-            ok = False
+            add(f"server_{flavor}", "fail", f"{flavor}: {type(exc).__name__}: {str(exc)[:200]}", error_code="PQC-E599")
+
     try:
         from pqc_skills_mcp.content import Library
         status = Library().manifest_status
         if status["verified"] is True:
-            _say("ok    skills content files match their SHA-512 manifest")
+            add("skills_manifest", "ok", "skills content files match their SHA-512 manifest")
         else:
-            _say(f"FAIL  skills content does not match its manifest: {status['problems'][:3]}")
-            ok = False
+            add("skills_manifest", "fail",
+                f"skills content does not match its manifest: {status['problems'][:3]}",
+                error_code="PQC-E102")
     except Exception as exc:  # noqa: BLE001
-        _say(f"FAIL  skills content: {str(exc)[:200]}")
-        ok = False
+        add("skills_manifest", "fail", f"skills content: {str(exc)[:200]}", error_code="PQC-E102")
 
-    check_fips = bool(getattr(a, "fips", False)) or os.environ.get("PQC_FIPS_MODE") == "1"
+    # OpenSSL 3.5+ live ML-KEM TLS handshake readiness (WARN only: offline tools & math still work)
+    try:
+        from pqc_posture_mcp.tls_handshake import pq_handshake_possible
+        if pq_handshake_possible():
+            add("openssl_mlkem", "ok",
+                f"live ML-KEM TLS 1.3 handshake capable (Python linked: {ssl.OPENSSL_VERSION})")
+        else:
+            add("openssl_mlkem", "warn",
+                f"OpenSSL 3.5+ not detected (Python linked: {ssl.OPENSSL_VERSION}); "
+                "live ML-KEM TLS handshakes unavailable locally (offline tools/math/SSH still work)",
+                error_code="PQC-E401")
+    except Exception as exc:  # noqa: BLE001
+        add("openssl_mlkem", "warn", f"OpenSSL ML-KEM probe check failed: {type(exc).__name__}", error_code="PQC-E401")
+
+    # Writable & safe CBOM data directory
+    try:
+        from pqc_posture_mcp.store import Store, StoreError
+        st = Store()
+        # Verify we can open and lock without creating any asset
+        st.list_assets()
+        add("data_dir", "ok", f"CBOM data directory ready ({st.dir})")
+    except StoreError as exc:
+        add("data_dir", "fail", f"CBOM data directory unsafe or unwritable: {str(exc)[:200]}", error_code="PQC-E104")
+    except Exception as exc:  # noqa: BLE001
+        add("data_dir", "fail", f"CBOM data directory error: {type(exc).__name__}: {str(exc)[:200]}", error_code="PQC-E104")
+
+    # Target allowlist (PQC_ALLOWED_TARGETS) syntax & summary (no secrets)
+    try:
+        from pqc_posture_mcp.scope import DEFAULT_ALLOWED, DEFAULT_HOSTNAMES, ScopeError, load_scope
+        sc = load_scope()
+        extra_nets = max(0, len(sc.networks) - len(DEFAULT_ALLOWED))
+        extra_hosts = max(0, len(sc.hostnames) - len(DEFAULT_HOSTNAMES))
+        mode = "custom-extended" if (extra_nets or extra_hosts) else "default-private-only"
+        add("allowlist", "ok",
+            f"probe scope active ({mode}: {len(sc.networks)} CIDRs, {len(sc.hostnames)} hostnames)")
+    except ScopeError as exc:
+        add("allowlist", "fail", f"invalid PQC_ALLOWED_TARGETS configuration: {str(exc)[:200]}", error_code="PQC-E202")
+
+    fips_info: dict | None = None
     if check_fips:
         from pqc_mcp_common.fips import fips_status
-        fst = fips_status()
-        _say(f"info  Python OpenSSL: {fst['python_openssl']}")
-        _say(f"info  OS kernel/policy FIPS: {fst['os_kernel_fips']}")
-        _say(f"info  OpenSSL CLI FIPS provider: {fst['openssl_cli_fips_provider']} ({fst['openssl_cli_detail']})")
-        if fst["fips_active"]:
-            _say("ok    FIPS 140-3 posture active on this host")
+        fips_info = fips_status()
+        if fips_info["fips_active"]:
+            add("fips", "ok",
+                f"FIPS 140-3 posture active (os={fips_info['os_kernel_fips']}, "
+                f"openssl_cli={fips_info['openssl_cli_detail']}, python={fips_info['python_openssl']})")
         else:
-            _say("FAIL  FIPS 140-3 is NOT active on this host (see docs/FIPS-140-3-INSTALL.md)")
-            ok = False
+            add("fips", "fail",
+                f"FIPS 140-3 is NOT active on this host (os={fips_info['os_kernel_fips']}, "
+                f"openssl_cli={fips_info['openssl_cli_detail']}, python={fips_info['python_openssl']})",
+                error_code="PQC-E402")
 
-    _say("All good." if ok else "Something failed. Send this output when you ask for help.")
-    return 0 if ok else 1
+    ok = not any(c["status"] == "fail" for c in checks)
+    warnings = sum(1 for c in checks if c["status"] == "warn")
+    return {
+        "version": __version__,
+        "python": platform.python_version(),
+        "openssl_python": ssl.OPENSSL_VERSION,
+        "ok": ok,
+        "warnings": warnings,
+        "checks": checks,
+        "fips": fips_info,
+        "error_codes_doc": "docs/ERROR-CODES.md",
+    }
+
+
+def cmd_doctor(a: argparse.Namespace) -> int:
+    check_fips = bool(getattr(a, "fips", False)) or os.environ.get("PQC_FIPS_MODE") == "1"
+    as_json = bool(getattr(a, "json", False))
+    report = collect_doctor_report(check_fips=check_fips)
+    if as_json:
+        _say(json.dumps(report, indent=2))
+        return 0 if report["ok"] else 1
+
+    tag_map = {"ok": "ok   ", "warn": "WARN ", "fail": "FAIL "}
+    for c in report["checks"]:
+        code = f"[{c['error_code']}] " if c.get("error_code") else ""
+        _say(f"{tag_map[c['status']]} {code}{c['detail']}")
+        if c.get("hint") and c["status"] in ("warn", "fail"):
+            _say(f"      hint: {c['hint']}")
+    if report["ok"]:
+        if report["warnings"]:
+            _say(f"All good ({report['warnings']} warning(s) — see WARN lines above; docs/ERROR-CODES.md).")
+        else:
+            _say("All good.")
+    else:
+        _say("Something failed. Run `pqc-setup doctor --json` and see docs/ERROR-CODES.md when asking for help.")
+    return 0 if report["ok"] else 1
 
 
 def _quote(s: str) -> str:
@@ -707,8 +795,9 @@ def build_parser() -> argparse.ArgumentParser:
     s.add_argument("--config-path")
     s.set_defaults(fn=cmd_status)
 
-    d = sub.add_parser("doctor", help="self-test the install (add --fips to validate host FIPS 140-3)")
+    d = sub.add_parser("doctor", help="self-test the install (add --fips or --json for diagnostics)")
     d.add_argument("--fips", action="store_true", help="require active OS / OpenSSL FIPS 140-3 posture")
+    d.add_argument("--json", action="store_true", help="emit a secret-free JSON diagnostic report")
     d.set_defaults(fn=cmd_doctor)
     return p
 
