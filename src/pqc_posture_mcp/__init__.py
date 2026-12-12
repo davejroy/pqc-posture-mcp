@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 """pqc-posture-mcp: post-quantum posture probes, config lint, reference profile and CBOM."""
 
-__version__ = "1.1.0"
+__version__ = "1.1.1"

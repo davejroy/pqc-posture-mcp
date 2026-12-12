@@ -418,22 +418,23 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
     def pqc_probe_tls(
         host: HOST,
         authorized_to_scan: AUTHORIZED = False,
-        port: Annotated[int, Field(ge=1, le=65535)] = 443,
-        sni: Annotated[str, Field(max_length=253, description="SNI to send; defaults to the hostname")] | None = None,
-        starttls: Annotated[Literal["none", "postgres"], Field(description="postgres = send SSLRequest first (port 5432)")] = "none",
-        groups: Annotated[list[Annotated[str, Field(max_length=64)]], Field(max_length=16, description=f"Groups to test, strongest first. Default: strongest-first order. Valid: {', '.join(GROUPS)}")] | None = None,
+        port: Annotated[int, Field(ge=1, le=65535, description="TCP port to probe (default 443; use 5432 with starttls='postgres')")] = 443,
+        sni: Annotated[str | None, Field(max_length=253, description="TLS SNI hostname to send; defaults to host when host is not an IP literal")] = None,
+        starttls: Annotated[Literal["none", "postgres"], Field(description="Use 'postgres' to send PostgreSQL SSLRequest before TLS handshake (port 5432); otherwise 'none'")] = "none",
+        groups: Annotated[list[Annotated[str, Field(max_length=64)]] | None, Field(max_length=16, description=f"TLS 1.3 key-exchange groups to test, strongest first. Valid: {', '.join(GROUPS)}")] = None,
         timeout_s: TIMEOUT = 5.0,
     ) -> dict:
-        """Grade a TLS endpoint's post-quantum key exchange after a completed handshake.
+        """Probe a single TLS 1.3 endpoint and grade its verified post-quantum key exchange.
 
-        A group is credited only when a TLS stack verifies ServerHello, the key share and
-        Finished. HelloRetryRequest alone is recorded as advertised_unverified and is never
-        grade S. Captures the server certificate chain (signature algorithm, key type/size).
-        PQ groups need Python 3.15+ (ssl.SSLContext.set_groups) or the OpenSSL 3.5 CLI
-        (`openssl s_client -groups`, one group per probe). Classical TLS 1.3 groups
-        (x25519, secp384r1, …) use OpenSSL 3.0+ s_client when set_groups is missing.
-        timeout_s is per group; the overall deadline is timeout_s × (groups + 1).
-        Requires authorized_to_scan=true.
+        Use this for one TLS or PostgreSQL STARTTLS endpoint when you do not need to persist a
+        CBOM record. Use pqc_probe_many for multi-host sweeps, pqc_cbom_record_probe to probe and
+        save to CBOM in one step, or pqc_probe_tls_versions to enumerate SSL/TLS 1.0-1.3 versions.
+
+        Credits a group only after a real stack verifies ServerHello, key share, and Finished
+        (PQ groups require Python 3.15+ or OpenSSL 3.5 CLI). Captures leaf certificate metadata
+        and records probe history. Requires authorized_to_scan=true and an allowlisted target;
+        raises ToolError on scope or authorization violations. Returns grade (S/H1024/H768/HX/C/FAIL),
+        accepted_groups, cert_label, gap block, legend, and SHA-512 integrity envelope.
         """
         try:
             _require_authorized(authorized_to_scan)
@@ -445,17 +446,18 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @mcp.tool(annotations={**RO_NET, "title": "Probe SSH key exchange"}, tags={"probe", "ssh"}, timeout=30)
     def pqc_probe_ssh(host: HOST, authorized_to_scan: AUTHORIZED = False,
-                      port: Annotated[int, Field(ge=1, le=65535)] = 22,
+                      port: Annotated[int, Field(ge=1, le=65535, description="SSH TCP port to probe (default 22)")] = 22,
                       timeout_s: TIMEOUT = 5.0) -> dict:
-        """Grade an SSH server from its KEXINIT; S only if a key exchange completed.
+        """Probe a single SSH server's KEXINIT and grade its post-quantum key exchange.
 
-        Advertised names are allow-listed and wrapped as untrusted. Grade S is never awarded
-        from a self-declared name (kex_verification=advertised_unverified). Optional OpenSSH
-        negotiation is off unless PQC_SSH_NEGOTIATE=1; even then `negotiated` is only set
-        when a local TCP relay observes the client's own unencrypted SSH_MSG_NEWKEYS after
-        the server's KEX reply (ssh stderr is not a proof). Each advertised PQ KEX is tried.
-        PQC_SSH_NEGOTIATE_TIMEOUT (default 5s) caps the ssh child.
-        Requires authorized_to_scan=true.
+        Use this for one SSH endpoint without writing a CBOM asset; use pqc_probe_many for
+        multi-target sweeps or pqc_cbom_record_probe to probe and persist to the CBOM store.
+
+        Allow-lists and nonce-fences advertised algorithm names. Awards grade S only when real
+        negotiation (PQC_SSH_NEGOTIATE=1) observes SSH_MSG_NEWKEYS on the wire. Requires
+        authorized_to_scan=true and an allowlisted target; raises ToolError on scope or timeout
+        failures. Returns grade, kex_verification, wrapped KEX/host-key/cipher lists, gap block
+        (including exception E-04 for OpenSSH), and SHA-512 integrity envelope.
         """
         try:
             _require_authorized(authorized_to_scan)
@@ -471,7 +473,17 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         authorized_to_scan: AUTHORIZED = False,
         timeout_s: TIMEOUT = 4.0,
     ) -> dict:
-        """Probe up to 32 endpoints in parallel and return a graded summary plus per-target errors."""
+        """Probe up to 32 TLS, SSH, or PostgreSQL endpoints in parallel and aggregate gap posture.
+
+        Use this for multi-host sweeps and before calling pqc_gap_report(source='last_run').
+        Use pqc_probe_tls or pqc_probe_ssh for a single endpoint, or pqc_cbom_record_probe to
+        store assets in the CBOM.
+
+        Requires authorized_to_scan=true; per-target network or scope errors are captured inline
+        as grade FAIL with a PQC-E### error_code instead of aborting the batch. Saves results as
+        last_run and appends probe history. Returns count, grades, per-target results, gap_summary
+        (fix_order, blocked_by_ecosystem, fail_breakdown), legend_markdown, and integrity digest.
+        """
         try:
             _require_authorized(authorized_to_scan)
             check_batch(targets)
@@ -533,24 +545,37 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         })
 
     @mcp.tool(annotations={**RO, "title": "Probe history"}, tags={"probe"})
-    def pqc_probe_history(limit: Annotated[int, Field(ge=1, le=200)] = 20,
-                          target: Annotated[str, Field(max_length=260, description="host:port filter")] | None = None) -> dict:
-        """Recent probe results (newest first), for baselines and before/after comparisons."""
+    def pqc_probe_history(
+        limit: Annotated[int, Field(ge=1, le=200, description="Maximum number of recent probe records to return (default 20, max 200)")] = 20,
+        target: Annotated[str | None, Field(max_length=260, description="Optional exact 'host:port' filter to inspect one endpoint's timeline; omit for all targets")] = None,
+    ) -> dict:
+        """Retrieve stored probe history entries (newest first) for baselines and before/after checks.
+
+        Use this to inspect past probe runs without sending network traffic. Use pqc_drift_watch
+        for statistical downgrade detection over history, or pqc_cbom_list for current CBOM assets.
+
+        Read-only; returns {"count": int, "items": list[dict]} (empty list if no matching history).
+        """
         items = db.history(limit, target)
         return {"count": len(items), "items": items}
 
     # --------------------------------------------------------------- lint
     @mcp.tool(annotations={**RO, "title": "Lint a crypto config"}, tags={"lint"})
     def pqc_lint_config(
-        kind: Annotated[Literal["openssl", "traefik", "postgres", "sshd", "swanctl", "wireguard"], Field(description="Config type")],
-        text: Annotated[str, Field(max_length=100_000, description="Config text with keys and secrets REDACTED")],
+        kind: Annotated[Literal["openssl", "traefik", "postgres", "sshd", "swanctl", "wireguard"], Field(description="Configuration format to parse: openssl, traefik, postgres, sshd, swanctl, or wireguard")],
+        text: Annotated[str, Field(max_length=100_000, description="Config text with private keys, PSKs, and passwords REDACTED")],
         profile: PROFILE = "S",
-        role: Annotated[Literal["m2m", "ui", "site", "roadwarrior"], Field(description="m2m = machine-to-machine, ui = human browser, site = site-to-site")] = "m2m",
+        role: Annotated[Literal["m2m", "ui", "site", "roadwarrior"], Field(description="Deployment role: m2m (machine-to-machine), ui (browser-facing), site (site-to-site VPN), or roadwarrior")] = "m2m",
     ) -> dict:
-        """Check a config snippet against the reference profile. Pure parsing: nothing runs.
+        """Analyze a redacted service configuration statically against Profile S (CNSA 2.0) or T.
 
-        Returns grade, pass/fail verdict and findings (rule, severity, message, fix). If secret
-        material is detected it is never echoed; the result says to redact and rotate.
+        Use this for offline config review (including IPsec swanctl and WireGuard, which are not
+        probed over TCP). Use pqc_probe_tls, pqc_probe_ssh, or pqc_probe_ike to verify live servers,
+        or pqc_scan_code to scan application source code.
+
+        Zero network and zero code execution. If secret material is detected, it is never echoed
+        and findings instruct rotation. Raises ToolError on invalid kind/profile. Returns grade,
+        compliant flag, findings (rule, severity, message, fix), and gap block.
         """
         try:
             return lint.lint_config(kind, text, profile=profile, role=role)
@@ -559,9 +584,19 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     # ---------------------------------------------------------- standards
     @mcp.tool(annotations={**RO, "title": "Reference crypto profile"}, tags={"standards"})
-    def pqc_get_profile(profile: PROFILE = "S",
-                               function: Annotated[str, Field(max_length=40, description="e.g. tls, ipsec, ssh, signatures, hash, pki, tokens")] | None = None) -> dict:
-        """Required algorithms and allowed exception fallbacks per function for profile S or T (overridable with PQC_PROFILE_FILE)."""
+    def pqc_get_profile(
+        profile: PROFILE = "S",
+        function: Annotated[str | None, Field(max_length=40, description="Optional crypto function filter (e.g. tls, ipsec, ssh, signatures, symmetric, hash, pki, tokens); omit for all rows")] = None,
+    ) -> dict:
+        """Retrieve required post-quantum algorithms and exception rules for Profile S or T.
+
+        Use this to look up baseline policy targets (overridable via PQC_PROFILE_FILE). Use
+        pqc_search_facts for dated standards citations, or pqc_list_exceptions / pqc_get_exception
+        for detailed compensating controls and exit triggers.
+
+        Raises ToolError if function does not match a known profile row. Returns profile, checked
+        date, and matching requirement rows.
+        """
         rows = standards.PROFILE_STANDARD[profile]
         if function:
             rows = [r for r in rows if r["function"] == function.lower()]
@@ -571,13 +606,18 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @mcp.tool(annotations={**RO, "title": "Search verified facts"}, tags={"standards"})
     def pqc_search_facts(
-        query: Annotated[str, Field(min_length=2, max_length=200, description="Keywords, e.g. 'cnsa 2030 dates' or 'openssh mlkem'")],
-        topic: Annotated[Literal["nist", "cnsa2", "policy", "threat", "ietf", "product"] | None, Field(description="Optional topic filter")] = None,
-        limit: Annotated[int, Field(ge=1, le=25)] = 8,
+        query: Annotated[str, Field(min_length=2, max_length=200, description="Search keywords, e.g. 'cnsa 2030 dates' or 'openssh mlkem'")],
+        topic: Annotated[Literal["nist", "cnsa2", "policy", "threat", "ietf", "product"] | None, Field(description="Optional category filter: nist, cnsa2, policy, threat, ietf, or product")] = None,
+        limit: Annotated[int, Field(ge=1, le=25, description="Maximum number of matching fact records to return (default 8, max 25)")] = 8,
     ) -> dict:
-        """Keyword search over the verified PQC fact register (status VP/VS, source, checked date).
+        """Search the dated, primary-verified PQC fact register and blocked-claims list by keyword.
 
-        Also returns blocked claims that match, so they are not repeated as fact.
+        Use this to verify CNSA 2.0 timelines, NIST standards, or vendor PQC support before quoting
+        facts. Use pqc_facts_freshness to check for stale entries, or pqc_get_profile for target
+        policy requirements.
+
+        Read-only; returns checked date, count, matching facts (with VP/VS verification status and
+        source URL), and up to 5 matching blocked_claims so debunked claims are not repeated.
         """
         hits = standards.search_facts(query, topic=topic, limit=limit)
         terms = query.lower().split()
@@ -586,12 +626,26 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @mcp.tool(annotations={**RO, "title": "List exceptions"}, tags={"standards"})
     def pqc_list_exceptions() -> dict:
-        """The exception register (example defaults E-01 to E-14, or your PQC_PROFILE_FILE) with compensating control and exit trigger."""
+        """List all documented PQC policy exceptions (E-01 to E-15 or PQC_PROFILE_FILE overrides).
+
+        Use this to browse the full exception register when you do not know a specific exception ID.
+        Use pqc_get_exception when you already have an ID such as E-04.
+
+        Read-only; returns {"exceptions": list[dict]} where each entry includes id, exception
+        scope, compensating control, revisit/exit trigger, and owner/close_by fields.
+        """
         return {"exceptions": standards.EXCEPTIONS}
 
     @mcp.tool(annotations={**RO, "title": "Get one exception"}, tags={"standards"})
-    def pqc_get_exception(exception_id: Annotated[str, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="e.g. E-04")]) -> dict:
-        """One exception from the register by id."""
+    def pqc_get_exception(exception_id: Annotated[str, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Exact exception identifier from the register, e.g. 'E-04'")]) -> dict:
+        """Fetch a single PQC policy exception by its exact ID (including compensating control and exit trigger).
+
+        Use this when a gap block or assessment cites a specific exception ID (e.g. E-04 for
+        OpenSSH). Use pqc_list_exceptions to browse all available exception IDs first.
+
+        Read-only; raises ToolError listing valid IDs if exception_id is not found. Returns the
+        matching exception dict (id, exception, control, trigger, owner, close_by).
+        """
         hit = next((e for e in standards.EXCEPTIONS if e["id"] == exception_id), None)
         if hit is None:
             raise ToolError(f"{exception_id} not found; ids: {', '.join(e['id'] for e in standards.EXCEPTIONS)}")
@@ -599,15 +653,21 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @mcp.tool(annotations={**RO, "title": "Gap report (markdown)"}, tags={"report"})
     def pqc_gap_report(
-        source: Annotated[Literal["last_run", "history", "results"], Field(description="last_run = the latest pqc_probe_many; history = newest probe per target; results = the results you pass in")] = "last_run",
-        results: Annotated[list[dict], Field(max_length=200, description="For source=results: probe results (host, port, protocol, grade, errors, accepted_groups, server_id)")] | None = None,
-        profile: Annotated[Literal["S", "T"], Field(description="Profile to report against; default T")] = "T",
-        title: Annotated[str | None, Field(max_length=120)] = None,
-        include_sources: Annotated[bool, Field(description="Include the sources table")] = True,
+        source: Annotated[Literal["last_run", "history", "results"], Field(description="Data source: 'last_run' (latest pqc_probe_many), 'history' (newest probe per target), or 'results' (explicit list)")] = "last_run",
+        results: Annotated[list[dict] | None, Field(max_length=200, description="Required when source='results': list of probe/lint result dicts (host, port, protocol, grade, errors, accepted_groups, server_id)")] = None,
+        profile: Annotated[Literal["S", "T"], Field(description="Target compliance profile: 'T' (transition, default) or 'S' (strict CNSA 2.0)")] = "T",
+        title: Annotated[str | None, Field(max_length=120, description="Optional custom markdown report heading (default standard PQC & Zero-Trust Posture Report title)")] = None,
+        include_sources: Annotated[bool, Field(description="Include Section 10 verified source URLs table (default true)")] = True,
     ) -> dict:
-        """Render the full 11-section gap report as markdown: legend, results by grade, gap per grade,
-        FAIL breakdown, fix order, exceptions, timeline, not covered, sources, limits and bottom line.
-        Read-only. Show the markdown to the user as is."""
+        """Render an 11-section executive and engineering PQC gap report in markdown.
+
+        Use this after pqc_probe_many or against stored probe history to produce a complete
+        remediation report with grade scorecard, FAIL breakdown, fix order, CNSA 2.0 playbook,
+        and exceptions. Use pqc_evidence_pack to map stored CBOM assets to OMB M-26-15 / EO 14412.
+
+        Read-only; raises ToolError if the selected source has no results or an unknown grade.
+        Returns {"markdown": str, "summary": dict} — display the markdown directly to the user.
+        """
         run_at = None
         if source == "results":
             if not results:
@@ -650,28 +710,37 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @mcp.tool(annotations={**WRITE, "title": "Add or update a CBOM asset"}, tags={"cbom", "write"}, auth=write_auth)
     def pqc_cbom_add_asset(
-        name: Annotated[str, Field(min_length=2, max_length=120, description="e.g. 'Reverse proxy m2m TLS'")],
-        asset_type: Annotated[Literal["protocol", "algorithm", "certificate", "related-crypto-material"], Field()],
-        location: Annotated[str | None, Field(max_length=200, description="display label (host:port or free text; identity is the embedded IP if exactly one is present)")] = None,
-        address: Annotated[str | None, Field(max_length=200, description="optional IP/hostname identity; overrides free-text parsing; must agree with host and with any IP in location; an IP override always wins when location has no IP; a dotted FQDN hostname in location must agree with a hostname override; not DNS-resolved")] = None,
-        host: Annotated[str | None, Field(max_length=200, description="alias of address; rejected if it disagrees with address")] = None,
-        protocol: Annotated[Literal["tls", "ssh", "ipsec", "ike", "wireguard", "other"] | None, Field()] = None,
-        version: Annotated[str | None, Field(max_length=20)] = None,
-        algorithms: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=64, description="Names such as ML-KEM-1024, SecP384r1MLKEM1024, ML-DSA-87, AES-256-GCM, SHA-512, x25519, aes256gcm16")] | None = None,
-        cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]], Field(max_length=64, description="e.g. TLS_AES_256_GCM_SHA384")] | None = None,
-        grade: Annotated[str, Field(max_length=12, description="S, H1024, H768, HX, CPSK, C or FAIL")] | None = None,
-        exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$")] = None,
-        owner: Annotated[str | None, Field(max_length=80)] = None,
-        notes: Annotated[str | None, Field(max_length=1000)] = None,
-        subject: Annotated[str, Field(max_length=256, description="certificate subject DN")] | None = None,
-        issuer: Annotated[str, Field(max_length=256, description="certificate issuer DN")] | None = None,
-        not_after: Annotated[str, Field(max_length=40, description="certificate expiry, ISO 8601")] | None = None,
-        sha512_fingerprint: Annotated[str, Field(max_length=260, description="openssl x509 -noout -fingerprint -sha512 (public, not a secret)")] | None = None,
-        material_type: Annotated[Literal["private-key", "public-key", "secret-key", "key", "shared-secret", "token", "credential", "password", "other"] | None, Field(description="for related-crypto-material: what it is. NEVER the value")] = None,
-        size_bits: Annotated[int | None, Field(ge=1, le=65536)] = None,
-        storage: Annotated[str | None, Field(max_length=120, description="where it is kept, e.g. 'secrets manager' or 'HSM'")] = None,
+        name: Annotated[str, Field(min_length=2, max_length=120, description="Human-readable asset name, e.g. 'Reverse proxy m2m TLS'")],
+        asset_type: Annotated[Literal["protocol", "algorithm", "certificate", "related-crypto-material"], Field(description="CycloneDX crypto asset category: protocol, algorithm, certificate, or related-crypto-material")],
+        location: Annotated[str | None, Field(max_length=200, description="Display label (host:port or free text; identity uses embedded IP if exactly one is present)")] = None,
+        address: Annotated[str | None, Field(max_length=200, description="Optional canonical IP or hostname identity overriding free-text parsing (not DNS-resolved)")] = None,
+        host: Annotated[str | None, Field(max_length=200, description="Alias of address; rejected with ToolError if it disagrees with address")] = None,
+        protocol: Annotated[Literal["tls", "ssh", "ipsec", "ike", "wireguard", "other"] | None, Field(description="Optional transport protocol: tls, ssh, ipsec, ike, wireguard, or other")] = None,
+        version: Annotated[str | None, Field(max_length=20, description="Optional protocol or component version string, e.g. '1.3' or '2.0'")] = None,
+        algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Algorithm names such as ML-KEM-1024, SecP384r1MLKEM1024, ML-DSA-87, AES-256-GCM, SHA-512")] = None,
+        cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Optional cipher suite names, e.g. TLS_AES_256_GCM_SHA384")] = None,
+        grade: Annotated[str | None, Field(max_length=12, description="Optional posture grade: S, H1024, H768, HX, CPSK, C, or FAIL")] = None,
+        exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Optional registered exception ID covering this asset, e.g. 'E-04'")] = None,
+        owner: Annotated[str | None, Field(max_length=80, description="Optional responsible team or individual owner name")] = None,
+        notes: Annotated[str | None, Field(max_length=1000, description="Optional engineering notes (never include secrets or private keys)")] = None,
+        subject: Annotated[str | None, Field(max_length=256, description="Optional certificate subject DN (for certificate assets)")] = None,
+        issuer: Annotated[str | None, Field(max_length=256, description="Optional certificate issuer DN (for certificate assets)")] = None,
+        not_after: Annotated[str | None, Field(max_length=40, description="Optional certificate expiry timestamp in ISO 8601 format")] = None,
+        sha512_fingerprint: Annotated[str | None, Field(max_length=260, description="Optional public certificate SHA-512 fingerprint (not a secret)")] = None,
+        material_type: Annotated[Literal["private-key", "public-key", "secret-key", "key", "shared-secret", "token", "credential", "password", "other"] | None, Field(description="Category for related-crypto-material assets (metadata only, NEVER secret values)")] = None,
+        size_bits: Annotated[int | None, Field(ge=1, le=65536, description="Optional cryptographic key or digest size in bits (1-65536)")] = None,
+        storage: Annotated[str | None, Field(max_length=120, description="Optional key storage location description, e.g. 'HSM' or 'KMS'")] = None,
     ) -> dict:
-        """Record a cryptographic asset (no key material, ever). Same name + location updates it."""
+        """Create or update a manual cryptographic asset record in the local CBOM store.
+
+        Use this for offline, code-scan, certificate, or key-metadata inventory entries (never
+        paste key values). Use pqc_cbom_record_probe to probe a live endpoint and record it
+        automatically, or pqc_cbom_remove_asset to delete an entry.
+
+        Idempotent upsert by name + location (updates existing match in place; preserves monotonic
+        high-water marks). Requires pqc:write scope over HTTP; raises ToolError on invalid grade,
+        unknown exception_id, bad fingerprint, or conflicting identity. Returns the saved asset dict.
+        """
         try:
             fp = cbom.validate_fingerprint(sha512_fingerprint)
         except ValueError as exc:
@@ -691,16 +760,26 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
     @mcp.tool(annotations={**WRITE, "openWorldHint": True, "title": "Probe and record in CBOM"}, tags={"cbom", "probe", "write"}, auth=write_auth, timeout=90)
     def pqc_cbom_record_probe(
         host: HOST,
-        port: Annotated[int, Field(ge=1, le=65535)],
-        protocol: Annotated[Literal["tls", "ssh", "postgres"], Field()],
+        port: Annotated[int, Field(ge=1, le=65535, description="TCP port to probe (e.g. 443 for TLS, 22 for SSH, 5432 for PostgreSQL)")],
+        protocol: Annotated[Literal["tls", "ssh", "postgres"], Field(description="Protocol to probe: 'tls', 'ssh', or 'postgres' (STARTTLS)")],
         authorized_to_scan: AUTHORIZED = False,
-        name: Annotated[str | None, Field(max_length=120, description="Asset name; default '<protocol> <host>:<port>'")] = None,
-        sni: Annotated[str, Field(max_length=253)] | None = None,
-        owner: Annotated[str | None, Field(max_length=80)] = None,
-        exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$")] = None,
+        name: Annotated[str | None, Field(max_length=120, description="Optional CBOM asset name; defaults to '<protocol> <host>:<port>'")] = None,
+        sni: Annotated[str | None, Field(max_length=253, description="Optional TLS SNI hostname (defaults to host for non-IP TLS targets)")] = None,
+        owner: Annotated[str | None, Field(max_length=80, description="Optional responsible team or individual owner name")] = None,
+        exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Optional registered exception ID such as 'E-04'")] = None,
         timeout_s: TIMEOUT = 5.0,
     ) -> dict:
-        """Probe an endpoint and store the result as a CBOM protocol asset (updates on re-run)."""
+        """Probe a live endpoint and upsert the verified result into the local CBOM store.
+
+        Use this when you want to scan and persist a protocol asset in one step (re-running
+        updates the existing asset and flags any grade or certificate backslide). Use
+        pqc_probe_tls or pqc_probe_ssh for read-only checks without CBOM writes, or
+        pqc_cbom_add_asset for manual offline entries.
+
+        Requires authorized_to_scan=true, an allowlisted target, and pqc:write scope over HTTP;
+        raises ToolError on scope, authorization, or validation failures. Returns {"asset": dict,
+        "probe": dict} with the saved CBOM record and probe summary.
+        """
         try:
             _require_authorized(authorized_to_scan)
             if protocol == "ssh":
@@ -743,17 +822,35 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         return {"asset": db.upsert_asset(asset), "probe": _summary(r)}
 
     @mcp.tool(annotations={**RO, "title": "List CBOM assets"}, tags={"cbom"})
-    def pqc_cbom_list(grade: Annotated[str, Field(max_length=12, description="filter by grade")] | None = None) -> dict:
-        """Stored CBOM assets with grade, location, exception, and high-water acks."""
+    def pqc_cbom_list(
+        grade: Annotated[str | None, Field(max_length=12, description="Optional exact grade filter (S, H1024, H768, HX, CPSK, C, or FAIL); omit to return all stored assets")] = None,
+    ) -> dict:
+        """List cryptographic assets stored in the local CBOM, ordered worst-grade first.
+
+        Use this to inspect current CBOM inventory, find asset IDs before pqc_cbom_remove_asset,
+        or review monotonic high-water marks. Use pqc_cbom_export to generate a CycloneDX 1.6 BOM,
+        pqc_cbom_diversity to score algorithm monoculture, or pqc_probe_history for raw scan logs.
+
+        Read-only; returns {"count": int, "assets": list[dict], "high_water": dict}.
+        """
         rank = lint.GRADE_RANK
         items = [a for a in db.list_assets() if not grade or a.get("grade") == grade]
         items.sort(key=lambda a: -rank.get(a.get("grade", ""), -1))
         return {"count": len(items), "assets": items, "high_water": db.high_water()}
 
     @mcp.tool(annotations={**RO, "title": "Export CBOM (CycloneDX 1.6)"}, tags={"cbom"})
-    def pqc_cbom_export(system_name: Annotated[str, Field(max_length=80)] = "my-environment") -> dict:
-        """CycloneDX 1.6 CBOM of all stored assets, schema-validated, with a SHA-512 digest
-        of its canonical JSON (store the digest next to the exported file)."""
+    def pqc_cbom_export(
+        system_name: Annotated[str, Field(max_length=80, description="System or environment label placed in CycloneDX metadata.component.name (default 'my-environment')")] = "my-environment",
+    ) -> dict:
+        """Export all stored CBOM assets as a schema-validated CycloneDX 1.6 JSON BOM.
+
+        Use this to generate a compliance-ready CBOM artifact with SHA-512 integrity digest. Use
+        pqc_cbom_list to inspect assets interactively, pqc_cbom_diversity for assumption-entropy
+        scoring, or pqc_evidence_pack for an OMB M-26-15 / EO 14412 compliance narrative.
+
+        Read-only; returns {"valid": bool, "validation": str, "sha512": str, "bom": dict}. Store
+        the canonical SHA-512 digest alongside the exported JSON file.
+        """
         bom = cbom.build_bom(db.list_assets(), system_name, high_water=db.high_water())
         ok, detail = cbom.validate_bom(bom)
         return {"valid": ok, "validation": detail, "sha512": cbom.sha512_of(bom), "bom": bom}
@@ -761,8 +858,18 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
     @mcp.tool(annotations={"readOnlyHint": False, "destructiveHint": True, "idempotentHint": True,
                            "openWorldHint": False, "title": "Remove a CBOM asset"},
               tags={"cbom", "write"}, auth=write_auth)
-    def pqc_cbom_remove_asset(asset_id: Annotated[str, Field(min_length=8, max_length=64)]) -> dict:
-        """Delete one asset from the local CBOM store by id (from pqc_cbom_list)."""
+    def pqc_cbom_remove_asset(
+        asset_id: Annotated[str, Field(min_length=8, max_length=64, description="Exact asset id string obtained from pqc_cbom_list")],
+    ) -> dict:
+        """Delete a single asset from the local CBOM store by its exact asset_id.
+
+        Use this to remove decommissioned or duplicate CBOM entries (monotonic high-water
+        tombstones are retained for anti-backslide auditing). Call pqc_cbom_list first to locate
+        the target asset_id.
+
+        Requires pqc:write scope over HTTP; raises ToolError if asset_id does not exist. Returns
+        {"removed": asset_id}.
+        """
         if not db.remove_asset(asset_id):
             raise ToolError(f"asset {asset_id} not found; use pqc_cbom_list")
         return {"removed": asset_id}
@@ -802,12 +909,15 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
     # -------------------------------------------------------- diagnostics
     @mcp.tool(annotations={**RO, "title": "Self-diagnostic health check"}, tags={"diagnostics"})
     def pqc_health_check() -> dict:
-        """Read-only, zero-network self-diagnostic of this MCP server environment.
+        """Diagnose this MCP server's local environment without sending network traffic.
 
-        Reports package version, Python & OpenSSL versions, whether live ML-KEM TLS 1.3
-        handshakes are available locally (PQC-E401 if OpenSSL 3.5+ is absent), FIPS 140-3
-        posture, CBOM data directory health (PQC-E104), and probe allowlist mode. Never
-        reads or returns secrets.
+        Use this first when a TLS ML-KEM probe fails, CBOM writes fail, or you want to verify
+        OpenSSL 3.5+, FIPS 140-3, data-directory permissions, or PQC_ALLOWED_TARGETS scope in
+        chat. Use pqc_facts_freshness to check standards staleness instead.
+
+        Read-only and secret-free; returns status ('ok'|'degraded'|'error'), version, python,
+        openssl_python, pq_tls_handshake_ready, data_dir_ok, allowlist_mode, fips_active, checks
+        (with PQC-E### error_code and remediation hints), error_codes_doc, and integrity digest.
         """
         import platform as _platform
         import ssl as _ssl

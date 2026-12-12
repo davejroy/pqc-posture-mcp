@@ -25,7 +25,7 @@ from pqc_posture_mcp.server import create_server as create_posture
 from pqc_skills_mcp.server import create_server as create_skills
 
 INSTRUCTIONS = """\
-Two toolsets in one server (Tyrvant Technologies pqc-posture-mcp v1.1.0).
+Two toolsets in one server (Tyrvant Technologies pqc-posture-mcp v1.1.1).
 
 1. Posture & Mathematical Engine tools (pqc_*, zt_*): grade TLS/SSH/IKEv2 endpoints
    for post-quantum key exchange, verify X.509 cert chains & FIPS 140-3 CMVP modules,

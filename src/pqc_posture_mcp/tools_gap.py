@@ -54,15 +54,22 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
 
     @mcp.tool(annotations={**RO_NET, "title": "Inspect certificates"}, tags={"probe", "pki"}, timeout=30)
     def pqc_inspect_certs(
-        host: Annotated[str | None, Field(description="Endpoint to fetch the chain from (in scope only)", max_length=253)] = None,
-        port: Annotated[int, Field(ge=1, le=65535)] = 443,
-        sni: Annotated[str | None, Field(max_length=253)] = None,
-        pem: Annotated[str | None, Field(description="Or paste PEM certificates (public only, max 10)", max_length=MAX_PEM)] = None,
+        host: Annotated[str | None, Field(description="Allowlisted endpoint hostname or IP to fetch the live X.509 chain from (mutually exclusive with pem)", max_length=253)] = None,
+        port: Annotated[int, Field(ge=1, le=65535, description="TCP port to connect to when host is supplied (default 443)")] = 443,
+        sni: Annotated[str | None, Field(max_length=253, description="Optional TLS SNI hostname when probing host; defaults to host if non-IP")] = None,
+        pem: Annotated[str | None, Field(description="Public X.509 PEM certificate chain to inspect offline (max 10 certs; private keys refused; mutually exclusive with host)", max_length=MAX_PEM)] = None,
         authorized_to_scan: AUTHORIZED = False,
         timeout: TIMEOUT = 5.0,
     ) -> dict:
-        """Classify each certificate's signature and key (ML-DSA, SLH-DSA, LMS/XMSS, RSA, ECDSA...) and grade the
-        chain PQ-CNSA2 / PQ / MIXED / CLASSICAL. Give host (requires authorized_to_scan=true) OR pem (offline)."""
+        """Classify X.509 certificate chains for post-quantum vs. classical signature and key OIDs.
+
+        Use this for certificate/PKI inspection (ML-DSA, SLH-DSA, LMS/XMSS, RSA, ECDSA) either
+        offline via pem or live via host. Use pqc_probe_tls to grade TLS 1.3 key exchange instead.
+
+        Supply exactly one of host (requires authorized_to_scan=true) or pem (zero network); raises
+        ToolError if both/neither are passed or if private-key PEM headers are present. Returns
+        chain grade (PQ-CNSA2/PQ/MIXED/CLASSICAL), per-cert OID/expiry details, and integrity digest.
+        """
         if bool(host) == bool(pem):
             raise ToolError("give exactly one of host or pem")
         try:
@@ -80,15 +87,22 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
     def pqc_probe_tls_versions(
         host: HOST,
         authorized_to_scan: AUTHORIZED = False,
-        port: Annotated[int, Field(ge=1, le=65535)] = 443,
-        sni: Annotated[str | None, Field(max_length=253)] = None,
-        starttls: Literal["none", "postgres"] = "none",
-        audience: Annotated[Literal["government", "general"], Field(description="government applies SP 800-52r2 strictly")] = "government",
-        enumerate_suites: bool = True,
+        port: Annotated[int, Field(ge=1, le=65535, description="TCP port to probe (default 443; use 5432 with starttls='postgres')")] = 443,
+        sni: Annotated[str | None, Field(max_length=253, description="Optional TLS SNI hostname; defaults to host if non-IP")] = None,
+        starttls: Annotated[Literal["none", "postgres"], Field(description="Use 'postgres' for PostgreSQL STARTTLS on port 5432; otherwise 'none'")] = "none",
+        audience: Annotated[Literal["government", "general"], Field(description="Policy baseline: 'government' enforces NIST SP 800-52r2 strictly; 'general' relaxes federal-only checks")] = "government",
+        enumerate_suites: Annotated[bool, Field(description="When true (default), also enumerate accepted TLS 1.2 cipher suites against SP 800-52r2")] = True,
         timeout: TIMEOUT = 5.0,
     ) -> dict:
-        """Which of SSL 3.0 / TLS 1.0 / 1.1 / 1.2 / 1.3 the endpoint accepts, and its TLS 1.2 suites against
-        NIST SP 800-52r2. Read-only ClientHellos; up to ~45 connections. Requires authorized_to_scan=true."""
+        """Enumerate accepted SSL 3.0 / TLS 1.0–1.3 protocol versions and TLS 1.2 cipher suites.
+
+        Use this to audit legacy protocol downgrade exposure against NIST SP 800-52r2 and EO 14306
+        or diagnose TLS 1.2-only endpoints. Use pqc_probe_tls to test TLS 1.3 ML-KEM groups.
+
+        Sends read-only ClientHellos (up to ~45 connections); requires authorized_to_scan=true and
+        an allowlisted target, raising ToolError otherwise. Returns accepted/rejected protocol
+        versions, TLS 1.2 suite compliance findings, fact_ids, and SHA-512 integrity envelope.
+        """
         _require_authorized(authorized_to_scan)
         addr, addrs = _target(host, port)
         try:
@@ -103,13 +117,19 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
 
     @mcp.tool(annotations={**RO, "title": "Scan code for crypto use"}, tags={"code", "inventory"}, timeout=60)
     def pqc_scan_code(
-        files: Annotated[list[dict] | None, Field(max_length=codescan.MAX_FILES, description="[{path, content}] source files and manifests (max 500 files / 2 MB)")] = None,
-        directory: Annotated[str | None, Field(description="Server-side directory, only under PQC_CODE_SCAN_ROOTS", max_length=1024)] = None,
-        include_pqc_ready: bool = True,
+        files: Annotated[list[dict] | None, Field(max_length=codescan.MAX_FILES, description="Inline source/manifest list [{path, content}] (max 500 files / 2 MB; mutually exclusive with directory)")] = None,
+        directory: Annotated[str | None, Field(description="Server-side directory path under operator-configured PQC_CODE_SCAN_ROOTS (mutually exclusive with files)", max_length=1024)] = None,
+        include_pqc_ready: Annotated[bool, Field(description="Include informational hits for PQC-ready algorithms/libraries such as ML-KEM or ML-DSA (default true)")] = True,
     ) -> dict:
-        """Find quantum-vulnerable crypto (RSA, ECC, DH, classical JWT), weak primitives (MD5, SHA-1, DES, RC4,
-        ECB), PQC-ready use (ML-KEM, ML-DSA, SLH-DSA) and algorithms hard-coded in source. Returns CBOM
-        candidates for pqc_cbom_add_asset. Lines that look like secrets are never echoed."""
+        """Scan application source code and manifests statically for cryptographic primitives and PQC readiness.
+
+        Use this for SAST/SCA crypto discovery in repositories before adding assets with
+        pqc_cbom_add_asset. Use pqc_lint_config for server config files (nginx, sshd, swanctl, etc.).
+
+        Zero network; pass exactly one of files or directory (raises ToolError otherwise). Lines
+        containing private keys or secrets are never echoed. Returns files_scanned, summary counts,
+        findings, crypto dependencies, CBOM candidates, and secret_warning if keys were spotted.
+        """
         if bool(files) == bool(directory):
             raise ToolError("give exactly one of files or directory")
         try:
@@ -128,12 +148,20 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
 
     @mcp.tool(annotations={**RO_NET, "title": "Check a FIPS 140-3 certificate for PQC"}, tags={"standards", "cmvp"}, timeout=20)
     def pqc_cmvp_lookup(
-        certificate: Annotated[int, Field(ge=1, le=99999, description="CMVP certificate number, e.g. 5586")],
-        needed: Annotated[list[Literal["ML-KEM", "ML-DSA", "SLH-DSA", "LMS", "XMSS"]] | None, Field(max_length=5, description="Algorithms you need covered")] = None,
-        live: Annotated[bool, Field(description="Read the NIST page if not in the register (operator must set PQC_ENABLE_CMVP_LOOKUP=1)")] = False,
+        certificate: Annotated[int, Field(ge=1, le=99999, description="NIST FIPS 140-3 CMVP certificate number, e.g. 5586")],
+        needed: Annotated[list[Literal["ML-KEM", "ML-DSA", "SLH-DSA", "LMS", "XMSS"]] | None, Field(max_length=5, description="Optional list of required PQC algorithms to verify coverage against")] = None,
+        live: Annotated[bool, Field(description="When true, fetch NIST csrc.nist.gov if certificate is not in the offline register (requires PQC_ENABLE_CMVP_LOOKUP=1)")] = False,
     ) -> dict:
-        """Does a FIPS 140-3 module certificate list the PQC algorithms you rely on? Offline register first;
-        optional live read of the NIST CMVP page."""
+        """Verify whether a FIPS 140-3 CMVP module certificate covers required post-quantum algorithms.
+
+        Use this to validate vendor FIPS 140-3 claims for procurement or OMB M-26-15 compliance.
+        Use pqc_search_facts for broader policy/standards lookups or pqc_health_check to check the
+        local host's FIPS posture.
+
+        Checks the offline curated CMVP register first; raises ToolError if live lookup is blocked
+        or the certificate is unavailable. Returns module metadata, validated PQC algorithms, and
+        coverage verdict for needed algorithms.
+        """
         try:
             return cmvp.check_certificate(certificate, needed=list(needed) if needed else None, live=live)
         except cmvp.CmvpError as exc:
@@ -143,11 +171,19 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
     def pqc_probe_ike(
         host: HOST,
         authorized_to_scan: AUTHORIZED = False,
-        port: Annotated[Literal[500, 4500], Field(description="500, or 4500 for NAT-T")] = 500,
-        timeout: Annotated[float, Field(ge=0.5, le=10)] = 3.0,
+        port: Annotated[Literal[500, 4500], Field(description="IKEv2 UDP port: 500 (default) or 4500 (NAT-T)")] = 500,
+        timeout: Annotated[float, Field(ge=0.5, le=10, description="Per-exchange UDP response timeout in seconds (default 3.0)")] = 3.0,
     ) -> dict:
-        """Grade an IPsec gateway: does IKEv2 accept ML-KEM-1024 / 768 / 512 as an RFC 9370 additional key
-        exchange? Sends IKE_SA_INIT only (no IKE_AUTH, no tunnel, no credentials). Requires authorized_to_scan=true."""
+        """Probe a live IPsec IKEv2 gateway for RFC 9370 ADDKE1 ML-KEM-1024/768/512 support.
+
+        Use this for live UDP 500/4500 IPsec gateways; use pqc_lint_config(kind='swanctl') to
+        audit strongSwan config files offline.
+
+        Sends read-only IKE_SA_INIT packets only (no IKE_AUTH, no tunnel, no credentials).
+        Requires authorized_to_scan=true and an allowlisted target; raises ToolError on scope or
+        socket failures. Returns grade, accepted ML-KEM groups, plain explanation, fact_ids, and
+        SHA-512 integrity envelope.
+        """
         _require_authorized(authorized_to_scan)
         addr, addrs = _target(host, port)
         try:
@@ -163,37 +199,67 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
 
     @mcp.tool(annotations={**RO, "title": "Check KMS/HSM crypto agility"}, tags={"kms", "agility"})
     def pqc_check_kms_agility(
-        keys: Annotated[list[dict], Field(description="Key METADATA records, e.g. {id, key_spec, usage, created, rotation, backing}. Never key material.", max_length=2000)],
-        max_age_days: Annotated[int, Field(ge=30, le=3650)] = 365,
-        hsm_required: bool = False,
+        keys: Annotated[list[dict], Field(description="Key METADATA records [{id, key_spec, usage, created, rotation, backing}] (e.g. AWS KMS DescribeKey). Never pass key material.", max_length=2000)],
+        max_age_days: Annotated[int, Field(ge=30, le=3650, description="Maximum allowed key age in days before flagging rotation debt (default 365)")] = 365,
+        hsm_required: Annotated[bool, Field(description="When true, flag non-HSM software-backed keys as findings (default false)")] = False,
     ) -> dict:
-        """Check a KMS/HSM key inventory against M-26-15 App. A Sec. 5 (ECC and PQC keys, native PQC) and CNSA 2.0.
-        Works with AWS KMS ListKeys/DescribeKey output or any similar export. Refuses anything that looks like a key."""
+        """Evaluate KMS or HSM key metadata inventories for PQC readiness and crypto agility.
+
+        Use this to audit cloud KMS / HSM key metadata exports against OMB M-26-15 App. A Sec. 5
+        and CNSA 2.0. Use pqc_inspect_certs for X.509 certificates or pqc_cbom_add_asset to store
+        key-material metadata in the CBOM.
+
+        Zero network; refuses any record containing raw key material with ToolError. Returns
+        summary metrics, PQC/ECC readiness classification, rotation/HSM findings, and fixes.
+        """
         try:
             return kms_agility.check(keys, max_age_days=max_age_days, hsm_required=hsm_required, today=standards._today())
         except kms_agility.KmsAgilityError as exc:
             raise ToolError(str(exc)) from exc
 
     @mcp.tool(annotations={**RO, "title": "Facts freshness alarm"}, tags={"standards"})
-    def pqc_facts_freshness(max_age_days: Annotated[int | None, Field(ge=1, le=3650)] = None) -> dict:
-        """Which facts in the register are older than the freshness window (default 60 days, PQC_FACT_MAX_AGE_DAYS)
-        or unverified. Re-check stale facts before you quote them in anything you hand to a customer."""
+    def pqc_facts_freshness(
+        max_age_days: Annotated[int | None, Field(ge=1, le=3650, description="Optional freshness threshold in days; defaults to PQC_FACT_MAX_AGE_DAYS or 60 days")] = None,
+    ) -> dict:
+        """Check whether any entries in the PQC fact register are stale or unverified.
+
+        Use this before citing standards or product timelines in customer-facing reports. Use
+        pqc_search_facts to read fact details, or pqc_health_check for host environment diagnostics.
+
+        Read-only; returns fresh/stale counts, threshold_days, and any stale or unverified fact IDs.
+        """
         return standards.facts_freshness(max_age_days=max_age_days)
 
     @mcp.tool(annotations={**RO, "title": "Zero trust PQC touchpoints"}, tags={"standards", "zero-trust"})
-    def pqc_zt_touchpoints(pillar: Annotated[Literal[PILLARS] | None, Field(description="Filter by pillar")] = None) -> dict:  # type: ignore[valid-type]
-        """Where PQC must land in a zero trust architecture (M-26-15 App. A Sec. 7), with the tool that gives evidence for each."""
+    def pqc_zt_touchpoints(
+        pillar: Annotated[Literal[PILLARS] | None, Field(description="Optional Zero-Trust pillar filter (e.g. network, identity, devices, applications, data); omit for all touchpoints")] = None,  # type: ignore[valid-type]
+    ) -> dict:
+        """Map Zero-Trust architecture pillars to OMB M-26-15 PQC touchpoints and evidence tools.
+
+        Use this to discover which MCP tools prove each Zero-Trust PQC control (ZTPQ-*) before
+        building an evidence pack with pqc_evidence_pack.
+
+        Read-only; returns {"touchpoints": list[dict]} with touchpoint IDs, requirements, and
+        recommended evidence-gathering tools.
+        """
         return {"touchpoints": touchpoints(pillar)}
 
     @mcp.tool(annotations={**RO, "title": "Evidence pack"}, tags={"report"})
     def pqc_evidence_pack(
-        system_name: Annotated[str, Field(max_length=80)] = "my-environment",
-        extra_findings: Annotated[list[dict] | None, Field(description="[{requirement, summary, status: evidence|gap}] from other tools", max_length=200)] = None,
+        system_name: Annotated[str, Field(max_length=80, description="System or boundary name embedded in the evidence pack header (default 'my-environment')")] = "my-environment",
+        extra_findings: Annotated[list[dict] | None, Field(description="Optional supplemental findings [{requirement, summary, status: evidence|gap}] from other tools", max_length=200)] = None,
         zt_statuses: Annotated[dict[str, Literal["met", "partial", "not_met", "not_applicable", "unknown"]] | None,
-                               Field(description="Touchpoint id -> status, e.g. {'ZTPQ-NW-1': 'partial'}")] = None,
+                               Field(description="Optional map of Zero-Trust touchpoint ID to status, e.g. {'ZTPQ-NW-1': 'partial'}")] = None,
     ) -> dict:
-        """Map what the CBOM and probes show to OMB M-26-15, EO 14412, EO 14306 and M-22-09. Markdown + JSON with a
-        SHA-512 digest. Engineering evidence, not a compliance attestation."""
+        """Compile stored CBOM assets and findings into an OMB M-26-15 / EO 14412 evidence pack.
+
+        Use this for federal/enterprise compliance mapping across M-26-15, EO 14412, EO 14306,
+        and M-22-09. Use pqc_gap_report for an endpoint-by-endpoint remediation report or
+        pqc_cbom_export for a raw CycloneDX 1.6 BOM.
+
+        Read-only; raises ToolError on invalid input shapes. Returns structured JSON plus rendered
+        markdown and a SHA-512 integrity digest (engineering evidence, not a formal attestation).
+        """
         try:
             return evidence_pack.build(db.list_assets(), system_name=system_name,
                                        extra_findings=extra_findings, zt_statuses=zt_statuses)

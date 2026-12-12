@@ -2,6 +2,14 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## 1.1.1 (2026-12-12) — Glama TDQS Grade A Tool Definitions & 100% Parameter Schema Coverage ([#18](https://github.com/davejroy/pqc-posture-mcp/pull/18))
+
+- **100% MCP Tool Definition Quality (`TDQS`) Upgrade across all 32 `pqc-posture-mcp` tools:** Rewrote tool docstrings in `server.py`, `tools_gap.py`, and `tools_math.py` with action-verb framing, explicit *"When to use vs. sibling tools"* agent routing, return-value shapes, authorization/overwrite/failure behavior consistent with `readOnlyHint`/`idempotentHint` annotations, and `Field(description=...)` on 100% of tool parameters.
+- **Automated TDQS Regression Gate:** Added `tests/test_diagnostics.py::test_posture_tools_have_full_tdqs_parameter_descriptions` ensuring zero undocumented parameters or terse descriptions can ever be introduced in future PRs, and codified the Day-0 TDQS standard in `.agents/rules/tyrvant-security-and-privacy.md`.
+- Updated `tests/snapshots/tool_surface.sha512.json` to pin the upgraded tool surface.
+
+---
+
 ## 1.1.0 (2026-12-12) — Enterprise Diagnostics, Error Catalog & Layered CI Security ([#16](https://github.com/davejroy/pqc-posture-mcp/pull/16))
 
 ### Enterprise Error Codes & Self-Diagnostics
