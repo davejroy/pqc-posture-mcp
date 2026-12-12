@@ -1,0 +1,10 @@
+# Scoped Trivy exceptions for CI-only build images (never deployed as runtime containers).
+misconfigurations:
+  - id: DS-0002
+    paths:
+      - .clusterfuzzlite/Dockerfile
+    statement: "OSS-Fuzz / ClusterFuzzLite base-builder-python is a CI-only build container that writes compiled fuzzers to /out as root; runtime containers (Dockerfile, deploy/fips/Dockerfile.fips) enforce non-root USER."
+  - id: AVD-DS-0002
+    paths:
+      - .clusterfuzzlite/Dockerfile
+    statement: "OSS-Fuzz / ClusterFuzzLite base-builder-python is a CI-only build container that writes compiled fuzzers to /out as root; runtime containers (Dockerfile, deploy/fips/Dockerfile.fips) enforce non-root USER."
