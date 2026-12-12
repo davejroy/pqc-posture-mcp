@@ -171,6 +171,18 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
 ### Additional Verified Cybersecurity, Zero-Trust & Critical Infrastructure Credentials
 
 <p align="center">
+  <img src="docs/assets/badges/ibm-compliance-sysadmin.jpg" alt="IBM Cybersecurity Compliance Framework &amp; System Administration" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-network-db-vuln.jpg" alt="IBM Network Security &amp; Database Vulnerabilities" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-roles-os-security.jpg" alt="IBM Cybersecurity Roles, Processes &amp; Operating System Security" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-tools-cyber-attacks.jpg" alt="IBM Introduction to Cybersecurity Tools &amp; Cyber Attacks" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-cybersecurity-fundamentals.png" alt="IBM SkillsBuild Cybersecurity Fundamentals" height="80"/>
+</p>
+
+<p align="center">
   <img src="docs/assets/badges/opswat-icip.png" alt="OPSWAT ICIP — Introduction to Critical Infrastructure Protection" height="80"/>
   &nbsp;&nbsp;
   <img src="docs/assets/badges/illumio-partner.png" alt="Illumio Partner Pre-Sales Technical Professional Certified" height="80"/>
@@ -182,18 +194,6 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
   <img src="docs/assets/badges/nozomi-tech-sales.png" alt="Nozomi Networks Technical Sales Professional Certified" height="80"/>
   &nbsp;&nbsp;
   <img src="docs/assets/badges/api-security-workshop.png" alt="Certified API Security Workshop" height="80"/>
-</p>
-
-<p align="center">
-  <img src="docs/assets/badges/ibm-compliance-sysadmin.jpg" alt="IBM Cybersecurity Compliance Framework &amp; System Administration" height="80"/>
-  &nbsp;&nbsp;
-  <img src="docs/assets/badges/ibm-network-db-vuln.jpg" alt="IBM Network Security &amp; Database Vulnerabilities" height="80"/>
-  &nbsp;&nbsp;
-  <img src="docs/assets/badges/ibm-roles-os-security.jpg" alt="IBM Cybersecurity Roles, Processes &amp; Operating System Security" height="80"/>
-  &nbsp;&nbsp;
-  <img src="docs/assets/badges/ibm-tools-cyber-attacks.jpg" alt="IBM Introduction to Cybersecurity Tools &amp; Cyber Attacks" height="80"/>
-  &nbsp;&nbsp;
-  <img src="docs/assets/badges/ibm-cybersecurity-fundamentals.png" alt="IBM SkillsBuild Cybersecurity Fundamentals" height="80"/>
 </p>
 
 **Tyrvant Technologies LLC** ([tyrvant.com](https://tyrvant.com)) is a Texas-based, **Veteran-Owned Small Business** and **Certified Texas VetHUB** founded by **David J. Roy, CISSP (`daveroythecyberguy`)** specializing in:
