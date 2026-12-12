@@ -23,6 +23,7 @@
 <p align="center">
   <a href="https://www.bestpractices.dev/projects/18029"><img src="https://www.bestpractices.dev/projects/18029/badge" alt="OpenSSF Best Practices"/></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp"><img src="https://api.scorecard.dev/projects/github.com/davejroy/pqc-posture-mcp/badge" alt="OpenSSF Scorecard"/></a>
+  <a href="https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp"><img src="https://img.shields.io/badge/🤗_Live_Demo-Hugging_Face_Space-C9A227?labelColor=0B1F3A&style=flat" alt="Try Live Interactive Demo on Hugging Face"/></a>
   <a href="https://pypi.org/project/pqc-posture-mcp/"><img src="https://img.shields.io/pypi/v/pqc-posture-mcp?color=0B1F3A&labelColor=C9A227&style=flat" alt="PyPI"/></a>
   <a href="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml"><img src="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F6B4F.svg" alt="License: Apache-2.0"/></a>
@@ -45,6 +46,8 @@ Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventor
 ---
 
 ## Quick Install (Pick Your LLM & Platform)
+
+> **Try It Live in Your Browser (Zero Install):** Launch our interactive **[Tyrvant PQC & Zero-Trust Demo on Hugging Face Spaces](https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp)** to test formal Zero-Trust firewall proofs, Mosca/Weibull CNSA 2.0 migration planning, offline config linting, and X.509 PQC certificate inspection right in your browser.
 
 ### Option 1: Install via `uv` from PyPI + Auto-Configure Your AI Client *(recommended)*
 ```bash
