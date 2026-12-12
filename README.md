@@ -200,6 +200,19 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
 
 Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP integration? Reach out at **[info@tyrvant.com](mailto:info@tyrvant.com)**, visit **[tyrvant.com](https://tyrvant.com)**, **[daveroythecyberguy.com](https://daveroythecyberguy.com)**, or **[aicyberpro.net](https://aicyberpro.net)**, or open a discussion in this repository.
 
+## Official Packages, Registries & Verification
+
+| Platform | Purpose | Verified Link |
+|---|---|---|
+| **PyPI** | Official Python package (`uv tool install pqc-posture-mcp`) | [pypi.org/project/pqc-posture-mcp](https://pypi.org/project/pqc-posture-mcp/) |
+| **GHCR Container** | Signed & SLSA-attested Docker image | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
+| **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |
+| **Hugging Face Space** | Live zero-install browser interactive demo | [huggingface.co/spaces/kilroyisalive/pqc-posture-mcp](https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp) |
+| **OpenSSF Best Practices** | 100% Passing Badge (67/67 criteria, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |
+| **OpenSSF Scorecard** | Automated continuous supply-chain security score | [scorecard.dev (davejroy/pqc-posture-mcp)](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
+| **Glama MCP Directory** | Approved MCP directory listing & container inspection | [glama.ai/mcp/servers/@davejroy/pqc-posture-mcp](https://glama.ai/mcp/servers/@davejroy/pqc-posture-mcp) |
+| **MCP.so Directory** | Community MCP server catalog listing | [mcp.so/servers/pqc-posture-mcp](https://mcp.so/servers/pqc-posture-mcp) |
+
 ## License & Enterprise Support
 
 `pqc-posture-mcp` is **100% free and open source under the [Apache-2.0 License](LICENSE)** (see [`NOTICE`](NOTICE)) — free for commercial, enterprise, federal, state, and local government use with zero per-seat or commercial-use licensing fees. Built on [FastMCP](https://github.com/PrefectHQ/fastmcp).
