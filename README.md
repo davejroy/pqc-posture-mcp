@@ -22,6 +22,7 @@
 
 <p align="center">
   <a href="https://www.bestpractices.dev/projects/18029"><img src="https://www.bestpractices.dev/projects/18029/badge" alt="OpenSSF Best Practices"/></a>
+  <a href="https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp"><img src="https://api.scorecard.dev/projects/github.com/davejroy/pqc-posture-mcp/badge" alt="OpenSSF Scorecard"/></a>
   <a href="https://pypi.org/project/pqc-posture-mcp/"><img src="https://img.shields.io/pypi/v/pqc-posture-mcp?color=0B1F3A&labelColor=C9A227&style=flat" alt="PyPI"/></a>
   <a href="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml"><img src="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F6B4F.svg" alt="License: Apache-2.0"/></a>
@@ -45,9 +46,9 @@ Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventor
 
 ## Quick Install (Pick Your LLM & Platform)
 
-### Option 1: Install via `uv` + Auto-Configure Your AI Client *(works immediately)*
+### Option 1: Install via `uv` from PyPI + Auto-Configure Your AI Client *(recommended)*
 ```bash
-uv tool install git+https://github.com/davejroy/pqc-posture-mcp
+uv tool install pqc-posture-mcp
 
 # Auto-detect and configure Claude Desktop, Claude Code, Codex CLI, Gemini CLI & Cursor:
 pqc-setup install

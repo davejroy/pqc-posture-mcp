@@ -45,8 +45,9 @@ def test_installers_stamp(tmp_path):
         ps = (tmp_path / f"install-{fl}.ps1").read_text()
         assert f'FLAVOR="{fl}"' in sh and f'VERSION="{v}"' in sh
         assert f"$Flavor = '{fl}'" in ps and f"$Version = '{v}'" in ps
-        assert 'attestation verify "$TMP/$WHEEL" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml"' in sh
-        assert 'attestation verify $wheelPath --repo $Repo --signer-workflow "$Repo/.github/workflows/release.yml"' in ps
+        assert 'attestation verify "$TMP/$WHEEL" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION"' in sh
+        assert 'attestation verify $wheelPath --repo $Repo --signer-workflow "$Repo/.github/workflows/release.yml" --source-ref "refs/tags/v$Version"' in ps
+        assert '--require-attestation' in sh and '-RequireAttestation' in ps
         assert "@FLAVOR@" not in sh + ps and "@VERSION@" not in sh + ps
         assert b"\r\n" in (tmp_path / f"install-{fl}.ps1").read_bytes()
         assert b"\r" not in (tmp_path / f"install-{fl}.sh").read_bytes()
