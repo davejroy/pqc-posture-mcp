@@ -1,0 +1,27 @@
+# Tyrvant Technologies LLC — Repository Security, Privacy & Quality Rules
+
+> Public-safe repository guardrails enforced for every contributor and AI coding agent working in `pqc-posture-mcp`.
+
+## 1. Zero-Leak Public Privacy Gate
+- **Never commit secrets, credentials, or private infrastructure details** into source code, tests, docs, configs, or screenshots:
+  - No private keys (`BEGIN ... PRIVATE KEY`), bearer tokens, API keys, or personal email addresses. Use `info@tyrvant.com` for public contact or RFC 2606 domains (`example.com`, `example.org`, `example.net`) in fixtures.
+  - No live internal network inventories, non-documentation CGNAT/Tailscale/VPN host IPs, or real internal hostnames. Always use RFC 5737 documentation ranges (`192.0.2.0/24`, `198.51.100.0/24`, `203.0.113.0/24`) and `.example` / `.internal` hostnames.
+- **Automated Enforcement:** Run `uv run --extra test pytest tests/test_privacy_hygiene.py` before every push and PR.
+
+## 2. Branding & Credential Accuracy
+- **Organization / Author:** `Tyrvant Technologies LLC` (`https://tyrvant.com`), Founder `David J. Roy, CISSP`.
+- **Business Designation:** `Veteran-Owned Small Business · Certified Texas VetHUB`. Do not claim unverified federal certifications (e.g., `SDVOSB`) unless explicitly authorized by the maintainer.
+- **Visual Consistency:** Keep custom crests/badges in Tyrvant Navy & Gold and ensure dark-mode legibility on GitHub.
+
+## 3. Supply-Chain & OpenSSF Scorecard Integrity
+- **Every GitHub Action** MUST be pinned to a full 40-character commit SHA (`uses: owner/repo@<sha> # vX.Y.Z`).
+- **Every Docker base image** MUST be pinned to an immutable digest (`image:tag@sha256:...`).
+- **Every CI security/build Python tool** MUST be hash-locked (`pip install --require-hashes --no-deps -r requirements/<tool>.txt`) and tracked in `.github/dependabot.yml`.
+- **Least privilege:** Keep top-level workflow `permissions: read-all` and `persist-credentials: false` on checkout steps.
+- **No unpinned Node/npm CLI wrappers** in CI or release workflows when a pure-Python helper exists.
+- **All changes to `main`** must flow through a pull request with every required CI, SAST, SCA, workflow-hardening (`zizmor`), secret-scan (`gitleaks`), and fuzzing (`cflite`) gate passing.
+
+## 4. Defense-in-Depth & Multi-Model Review
+- Encourage independent multi-model security review before minor/major releases (e.g., Antigravity, Copilot, Claude, Codex).
+- Verify every finding empirically with tests rather than blindly accepting or rejecting automated suggestions.
+- Whenever adding or modifying MCP tools, update `tests/snapshots/tool_surface.sha512.json` intentionally and document any new error codes in `docs/ERROR-CODES.md`.

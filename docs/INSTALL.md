@@ -4,8 +4,8 @@ Three flavors, any major AI client (**Claude Code, OpenAI Codex CLI, Google Gemi
 
 ## 1. Pick Your Flavor
 
-- **`all`** *(default, 46 tools)*: Probes, CBOM, compliance evidence packs, 7 Zero-Trust/PQC math solvers, and assessment skills.
-- **`posture`** *(31 tools)*: Live probes, linters, CBOM, compliance & math solvers only (smaller context footprint).
+- **`all`** *(default, 47 tools)*: Probes, CBOM, compliance evidence packs, 7 Zero-Trust/PQC math solvers, self-diagnostics, and assessment skills.
+- **`posture`** *(32 tools)*: Live probes, linters, CBOM, compliance, math solvers & self-diagnostics only (smaller context footprint).
 - **`skills`** *(11 tools)*: Offline Zero-Trust & PQC assessment skills, checks, docs, and templates only. **Zero network access.**
 
 ## 2. Install Methods
@@ -52,12 +52,14 @@ PowerShell:
 (Get-FileHash -Algorithm SHA512 .\file).Hash
 ```
 
-Verify your installed servers and SHA-512 skills manifest:
+Verify your installed servers, OpenSSL 3.5+ ML-KEM readiness, CBOM data directory, and SHA-512 skills manifest:
 ```bash
-pqc-setup doctor          # Standard self-test
+pqc-setup doctor          # Standard self-test (with PQC-E### diagnostics)
+pqc-setup doctor --json   # Secret-free JSON diagnostic report for support
 pqc-setup doctor --fips   # Self-test + host OS/OpenSSL FIPS 140-3 verification
 pqc-setup status          # Show configured clients and FIPS posture
 ```
+You can also ask your AI client to run **`pqc_health_check`** directly in chat. See [ERROR-CODES.md](ERROR-CODES.md) for the full `PQC-E100`–`PQC-E599` reference.
 
 ## 5. Uninstall
 

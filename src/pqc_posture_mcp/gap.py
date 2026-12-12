@@ -13,6 +13,7 @@ from __future__ import annotations
 from datetime import UTC, datetime
 
 from pqc_mcp_common.brand import brand, markdown_footer, markdown_intro_callout
+from pqc_mcp_common.errors import error_code_for_fail_reason
 from pqc_posture_mcp import standards as st
 
 GRADE_ORDER = list(st.GRADE_LEGEND)  # best to worst
@@ -91,8 +92,13 @@ def classify_fail(errors: list[str] | None, accepted_groups: list[str] | None = 
         reason = "no_tls13_groups"
     else:
         reason = "unknown"
-    return {"fail_reason": reason, "title": FAIL_TITLES[reason], "next_step": FAIL_NEXT[reason],
-            "raw_error": "; ".join(errors)[:300]}
+    return {
+        "fail_reason": reason,
+        "error_code": error_code_for_fail_reason(reason),
+        "title": FAIL_TITLES[reason],
+        "next_step": FAIL_NEXT[reason],
+        "raw_error": "; ".join(errors)[:300],
+    }
 
 
 def _row(profile: str, service: str) -> dict | None:
@@ -159,6 +165,7 @@ def build_gap(r: dict) -> dict:
     if grade == "FAIL":
         diag = classify_fail(r.get("errors"), r.get("accepted_groups"), service, lint="kind" in r)
         block["fail_reason"] = diag["fail_reason"]
+        block["error_code"] = diag["error_code"]
         block["fail_next_step"] = diag["next_step"]
         if diag["raw_error"]:
             block["raw_error"] = diag["raw_error"]
@@ -280,7 +287,10 @@ def gap_summary(results: list[dict]) -> dict:
 
     return {"counts_by_grade": by_grade, "counts_by_protocol": by_service, "counts_by_protocol_and_grade": by_both,
             "needs_attention": needs, "blocked_by_ecosystem": blocked,
-            "fail_breakdown": {k: {"title": FAIL_TITLES[k], "count": len(v), "hosts": v} for k, v in fails.items()},
+            "fail_breakdown": {
+                k: {"title": FAIL_TITLES[k], "error_code": error_code_for_fail_reason(k), "count": len(v), "hosts": v}
+                for k, v in fails.items()
+            },
             "fix_order": order}
 
 

@@ -37,8 +37,8 @@
 
 Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **mathematically proven Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
-- **`pqc-all-mcp`** *(recommended default, 46 tools)* — Single-install combined server exposing every posture, math, and skills tool.
-- **`pqc-posture-mcp`** *(31 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, and **7 formal Zero-Trust & PQC mathematical solvers**.
+- **`pqc-all-mcp`** *(recommended default, 47 tools)* — Single-install combined server exposing every posture, math, diagnostics, and skills tool.
+- **`pqc-posture-mcp`** *(32 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
 - **`pqc-skills-mcp`** *(11 tools, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
 
 <!-- mcp-name: io.github.davejroy/pqc-posture-mcp -->
@@ -111,6 +111,7 @@ Once connected to **Claude Code, Codex, Gemini, or Claude Desktop**, paste any o
 | `pqc_cbom_*` | Full CycloneDX 1.6 CBOM store & export with constituent combiner dependencies, SHA-512 digest, and monotonic high-water no-backsliding tracking. |
 | `pqc_gap_report` / `pqc_evidence_pack` | 11-section PQC gap report & OMB M-26-15 / EO 14412 / M-22-09 evidence pack with Tyrvant Technologies report formatting (overridable via `PQC_BRAND`). |
 | `pqc_search_facts` / `pqc_facts_freshness` | Dated primary-verified PQC fact register (`VP`/`VS`/`UV`), blocked claims list, and staleness alarm. |
+| `pqc_health_check` | Zero-network read-only self-diagnostic checking OpenSSL 3.5+ ML-KEM readiness (`PQC-E401`), FIPS 140-3 posture, CBOM storage (`PQC-E104`), and allowlist scope. |
 
 ### 2. Executable Zero-Trust & PQC Mathematical Engine (v1.0)
 Pure-Python, deterministic, zero-external-solver mathematical tools turning Zero-Trust and PQC engineering from checklists into provable guarantees:
@@ -136,7 +137,7 @@ Pure-Python, deterministic, zero-external-solver mathematical tools turning Zero
 
 Runs **100% locally with zero telemetry** and is engineered for Federal, State & Local (SLTT / TX-RAMP / StateRAMP), CMMC 2.0, FedRAMP, and commercial Zero-Trust environments:
 
-- **Guides & Playbooks:** [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (formal theorems & proofs) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) (FIPS 140-3 VM/container guide) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
+- **Guides & Playbooks:** [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/ERROR-CODES.md`](docs/ERROR-CODES.md) (`PQC-E100`–`PQC-E599` diagnostics & `doctor --json`) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (formal theorems & proofs) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) (FIPS 140-3 VM/container guide) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
 
 - **OWASP Top 10:2025 & OWASP LLM Top 10 (2025):** Dual-layer indirect prompt-injection defense ($O(n)$ 21-state NFA nonce-fenced evidence blocks + global `OutputGuardMiddleware`), secret redaction, `MCP_TOOL_SURFACE_SHA512` rug-pull pinning, per-tool RBAC scopes (`pqc:read`, `pqc:write`, `pqc:ack_backslide`), $O(1)$ GCRA + keyed HMAC-SHA384 Count-Min Sketch + Page spray e-detector HTTP throttling, and strict HTTP security headers.
 - **FIPS 140-3 Mode:** `--fips` / `--fips-strict` installer & `pqc-setup` flags force OS system Python linkage (`--python-preference only-system`), validate kernel & OpenSSL FIPS providers via `pqc-setup doctor --fips`, and fail closed on non-FIPS hosts when `PQC_FIPS_STRICT=1`.

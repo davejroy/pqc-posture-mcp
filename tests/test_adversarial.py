@@ -1491,12 +1491,18 @@ def test_fence_neutralize_is_linear_and_fast():
     n = 40_000
     a = "U" * n + " - " * 200
     b = "U" * (2 * n) + " - " * 400
-    t0 = time.perf_counter()
-    neutralize_fences(a, max_chars=None)
-    d1 = time.perf_counter() - t0
-    t0 = time.perf_counter()
-    neutralize_fences(b, max_chars=None)
-    d2 = time.perf_counter() - t0
+    # Take the minimum of 3 runs to absorb transient shared-runner CPU pauses.
+    d1_samples: list[float] = []
+    d2_samples: list[float] = []
+    for _ in range(3):
+        t0 = time.perf_counter()
+        neutralize_fences(a, max_chars=None)
+        d1_samples.append(time.perf_counter() - t0)
+        t0 = time.perf_counter()
+        neutralize_fences(b, max_chars=None)
+        d2_samples.append(time.perf_counter() - t0)
+    d1 = min(d1_samples)
+    d2 = min(d2_samples)
     assert d1 < 0.5, d1
     assert d2 / max(d1, 1e-6) < 3, (d1, d2)
 
