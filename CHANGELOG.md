@@ -1,6 +1,43 @@
 # Changelog
 
-All notable changes to `pqc-posture-mcp` are documented here.
+All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
+
+## 1.1.0 (2026-12-12) — Enterprise Diagnostics, Error Catalog & Layered CI Security ([#16](https://github.com/davejroy/pqc-posture-mcp/pull/16))
+
+### Enterprise Error Codes & Self-Diagnostics
+- Added standardized **`PQC-E100`–`PQC-E599`** error catalog (`src/pqc_mcp_common/errors.py`, `docs/ERROR-CODES.md`) covering environment/storage (`1xx`), scope/auth/governance (`2xx`), network/protocol (`3xx`), cryptography/OpenSSL/FIPS (`4xx`), and input/parsing (`5xx`), wired into `gap.classify_fail`, `build_gap`, and `gap_summary.fail_breakdown`.
+- Upgraded `pqc-setup doctor` with **`--json`** secret-free diagnostic output, explicit non-fatal `WARN [PQC-E401]` detection for OpenSSL 3.5+ live ML-KEM TLS capability, CBOM data-directory writability (`PQC-E104`), `PQC_ALLOWED_TARGETS` allowlist validation (`PQC-E202`), SHA-512 skills manifest integrity (`PQC-E102`), and `--fips` validation (`PQC-E402`).
+- Added zero-network, read-only **`pqc_health_check`** MCP tool (47 total tools in `pqc-all-mcp`, 32 in `pqc-posture-mcp`) and updated `tests/snapshots/tool_surface.sha512.json`.
+- Stabilized `tests/test_adversarial.py::test_fence_neutralize_is_linear_and_fast` against shared CI runner CPU pauses.
+
+### Defense-in-Depth CI & Repository Standards
+- Added **Tier 2** repo-scoped `.agents/rules/tyrvant-security-and-privacy.md` and `.agents/skills/tyrvant-oss-release-trust/SKILL.md`.
+- Added **Tier 3** CI security gates in `.github/workflows/oss-security-scan.yml` and enforced them on `main` Ruleset `#29343960` (8 required status checks):
+  - Hash-pinned **`zizmor==1.33.1`** (`requirements/zizmor.txt`) GitHub Actions security auditor (fixed missing `persist-credentials: false` on `.github/workflows/facts-freshness.yml`).
+  - Digest-pinned **`Gitleaks v8.30.1`** (`ghcr.io/gitleaks/gitleaks:v8.30.1@sha256:...`) secret scanner with SARIF upload and minimal `.gitleaks.toml` `AND`-scoped allowlist for synthetic redaction unit tests.
+  - Deterministic **`tests/test_privacy_hygiene.py`** blocking private keys, live tokens, unapproved emails, unverified designations, and non-documentation CGNAT host IPs on every PR across Ubuntu, Windows, and macOS.
+- Achieved **OpenSSF Scorecard `7.8 / 10`** (`13/18` checks at `10/10`, including `Signed-Releases: 10/10`).
+
+---
+
+## 1.0.2 (2026-12-11) — Supply-Chain Hardening, Signed Immutable Release & Ecosystem Launch ([#6](https://github.com/davejroy/pqc-posture-mcp/pull/6), [#12](https://github.com/davejroy/pqc-posture-mcp/pull/12), [#13](https://github.com/davejroy/pqc-posture-mcp/pull/13), [#14](https://github.com/davejroy/pqc-posture-mcp/pull/14), [#15](https://github.com/davejroy/pqc-posture-mcp/pull/15))
+
+### Cryptographic Supply-Chain & OpenSSF Hardening
+- **Signed Immutable Releases ([#14](https://github.com/davejroy/pqc-posture-mcp/pull/14), [#15](https://github.com/davejroy/pqc-posture-mcp/pull/15)):** Enabled keyless **Sigstore Cosign** signing (`.sig`, `.pem`, `.sigstore.json`) on release packages and `SHA512SUMS`, GitHub **Immutable Releases**, SLSA Build Provenance, and CycloneDX 1.6 SBOM attestations.
+- **Hardened Installers & Provenance Verification ([#6](https://github.com/davejroy/pqc-posture-mcp/pull/6)):** Updated `install.sh` and `install.ps1` to auto-verify GitHub SLSA attestations bound to `--signer-workflow` and `--source-ref "refs/tags/v$VERSION"` when `gh` is authenticated, with fail-closed `--require-attestation` / `-RequireAttestation` while preserving air-gapped `PQC_BASE_URL` mirrors.
+- **100% Pinned Dependencies & Continuous Fuzzing ([#6](https://github.com/davejroy/pqc-posture-mcp/pull/6), [#14](https://github.com/davejroy/pqc-posture-mcp/pull/14)):** Digest-pinned Trivy (`0.77.0@sha256:...`), hash-pinned Semgrep CE (`1.188.0`) and release build tools (`requirements/release-tools.txt`), digest-pinned UBI9 FIPS and Debian Trixie containers, switched CI/release to `uv sync --frozen`, replaced npm `@anthropic-ai/mcpb` with deterministic pure-Python `.mcpb` packaging (`scripts/build_mcpb.py --python-pack`), added SHA-pinned **ClusterFuzzLite** Atheris fuzzing, and enabled **OpenSSF Scorecard** (`ossf/scorecard-action`).
+
+### Ecosystem Distribution & Verification
+- Published **OpenSSF Best Practices Passing Badge (100%, 67/67 — Project `#18029`)** and embedded it in `README.md` and report footers.
+- Launched live **Hugging Face Spaces** 4-tab interactive demo (`kilroyisalive/pqc-posture-mcp`) ([#12](https://github.com/davejroy/pqc-posture-mcp/pull/12)) and added Official Registries table + `glama.json` maintainer claim for Glama, MCP.so, PyPI, GHCR, and the Official MCP Registry ([#13](https://github.com/davejroy/pqc-posture-mcp/pull/13)).
+
+---
+
+## 1.0.1 (2026-12-11) — Clean-History Re-Release & Official Registry Onboarding
+
+- Standardized documentation IP fixtures strictly to RFC 5737 (`192.0.2.0/24`) and public contact `info@tyrvant.com`, updated `README.md` dark-mode-optimized credential badges (Texas VetHUB, ISC2 CISSP, CompTIA Security+, ISC2 CC, OpenSSF Best Practices), yanked `1.0.0` on PyPI, and published to PyPI Trusted Publishing, GHCR, and the Official MCP Registry (`io.github.davejroy/pqc-posture-mcp`). *(Legacy unsigned `v1.0.1` GitHub Release later retired in favor of Cosign-signed Immutable Releases `v1.0.2+`.)*
+
+---
 
 ## 1.0.0 (2026-12-11) — Tyrvant Technologies Public Release
 
