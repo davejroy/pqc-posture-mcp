@@ -156,7 +156,7 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
 
 ---
 
-## Built & Supported by Tyrvant Technologies LLC
+## <a href="https://tyrvant.com"><img src="docs/assets/tyrvant-logo.svg" alt="Tyrvant Technologies LLC" height="34" align="absmiddle"/></a> &nbsp;Built & Supported by Tyrvant Technologies LLC
 
 ### Additional Verified Cybersecurity, Zero-Trust & Critical Infrastructure Credentials
 

@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 88 124" role="img" aria-label="Tyrvant Technologies LLC Logo">
+  <path d="M44 4 L84 18 V58 C84 86 66 108 44 120 C22 108 4 86 4 58 V18 Z"
+        fill="#061525" stroke="#C9A227" stroke-width="4"/>
+  <path d="M44 22 L68 31 V56 C68 75 57 90 44 99 C31 90 20 75 20 56 V31 Z"
+        fill="none" stroke="#E8D48B" stroke-width="2" stroke-opacity="0.75"/>
+  <text x="44" y="70" text-anchor="middle" fill="#C9A227" font-family="Georgia, serif" font-size="34" font-weight="700">T</text>
+</svg>
