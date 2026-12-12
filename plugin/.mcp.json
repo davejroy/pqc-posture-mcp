@@ -4,7 +4,7 @@
       "command": "uvx",
       "args": [
         "--from",
-        "pqc-posture-mcp==1.1.0",
+        "pqc-posture-mcp==1.1.1",
         "pqc-all-mcp"
       ]
     }

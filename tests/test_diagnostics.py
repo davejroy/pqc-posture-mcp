@@ -112,3 +112,20 @@ async def test_pqc_health_check_mcp_tool(tmp_path, monkeypatch):
     assert "integrity" in data
     ossl = next(ch for ch in data["checks"] if ch["id"] == "openssl_mlkem")
     assert ossl["error_code"] == "PQC-E401"
+
+
+@pytest.mark.asyncio
+async def test_posture_tools_have_full_tdqs_parameter_descriptions():
+    """Enforce Glama TDQS Grade A standard: 100% parameter description coverage on all posture tools."""
+    async with Client(create_server()) as c:
+        tools = await c.list_tools()
+    missing: list[str] = []
+    for t in tools:
+        desc = (t.description or "").strip()
+        if len(desc) < 40:
+            missing.append(f"{t.name}: docstring too terse ({len(desc)} chars)")
+        props = (getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {}).get("properties") or {}
+        for pname, pschema in props.items():
+            if not (pschema.get("description") or "").strip():
+                missing.append(f"{t.name}.{pname}: missing Field(description=...)")
+    assert not missing, "TDQS quality regressions detected:\n" + "\n".join(missing)

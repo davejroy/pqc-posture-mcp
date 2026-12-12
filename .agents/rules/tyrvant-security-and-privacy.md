@@ -25,4 +25,5 @@
 - Encourage independent multi-model security review before minor/major releases (e.g., Antigravity, Copilot, Claude, Codex).
 - Verify every finding empirically with tests rather than blindly accepting or rejecting automated suggestions.
 - Whenever adding or modifying MCP tools, update `tests/snapshots/tool_surface.sha512.json` intentionally and document any new error codes in `docs/ERROR-CODES.md`.
+- **Day-0 MCP Tool Definition Quality (`TDQS A`):** Every MCP tool must ship with an action-verb docstring, explicit "When to use vs. sibling tools" routing, 100% `Field(description=...)` parameter coverage, and return/error behavior consistent with `readOnlyHint`/`idempotentHint` annotations.
 - Always update `CHANGELOG.md` (with PR `#N` references) on every feature, security, or release PR so repository change history stays complete and auditable alongside GitHub Release notes.
