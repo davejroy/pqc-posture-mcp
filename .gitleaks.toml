@@ -8,7 +8,9 @@ title = "pqc-posture-mcp gitleaks config"
 useDefault = true
 
 [[allowlists]]
-description = "Synthetic 4-char dummy PEM markers in redaction unit tests"
+description = "Synthetic 4-char dummy PEM and AWS doc markers in redaction unit tests"
+condition = "AND"
+regexTarget = "line"
 paths = [
   '''^tests/test_gap_closure\.py$''',
   '''^tests/test_governance\.py$''',
