@@ -1,0 +1,13 @@
+# Merge into a LiteLLM proxy config.yaml (keys per docs.litellm.ai/docs/mcp, checked 2026-10-17).
+# The os.environ/ reference keeps the token out of the file; set the env vars from your secrets manager.
+mcp_servers:
+  pqc_posture:
+    url: "https://pqc-posture.example.internal/mcp"
+    transport: "http"
+    auth_type: "bearer_token"
+    auth_value: os.environ/PQC_POSTURE_TOKEN
+  pqc_skills:
+    url: "https://pqc-skills.example.internal/mcp"
+    transport: "http"
+    auth_type: "bearer_token"
+    auth_value: os.environ/PQC_SKILLS_TOKEN

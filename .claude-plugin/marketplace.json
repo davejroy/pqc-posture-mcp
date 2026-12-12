@@ -1,0 +1,16 @@
+{
+  "name": "pqc-toolkit-marketplace",
+  "owner": {
+    "name": "Tyrvant Technologies LLC (daveroythecyberguy)",
+    "url": "https://tyrvant.com"
+  },
+  "description": "Post-Quantum Cryptography (CNSA 2.0) and Zero-Trust assessment skills and MCP tools by Tyrvant Technologies LLC.",
+  "plugins": [
+    {
+      "name": "pqc-toolkit",
+      "source": "./plugin",
+      "description": "PQC readiness (CNSA 2.0) and Zero-Trust architecture skills plus verified MCP probes, formal math solvers, linting, and CBOM.",
+      "version": "1.0.1"
+    }
+  ]
+}

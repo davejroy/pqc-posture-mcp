@@ -1,0 +1,66 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "pqc-posture-mcp"
+version = "1.0.1"
+description = "Post-Quantum Cryptography (FIPS 203/204, CNSA 2.0, CycloneDX 1.6 CBOM) and Zero-Trust Architecture MCP servers with formal mathematical verification and OWASP/NIST/CMMC/FedRAMP controls — by Tyrvant Technologies LLC"
+readme = "README.md"
+requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE", "NOTICE"]
+authors = [
+  { name = "David J. Roy (daveroythecyberguy / Tyrvant Technologies LLC)", email = "info@tyrvant.com" },
+  { name = "The pqc-posture-mcp Authors" },
+]
+keywords = [
+  "mcp", "post-quantum", "pqc", "ml-kem", "ml-dsa", "cnsa-2.0", "cbom",
+  "cyclonedx", "zero-trust", "nist-800-207", "cmmc", "fedramp", "owasp", "fastmcp", "tyrvant",
+]
+classifiers = [
+  "Development Status :: 5 - Production/Stable",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Programming Language :: Python :: 3.14",
+  "Topic :: Security :: Cryptography",
+  "Operating System :: OS Independent",
+]
+dependencies = [
+  "fastmcp>=4.2.7,<5.0",
+  "pyyaml>=6.0",
+  "cryptography>=42.0",
+  "cyclonedx-python-lib[json-validation]>=8",
+]
+
+[project.urls]
+Homepage = "https://tyrvant.com"
+Repository = "https://github.com/davejroy/pqc-posture-mcp"
+Issues = "https://github.com/davejroy/pqc-posture-mcp/issues"
+Author = "https://daveroythecyberguy.com"
+Services = "https://aicyberpro.net"
+
+[project.optional-dependencies]
+test = ["pytest>=8", "pytest-asyncio>=0.24", "hypothesis>=6.100"]
+
+[project.scripts]
+pqc-posture-mcp = "pqc_posture_mcp.server:main"
+pqc-skills-mcp = "pqc_skills_mcp.server:main"
+pqc-all-mcp = "pqc_all_mcp.server:main"
+pqc-setup = "pqc_setup.cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = [
+  "src/pqc_mcp_common",
+  "src/pqc_posture_mcp",
+  "src/pqc_skills_mcp",
+  "src/pqc_all_mcp",
+  "src/pqc_setup",
+]
+
+[tool.pytest.ini_options]
+asyncio_mode = "auto"
+asyncio_default_fixture_loop_scope = "function"
+testpaths = ["tests"]
+pythonpath = ["src"]

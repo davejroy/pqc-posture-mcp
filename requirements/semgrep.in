@@ -1,0 +1,3 @@
+# Semgrep CE for the OSS security scan. Regenerate with:
+#   uv pip compile --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 requirements/semgrep.in -o requirements/semgrep.txt
+semgrep==1.188.0

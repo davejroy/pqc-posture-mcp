@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "pqc-toolkit": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "pqc-posture-mcp==1.0.1",
+        "pqc-all-mcp"
+      ]
+    }
+  }
+}

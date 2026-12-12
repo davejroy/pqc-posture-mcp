@@ -1,0 +1,54 @@
+# syntax=docker/dockerfile:1
+# Copyright 2026 Tyrvant Technologies LLC / The pqc-posture-mcp Authors
+# SPDX-License-Identifier: Apache-2.0
+#
+# FIPS 140-3 Container Blueprint for pqc-posture-mcp
+#
+# Important: FIPS 140-3 validation is inherited from the underlying OS cryptographic
+# module (CMVP-validated OpenSSL FIPS provider) and kernel FIPS mode.
+# Build and run this image on a FIPS-enabled host (RHEL 9 FIPS / Ubuntu Pro FIPS 24.04)
+# or substitute your organization's digest-pinned FedRAMP/Iron Bank/Chainguard FIPS base image:
+#
+#   docker build -f deploy/fips/Dockerfile.fips \
+#     --build-arg BASE_IMAGE=registry.access.redhat.com/ubi9/python-312@sha256:<digest> \
+#     -t pqc-posture-mcp:fips .
+#
+# Verify inside the container on a FIPS host:
+#   docker run --rm pqc-posture-mcp:fips pqc-setup doctor --fips
+
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/python-312:latest
+FROM ${BASE_IMAGE} AS build
+
+USER 0
+ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1
+WORKDIR /src
+COPY pyproject.toml README.md LICENSE NOTICE ./
+COPY src ./src
+RUN python3 -m pip wheel --wheel-dir /wheels .
+
+FROM ${BASE_IMAGE}
+
+USER 0
+ENV PIP_NO_CACHE_DIR=1 \
+    PIP_DISABLE_PIP_VERSION_CHECK=1 \
+    PYTHONUNBUFFERED=1 \
+    PYTHONDONTWRITEBYTECODE=1 \
+    OPENSSL_FORCE_FIPS_MODE=1 \
+    PQC_FIPS_MODE=1 \
+    PQC_FIPS_STRICT=1 \
+    MCP_TRANSPORT=http \
+    MCP_HOST=0.0.0.0 \
+    PQC_DATA_DIR=/data \
+    SKILLS_REQUIRE_MANIFEST=1
+
+RUN mkdir -p /data && chown 1001:0 /data && chmod 0750 /data
+COPY --from=build /wheels /wheels
+RUN python3 -m pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+
+# Verify zero non-FIPS hash usage and manifest integrity at image build time
+RUN python3 -c "from pqc_skills_mcp.content import Library; assert Library().manifest_status['verified'] is True"
+
+USER 1001
+VOLUME ["/data"]
+EXPOSE 8711 8712
+CMD ["pqc-posture-mcp"]

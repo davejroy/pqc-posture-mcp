@@ -1,0 +1,132 @@
+# Hardened Kubernetes Deployment & NetworkPolicy for pqc-posture-mcp
+# Compliant with Kubernetes Pod Security Standards (restricted) & NIST SP 800-53 SC-7 / CM-7.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: pqc-posture-mcp
+  namespace: security-mcp
+  labels:
+    app.kubernetes.io/name: pqc-posture-mcp
+    app.kubernetes.io/part-of: tyrvant-pqc-toolkit
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: pqc-posture-mcp
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: pqc-posture-mcp
+    spec:
+      automountServiceAccountToken: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: pqc-all-mcp
+          image: ghcr.io/davejroy/pqc-posture-mcp:latest
+          args: ["pqc-all-mcp"]
+          ports:
+            - name: http
+              containerPort: 8713
+              protocol: TCP
+          env:
+            - name: MCP_TRANSPORT
+              value: "http"
+            - name: MCP_HOST
+              value: "0.0.0.0"
+            - name: MCP_PORT
+              value: "8713"
+            - name: MCP_TOKENS_FILE
+              value: "/run/secrets/pqc/tokens.json"
+            - name: MCP_ALLOWED_HOSTS
+              value: "pqc-mcp.internal.example"
+            - name: MCP_AUDIT_FILE
+              value: "/data/audit.jsonl"
+            - name: PQC_DATA_DIR
+              value: "/data"
+            - name: SKILLS_REQUIRE_MANIFEST
+              value: "1"
+            # Pin SHA-512 from governance://tool-surface to prevent MCP rug pulls:
+            # - name: MCP_TOOL_SURFACE_SHA512
+            #   value: "<128-hex-chars>"
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          resources:
+            requests:
+              cpu: "100m"
+              memory: "128Mi"
+            limits:
+              cpu: "1000m"
+              memory: "512Mi"
+          volumeMounts:
+            - name: data
+              mountPath: /data
+            - name: tmp
+              mountPath: /tmp
+            - name: tokens
+              mountPath: /run/secrets/pqc
+              readOnly: true
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: pqc-mcp-data
+        - name: tmp
+          emptyDir:
+            sizeLimit: 64Mi
+        - name: tokens
+          secret:
+            secretName: pqc-mcp-token-hashes
+            defaultMode: 0400
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: pqc-posture-mcp-netpol
+  namespace: security-mcp
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: pqc-posture-mcp
+  policyTypes: ["Ingress", "Egress"]
+  ingress:
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: ai-gateway
+      ports:
+        - protocol: TCP
+          port: 8713
+  egress:
+    # Allow DNS resolution
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # Allow probing ONLY approved private RFC 1918 CIDRs (explicitly excluding link-local 169.254.0.0/16)
+    - to:
+        - ipBlock:
+            cidr: 10.0.0.0/8
+        - ipBlock:
+            cidr: 172.16.0.0/12
+        - ipBlock:
+            cidr: 192.168.0.0/16
+      ports:
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 22
+        - protocol: TCP
+          port: 5432
+        - protocol: UDP
+          port: 500
+        - protocol: UDP
+          port: 4500

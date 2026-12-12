@@ -1,0 +1,80 @@
+# docker compose up -d --build
+# Both servers sit behind Traefik (tls option m2m@file, internal allow-list). No ports are published.
+name: pqc-mcp
+
+x-hardening: &hardening
+  read_only: true
+  tmpfs: ["/tmp:size=16m"]
+  cap_drop: ["ALL"]
+  security_opt: ["no-new-privileges:true"]
+  pids_limit: 128
+  mem_limit: 512m
+  restart: unless-stopped
+  networks: [proxy]
+  logging:
+    driver: json-file
+    options: { max-size: "10m", max-file: "3" }
+
+services:
+  pqc-posture-mcp:
+    <<: *hardening
+    image: pqc-posture-mcp:0.3.0
+    build: .
+    command: ["pqc-posture-mcp"]
+    environment:
+      MCP_PORT: "8711"
+      MCP_TOKENS_FILE: /etc/pqc-mcp/pqc-tokens.json
+      MCP_ALLOWED_HOSTS: ${POSTURE_HOSTNAME}
+      PQC_DATA_DIR: /data
+      PQC_ALLOWED_TARGETS: ${PQC_ALLOWED_TARGETS:-}
+    volumes:
+      - ./secrets/pqc-tokens.json:/etc/pqc-mcp/pqc-tokens.json:ro
+      - pqc-data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8711), 2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${PROXY_NETWORK}"
+      traefik.http.routers.pqc-posture.rule: "Host(`${POSTURE_HOSTNAME}`)"
+      traefik.http.routers.pqc-posture.entrypoints: "${PROXY_ENTRYPOINT:-websecure}"
+      traefik.http.routers.pqc-posture.tls: "true"
+      traefik.http.routers.pqc-posture.tls.options: "m2m@file"
+      traefik.http.routers.pqc-posture.middlewares: "pqc-mcp-allow@file,pqc-mcp-ratelimit@file,pqc-mcp-headers@file"
+      traefik.http.services.pqc-posture.loadbalancer.server.port: "8711"
+
+  pqc-skills-mcp:
+    <<: *hardening
+    image: pqc-posture-mcp:0.3.0
+    command: ["pqc-skills-mcp"]
+    environment:
+      MCP_PORT: "8712"
+      MCP_TOKENS_FILE: /etc/pqc-mcp/skills-tokens.json
+      MCP_ALLOWED_HOSTS: ${SKILLS_HOSTNAME}
+      SKILLS_REQUIRE_MANIFEST: "1"
+    volumes:
+      - ./secrets/skills-tokens.json:/etc/pqc-mcp/skills-tokens.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8712), 2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${PROXY_NETWORK}"
+      traefik.http.routers.pqc-skills.rule: "Host(`${SKILLS_HOSTNAME}`)"
+      traefik.http.routers.pqc-skills.entrypoints: "${PROXY_ENTRYPOINT:-websecure}"
+      traefik.http.routers.pqc-skills.tls: "true"
+      traefik.http.routers.pqc-skills.tls.options: "m2m@file"
+      traefik.http.routers.pqc-skills.middlewares: "pqc-mcp-allow@file,pqc-mcp-ratelimit@file,pqc-mcp-headers@file"
+      traefik.http.services.pqc-skills.loadbalancer.server.port: "8712"
+
+volumes:
+  pqc-data:
+
+networks:
+  proxy:
+    name: ${PROXY_NETWORK}
+    external: true

@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "pqc-posture": {
+      "command": "pqc-posture-mcp",
+      "env": { "PQC_ALLOWED_TARGETS": "" }
+    },
+    "pqc-skills": {
+      "command": "pqc-skills-mcp"
+    }
+  }
+}

@@ -1,0 +1,44 @@
+# Traefik v3.7 dynamic config (file provider). If you already define m2m/ui TLS
+# options, keep yours and delete the tls: block.
+tls:
+  options:
+    m2m:
+      minVersion: VersionTLS13
+      # Traefik v3.7 has no pure MLKEM1024 name yet (issue #13782): H1024 is the ceiling here.
+      curvePreferences:
+        - SecP384r1MLKEM1024
+      sniStrict: true
+
+http:
+  middlewares:
+    pqc-mcp-allow:
+      ipAllowList:
+        # internal only: the standard private ranges (RFC 1918) plus CGNAT/overlay (RFC 6598). Narrow to your own.
+        sourceRange:
+          - 10.0.0.0/8
+          - 172.16.0.0/12
+          - 192.168.0.0/16
+          - 100.64.0.0/10
+    pqc-mcp-ratelimit:
+      rateLimit:
+        average: 10
+        burst: 30
+    pqc-mcp-headers:
+      headers:
+        stsSeconds: 31536000
+        contentTypeNosniff: true
+        frameDeny: true
+        referrerPolicy: no-referrer
+
+# Only if Traefik does NOT use the Docker provider: route by file instead of compose labels.
+#  routers:
+#    pqc-posture:
+#      rule: "Host(`pqc-posture.example.internal`)"
+#      entryPoints: [websecure]
+#      tls: { options: m2m }
+#      middlewares: [pqc-mcp-allow, pqc-mcp-ratelimit, pqc-mcp-headers]
+#      service: pqc-posture
+#  services:
+#    pqc-posture:
+#      loadBalancer:
+#        servers: [{ url: "http://pqc-posture-mcp:8711" }]

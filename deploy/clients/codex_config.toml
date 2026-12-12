@@ -1,0 +1,8 @@
+# OpenAI Codex CLI MCP configuration (~/.codex/config.toml)
+# Or run: pqc-setup install --client codex
+# Add PQC_FIPS_MODE = "1" and PQC_FIPS_STRICT = "1" on FIPS 140-3 hosts.
+
+[mcp_servers."pqc-all"]
+command = "pqc-all-mcp"
+# Uncomment to allowlist your own public domains or CIDRs (private ranges are allowed by default):
+# env = { PQC_ALLOWED_TARGETS = "api.example.com,203.0.113.0/24" }
