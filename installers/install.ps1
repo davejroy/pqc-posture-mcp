@@ -11,7 +11,7 @@
 # What it does (add -DryRun to see the steps without changing anything):
 #   1. Finds uv (a Python tool manager). If missing, installs it from astral.sh unless you pass -NoUvInstall.
 #   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
-#   3. Checks the SHA-512 of the download. If it does not match, it stops.
+#   3. Verifies the wheel's GitHub build provenance and checks its SHA-512 checksum.
 #   4. Installs it with `uv tool install` into its own private folder.
 #   5. Runs `pqc-setup install`, which adds it to Claude Desktop and/or Claude Code. It backs up the
 #      config file first and leaves your other servers alone.
@@ -97,10 +97,14 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Say "Step 2: download $Wheel and SHA512SUMS from $BaseUrl"
   $wheelPath = Join-Path $tmp $Wheel
-  if ($DryRun) { Say '  would download and verify the SHA-512 of the wheel' }
+  if ($DryRun) { Say '  would verify GitHub build provenance and the SHA-512 of the wheel' }
   else {
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    if (-not $gh) { throw 'Stopped: GitHub CLI (gh) is required to verify release provenance. Install it from https://cli.github.com/ and retry.' }
     Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA512SUMS" -OutFile (Join-Path $tmp 'SHA512SUMS')
     Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Wheel" -OutFile $wheelPath
+    & $gh.Source attestation verify $wheelPath --repo $Repo --signer-workflow "$Repo/.github/workflows/release.yml"
+    if ($LASTEXITCODE -ne 0) { throw "Stopped: GitHub build provenance verification failed for $Wheel." }
     $line = Get-Content (Join-Path $tmp 'SHA512SUMS') | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($Wheel) + '$') } | Select-Object -First 1
     if (-not $line) { throw "Stopped: SHA512SUMS has no entry for $Wheel." }
     $want = ($line -split '\s+')[0].ToLower()

@@ -13,7 +13,7 @@ Three flavors, any major AI client (**Claude Code, OpenAI Codex CLI, Google Gemi
 | # | Method | Best For | Command / Steps |
 |---|---|---|---|
 | 1 | **`uv` from GitHub + `pqc-setup`** | Fastest cross-platform install on Day 1 (Windows/macOS/Linux) | `uv tool install git+https://github.com/davejroy/pqc-posture-mcp` then `pqc-setup install --client <code\|codex\|gemini\|desktop\|cursor\|auto>` |
-| 2 | **Verified One-Line Installer** | macOS/Linux/Windows terminal with SHA-512 verification | macOS/Linux: `curl -fsSL https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.sh \| sh`<br>Windows: `irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 \| iex` |
+| 2 | **Verified One-Line Installer** | macOS/Linux/Windows terminal with GitHub build provenance and SHA-512 verification; requires the [GitHub CLI](https://cli.github.com/) | macOS/Linux: `curl -fsSL https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.sh \| sh`<br>Windows: `irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 \| iex` |
 | 3 | **Claude Desktop Bundle (`.mcpb`)** | Double-click GUI install for Claude Desktop | Download `pqc-all-<version>.mcpb` from Releases and double-click. |
 | 4 | **Claude Code Plugin** | Claude Code users wanting bundled skills + MCP | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` |
 | 5 | **FIPS 140-3 Host / VM / Container** | FedRAMP, CMMC 2.0, DoD, and SC-13 workloads | Pass `--fips --fips-strict` and use OS system Python (`--python-preference only-system`). See [FIPS-140-3-INSTALL.md](FIPS-140-3-INSTALL.md). |
@@ -69,6 +69,7 @@ pqc-setup status          # Show configured clients and FIPS posture
 ## Troubleshooting
 
 - **"Stopped: SHA-512 does not match"**: the download was corrupted or modified; nothing was installed. Retry from Releases.
+- **"GitHub CLI (gh) is required"**: install the [GitHub CLI](https://cli.github.com/) before running the one-line installer. The installer uses it to verify the wheel's repository and release-workflow provenance.
 - **Client does not show tools**: fully restart the client (for Claude Desktop, quit from the tray/menu bar, then reopen; for Codex/Gemini/Claude Code, open a new session).
 - **Config file "is not valid JSON/TOML"**: `pqc-setup` refused to modify a malformed file. Fix it or run `pqc-setup install --client print` to paste manually.
 - **WSL**: Claude Desktop on Windows cannot launch a Linux Python path. Run `install-all.ps1` or `pqc-setup` from Windows PowerShell for Claude Desktop, and use Linux `pqc-setup --client code|codex|gemini` inside WSL.

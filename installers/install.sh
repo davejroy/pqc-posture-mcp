@@ -10,8 +10,8 @@
 #
 # What it does, in order (add --dry-run to see this list without changing anything):
 #   1. Finds `uv` (a Python tool manager). If missing, installs it from astral.sh unless you pass --no-uv-install.
-#   2. Downloads the program (one wheel file) and its SHA512SUMS from this project's GitHub release.
-#   3. Checks the SHA-512 of the download. If it does not match, it stops.
+#   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
+#   3. Verifies the wheel's GitHub build provenance and checks its SHA-512 checksum.
 #   4. Installs it with `uv tool install` into its own private folder.
 #   5. Runs `pqc-setup install`, which adds it to Claude Desktop and/or Claude Code. It backs up any config
 #      file first and leaves your other servers alone.
@@ -126,10 +126,13 @@ fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT INT TERM
 say "Step 2: download $WHEEL and SHA512SUMS from $BASE_URL"
 if [ "$DRY" = 1 ]; then
-  say "  would download and verify the SHA-512 of the wheel"
+  say "  would verify GitHub build provenance and the SHA-512 of the wheel"
 else
+  command -v gh >/dev/null 2>&1 || die "GitHub CLI (gh) is required to verify release provenance. Install it from https://cli.github.com/ and retry."
   fetch "$BASE_URL/SHA512SUMS" "$TMP/SHA512SUMS"
   fetch "$BASE_URL/$WHEEL" "$TMP/$WHEEL"
+  gh attestation verify "$TMP/$WHEEL" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" ||
+    die "GitHub build provenance verification failed for $WHEEL"
   WANT="$(grep " \**$WHEEL\$" "$TMP/SHA512SUMS" | head -n1 | cut -d' ' -f1)"
   [ -n "$WANT" ] || die "SHA512SUMS has no entry for $WHEEL"
   GOT="$(sha512_of "$TMP/$WHEEL")"
