@@ -4,6 +4,12 @@
 
 <p align="center">
   <a href="https://tyrvant.com"><img src="docs/assets/texas-vethub-certified.svg" alt="Certified Texas VetHUB — Tyrvant Technologies LLC" height="92"/></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cissp.png" alt="ISC2 CISSP Certified" height="92"/></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/comptia-security-plus.png" alt="CompTIA Security+ Certified" height="92"/></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cc.png" alt="ISC2 Certified in Cybersecurity (CC)" height="92"/></a>
 </p>
 
 <p align="center">
@@ -152,10 +158,42 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
 
 ## Built & Supported by Tyrvant Technologies LLC
 
-<p align="left">
+<p align="center">
   <a href="https://tyrvant.com"><img src="docs/assets/texas-vethub-certified.svg" alt="Certified Texas VetHUB — Tyrvant Technologies LLC" height="84"/></a>
   &nbsp;&nbsp;&nbsp;
+  <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cissp.png" alt="ISC2 CISSP Certified" height="84"/></a>
+  &nbsp;&nbsp;&nbsp;
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/cissp-credential-badge.svg" alt="David J. Roy, CISSP" height="84"/></a>
+  &nbsp;&nbsp;&nbsp;
+  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/openssf-passing-badge.svg" alt="OpenSSF Best Practices Passing Badge — 100%" height="84"/></a>
+</p>
+
+### Additional Verified Cybersecurity, Zero-Trust & Critical Infrastructure Credentials
+
+<p align="center">
+  <img src="docs/assets/badges/opswat-icip.png" alt="OPSWAT ICIP — Introduction to Critical Infrastructure Protection" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/illumio-partner.png" alt="Illumio Partner Pre-Sales Technical Professional Certified" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/palo-alto-pse.png" alt="Palo Alto Networks PSE Foundation" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/nozomi-cyber-defender.png" alt="Nozomi Networks Cyber Defender Certified" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/nozomi-tech-sales.png" alt="Nozomi Networks Technical Sales Professional Certified" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/api-security-workshop.png" alt="Certified API Security Workshop" height="80"/>
+</p>
+
+<p align="center">
+  <img src="docs/assets/badges/ibm-compliance-sysadmin.jpg" alt="IBM Cybersecurity Compliance Framework &amp; System Administration" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-network-db-vuln.jpg" alt="IBM Network Security &amp; Database Vulnerabilities" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-roles-os-security.jpg" alt="IBM Cybersecurity Roles, Processes &amp; Operating System Security" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-tools-cyber-attacks.jpg" alt="IBM Introduction to Cybersecurity Tools &amp; Cyber Attacks" height="80"/>
+  &nbsp;&nbsp;
+  <img src="docs/assets/badges/ibm-cybersecurity-fundamentals.png" alt="IBM SkillsBuild Cybersecurity Fundamentals" height="80"/>
 </p>
 
 **Tyrvant Technologies LLC** ([tyrvant.com](https://tyrvant.com)) is a Texas-based, **Veteran-Owned Small Business** and **Certified Texas VetHUB** founded by **David J. Roy, CISSP (`daveroythecyberguy`)** specializing in:
