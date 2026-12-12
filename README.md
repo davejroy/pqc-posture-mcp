@@ -7,6 +7,8 @@
   &nbsp;&nbsp;&nbsp;
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cissp.png" alt="ISC2 CISSP Certified" height="92"/></a>
   &nbsp;&nbsp;&nbsp;
+  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/badges/openssf-best-practices-trophy.png" alt="OpenSSF Best Practices Passing — Project #18029" height="92"/></a>
+  &nbsp;&nbsp;&nbsp;
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/comptia-security-plus.png" alt="CompTIA Security+ Certified" height="92"/></a>
   &nbsp;&nbsp;&nbsp;
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cc.png" alt="ISC2 Certified in Cybersecurity (CC)" height="92"/></a>
