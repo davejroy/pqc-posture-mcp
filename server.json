@@ -3,7 +3,7 @@
   "name": "io.github.davejroy/pqc-posture-mcp",
   "title": "Tyrvant Technologies PQC & Zero-Trust MCP Toolkit",
   "description": "Post-Quantum (CNSA 2.0, CBOM) & formal Zero-Trust MCP servers by Tyrvant Technologies LLC.",
-  "version": "1.0.1",
+  "version": "1.0.2",
   "websiteUrl": "https://tyrvant.com",
   "repository": {
     "url": "https://github.com/davejroy/pqc-posture-mcp",
@@ -13,7 +13,7 @@
     {
       "registryType": "pypi",
       "identifier": "pqc-posture-mcp",
-      "version": "1.0.1",
+      "version": "1.0.2",
       "runtimeHint": "uvx",
       "transport": { "type": "stdio" },
       "environmentVariables": [
