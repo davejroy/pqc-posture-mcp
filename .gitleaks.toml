@@ -19,3 +19,16 @@ regexes = [
   '''-----BEGIN (?:RSA )?PRIVATE KEY-----\\n(?:AAAA|MIIB)\\n-----END (?:RSA )?PRIVATE KEY-----''',
   '''AKIA[A]{1}BCDEFGHIJKLMNOP''',
 ]
+
+[[allowlists]]
+description = "Synthetic dummy token and keyboard-smash WireGuard key in secret-detection unit tests"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^tests/test_hardening\.py$''',
+  '''^tests/test_lint\.py$''',
+]
+regexes = [
+  '''abcdefgh12345?''',
+  '''kHtPXy3\+2s3d4f5g6h7j8k9l0zXcVbNmQwErTyUiOpA=''',
+]
