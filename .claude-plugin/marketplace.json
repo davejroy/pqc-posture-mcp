@@ -10,7 +10,7 @@
       "name": "pqc-toolkit",
       "source": "./plugin",
       "description": "PQC readiness (CNSA 2.0) and Zero-Trust architecture skills plus verified MCP probes, formal math solvers, linting, and CBOM.",
-      "version": "1.0.1"
+      "version": "1.0.2"
     }
   ]
 }

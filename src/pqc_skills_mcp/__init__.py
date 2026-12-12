@@ -2,4 +2,4 @@
 # SPDX-License-Identifier: Apache-2.0
 """pqc-skills-mcp: zero trust + post-quantum assessment skills and docs over MCP."""
 
-__version__ = "1.0.1"
+__version__ = "1.0.2"
