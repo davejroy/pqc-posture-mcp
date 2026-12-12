@@ -27,36 +27,42 @@ jobs:
             python: "3.13"
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
       - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
         with:
           python-version: ${{ matrix.python }}
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         with:
           go-version: "stable"
-      - name: Install
-        run: python -m pip install -e ".[test]"
+      - name: Install (lockfile-verified)
+        run: uv sync --frozen --extra test
       - name: Verify content manifest (SHA-512)
-        run: python -c "from pathlib import Path; from pqc_skills_mcp.content import verify_manifest; ok, probs = verify_manifest(Path('src/pqc_skills_mcp/content')); assert ok, probs; print('MANIFEST OK')"
+        run: uv run python -c "from pathlib import Path; from pqc_skills_mcp.content import verify_manifest; ok, probs = verify_manifest(Path('src/pqc_skills_mcp/content')); assert ok, probs; print('MANIFEST OK')"
       - name: Verify plugin copy in sync
-        run: python scripts/build_plugin.py --check
+        run: uv run python scripts/build_plugin.py --check
       - name: Run pytest
-        run: pytest -q -rs
+        run: uv run pytest -q -rs
 
   live-openssl35:
     name: live ML-KEM handshakes (OpenSSL 3.5+)
     runs-on: ubuntu-latest
     container:
-      image: python:3.14-slim-trixie
+      image: python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
       - name: Check OpenSSL version
         run: |
           if ! command -v openssl >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq openssl; fi
           openssl version
           python -c "import ssl; print(ssl.OPENSSL_VERSION)"
-      - name: Install and run live probe tests
+      - name: Install and run live probe tests (lockfile-verified)
         run: |
-          python -m pip install -e ".[test]"
-          pytest -q -rs tests/test_probes.py tests/test_posture_server.py tests/test_adversarial.py tests/test_cert_backslide.py tests/test_math_engine.py tests/test_redteam_math.py
+          uv sync --frozen --extra test
+          uv run pytest -q -rs tests/test_probes.py tests/test_posture_server.py tests/test_adversarial.py tests/test_cert_backslide.py tests/test_math_engine.py tests/test_redteam_math.py

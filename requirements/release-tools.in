@@ -1,0 +1,4 @@
+﻿# Release build & SBOM tools. Regenerate with:
+#   uv pip compile --generate-hashes --python-version 3.13 --python-platform x86_64-manylinux_2_28 requirements/release-tools.in -o requirements/release-tools.txt
+build>=1.2.2
+cyclonedx-bom==9.0.2

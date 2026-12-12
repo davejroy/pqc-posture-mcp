@@ -20,6 +20,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import zipfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -135,18 +136,36 @@ def stage(flavor: str, dest: Path, version: str, tools: list[dict]) -> None:
     (dest / ".mcpbignore").write_text("__pycache__/\n*.pyc\n.venv/\n", encoding="utf-8")
 
 
+def _validate_manifest_minimal(m: dict) -> None:
+    for key in ("manifest_version", "name", "display_name", "version", "description", "server"):
+        if not m.get(key):
+            raise SystemExit(f"invalid manifest.json: missing required field {key!r}")
+
+
+def _pack_zip_deterministic(src_dir: Path, target: Path) -> None:
+    files = sorted(p for p in src_dir.rglob("*") if p.is_file())
+    with zipfile.ZipFile(target, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        for p in files:
+            rel = p.relative_to(src_dir).as_posix()
+            zi = zipfile.ZipInfo(rel, date_time=(2026, 1, 1, 0, 0, 0))
+            zi.compress_type = zipfile.ZIP_DEFLATED
+            zf.writestr(zi, p.read_bytes())
+
+
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default="dist")
     ap.add_argument("--flavor", choices=list(FLAVORS))
     ap.add_argument("--no-pack", action="store_true", help="stage and validate only")
+    ap.add_argument("--python-pack", action="store_true", help="pack deterministic zip in pure Python (no npm CLI)")
     ap.add_argument("--keep", help="keep the staging folders under this path")
     a = ap.parse_args()
     version = project_version()
     out = Path(a.out).resolve()
     out.mkdir(parents=True, exist_ok=True)
-    if not a.no_pack and not shutil.which("mcpb"):
-        raise SystemExit("mcpb CLI not found: npm install -g @anthropic-ai/mcpb")
+    use_cli = not a.python_pack and bool(shutil.which("mcpb"))
+    if not a.no_pack and not a.python_pack and not use_cli:
+        raise SystemExit("mcpb CLI not found: npm install -g @anthropic-ai/mcpb (or pass --python-pack)")
     for flavor in ([a.flavor] if a.flavor else list(FLAVORS)):
         tools = asyncio.run(live_tools(flavor))
         with tempfile.TemporaryDirectory() as td:
@@ -155,10 +174,15 @@ def main() -> int:
                 shutil.rmtree(dest)
             dest.mkdir(parents=True)
             stage(flavor, dest, version, tools)
-            subprocess.run(["mcpb", "validate", str(dest / "manifest.json")], check=True)
+            _validate_manifest_minimal(json.loads((dest / "manifest.json").read_text(encoding="utf-8")))
+            if use_cli:
+                subprocess.run(["mcpb", "validate", str(dest / "manifest.json")], check=True)
             if not a.no_pack:
                 target = out / f"pqc-{flavor}-{version}.mcpb"
-                subprocess.run(["mcpb", "pack", str(dest), str(target)], check=True)
+                if use_cli:
+                    subprocess.run(["mcpb", "pack", str(dest), str(target)], check=True)
+                else:
+                    _pack_zip_deterministic(dest, target)
                 print(f"built {target.name}: {len(tools)} tools")
     return 0
 

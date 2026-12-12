@@ -16,7 +16,7 @@
 # Verify inside the container on a FIPS host:
 #   docker run --rm pqc-posture-mcp:fips pqc-setup doctor --fips
 
-ARG BASE_IMAGE=registry.access.redhat.com/ubi9/python-312:latest
+ARG BASE_IMAGE=registry.access.redhat.com/ubi9/python-312:latest@sha256:9c7e6a5e42dd72a44fd29b143323507c53384488ec320d6414fefef4deb01b9c
 FROM ${BASE_IMAGE} AS build
 
 USER 0
