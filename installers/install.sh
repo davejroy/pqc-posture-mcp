@@ -10,15 +10,17 @@
 #
 # What it does, in order (add --dry-run to see this list without changing anything):
 #   1. Finds `uv` (a Python tool manager). If missing, installs it from astral.sh unless you pass --no-uv-install.
-#   2. Downloads the program (one wheel file) and its SHA512SUMS from this project's GitHub release.
-#   3. Checks the SHA-512 of the download. If it does not match, it stops.
+#   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
+#   3. Verifies the wheel's GitHub build provenance (when gh is authenticated, or fail-closed with
+#      --require-attestation) and checks its SHA-512 checksum.
 #   4. Installs it with `uv tool install` into its own private folder.
 #   5. Runs `pqc-setup install`, which adds it to Claude Desktop and/or Claude Code. It backs up any config
 #      file first and leaves your other servers alone.
 # It does not need admin rights, does not use sudo, and sends no data anywhere.
 #
 # Options:  --flavor all|posture|skills   --client auto|desktop|code|codex|gemini|cursor|print
-#           --targets a,b,c   --fips   --fips-strict   --dry-run   --uninstall   --no-uv-install   --help
+#           --targets a,b,c   --fips   --fips-strict   --require-attestation
+#           --dry-run   --uninstall   --no-uv-install   --help
 
 set -eu
 
@@ -30,7 +32,7 @@ REPO="davejroy/pqc-posture-mcp"
 case "$FLAVOR" in @*) FLAVOR="all" ;; esac
 case "$VERSION" in @*) VERSION="${PQC_VERSION:-}" ;; esac
 BASE_URL="${PQC_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
-CLIENT="auto"; TARGETS=""; FIPS=0; FIPS_STRICT=0; DRY=0; UNINSTALL=0; UV_INSTALL=1
+CLIENT="auto"; TARGETS=""; FIPS=0; FIPS_STRICT=0; REQUIRE_ATTESTATION=0; DRY=0; UNINSTALL=0; UV_INSTALL=1
 
 say() { printf '%s\n' "$*"; }
 die() { printf 'Stopped: %s\n' "$*" >&2; exit 1; }
@@ -43,6 +45,7 @@ PQC toolkit installer (macOS and Linux)
   --targets a,b,c                                         extra addresses you own that may be probed (optional)
   --fips                                                  FIPS 140-3 mode: use system Python/OpenSSL & PQC_FIPS_MODE=1
   --fips-strict                                           strict FIPS 140-3 mode (fail closed on non-FIPS hosts)
+  --require-attestation                                   fail closed unless GitHub build provenance is verified via gh
   --dry-run                                               show the steps, change nothing
   --uninstall                                             remove client entries and uninstall the package
   --no-uv-install                                         stop instead of installing uv when it is missing
@@ -56,6 +59,7 @@ while [ $# -gt 0 ]; do
     --targets)     [ $# -ge 2 ] || die "--targets needs a value"; TARGETS="$2"; shift 2 ;;
     --fips)        FIPS=1; shift ;;
     --fips-strict) FIPS=1; FIPS_STRICT=1; shift ;;
+    --require-attestation) REQUIRE_ATTESTATION=1; shift ;;
     --dry-run)     DRY=1; shift ;;
     --uninstall)   UNINSTALL=1; shift ;;
     --no-uv-install) UV_INSTALL=0; shift ;;
@@ -126,7 +130,7 @@ fi
 TMP="$(mktemp -d)"; trap 'rm -rf "$TMP"' EXIT INT TERM
 say "Step 2: download $WHEEL and SHA512SUMS from $BASE_URL"
 if [ "$DRY" = 1 ]; then
-  say "  would download and verify the SHA-512 of the wheel"
+  say "  would verify GitHub build provenance and the SHA-512 of the wheel"
 else
   fetch "$BASE_URL/SHA512SUMS" "$TMP/SHA512SUMS"
   fetch "$BASE_URL/$WHEEL" "$TMP/$WHEEL"
@@ -134,7 +138,17 @@ else
   [ -n "$WANT" ] || die "SHA512SUMS has no entry for $WHEEL"
   GOT="$(sha512_of "$TMP/$WHEEL")"
   [ "$WANT" = "$GOT" ] || die "SHA-512 does not match for $WHEEL. The download was not installed."
-  say "Step 3: SHA-512 verified: $(printf '%s' "$GOT" | cut -c1-24)..."
+  if command -v gh >/dev/null 2>&1 && { [ -n "${GH_TOKEN:-}" ] || gh auth status >/dev/null 2>&1; }; then
+    gh attestation verify "$TMP/$WHEEL" --repo "$REPO" --signer-workflow "$REPO/.github/workflows/release.yml" --source-ref "refs/tags/v$VERSION" ||
+      die "GitHub build provenance verification failed for $WHEEL"
+    say "Step 3: GitHub build provenance and SHA-512 verified: $(printf '%s' "$GOT" | cut -c1-24)..."
+  elif [ "$REQUIRE_ATTESTATION" = 1 ]; then
+    die "Authenticated GitHub CLI (gh) is required for --require-attestation. Install https://cli.github.com/, run 'gh auth login' (or set GH_TOKEN), and retry."
+  else
+    say "Step 3: SHA-512 verified: $(printf '%s' "$GOT" | cut -c1-24)..."
+    say "  Note: GitHub CLI (gh) is not installed or authenticated; skipped online SLSA provenance check."
+    say "  For fail-closed provenance verification, run 'gh auth login' and re-run with --require-attestation."
+  fi
 fi
 
 # 4. install

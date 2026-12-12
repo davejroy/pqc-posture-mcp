@@ -11,14 +11,15 @@
 # What it does (add -DryRun to see the steps without changing anything):
 #   1. Finds uv (a Python tool manager). If missing, installs it from astral.sh unless you pass -NoUvInstall.
 #   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
-#   3. Checks the SHA-512 of the download. If it does not match, it stops.
+#   3. Verifies the wheel's GitHub build provenance (when gh is authenticated, or fail-closed with
+#      -RequireAttestation) and checks its SHA-512 checksum.
 #   4. Installs it with `uv tool install` into its own private folder.
 #   5. Runs `pqc-setup install`, which adds it to Claude Desktop and/or Claude Code. It backs up the
 #      config file first and leaves your other servers alone.
 # It does not need administrator rights and sends no data anywhere.
 #
 # Options: -Flavor all|posture|skills  -Client auto|desktop|code|codex|gemini|cursor|print  -Targets "a,b"
-#          -Fips  -FipsStrict  -DryRun  -Uninstall  -NoUvInstall
+#          -Fips  -FipsStrict  -RequireAttestation  -DryRun  -Uninstall  -NoUvInstall
 
 [CmdletBinding()]
 param(
@@ -27,6 +28,7 @@ param(
   [string]$Targets = '',
   [switch]$Fips,
   [switch]$FipsStrict,
+  [switch]$RequireAttestation,
   [switch]$DryRun,
   [switch]$Uninstall,
   [switch]$NoUvInstall
@@ -97,7 +99,7 @@ New-Item -ItemType Directory -Path $tmp | Out-Null
 try {
   Say "Step 2: download $Wheel and SHA512SUMS from $BaseUrl"
   $wheelPath = Join-Path $tmp $Wheel
-  if ($DryRun) { Say '  would download and verify the SHA-512 of the wheel' }
+  if ($DryRun) { Say '  would verify GitHub build provenance and the SHA-512 of the wheel' }
   else {
     Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA512SUMS" -OutFile (Join-Path $tmp 'SHA512SUMS')
     Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Wheel" -OutFile $wheelPath
@@ -106,7 +108,26 @@ try {
     $want = ($line -split '\s+')[0].ToLower()
     $got = (Get-FileHash -Algorithm SHA512 $wheelPath).Hash.ToLower()
     if ($want -ne $got) { throw "Stopped: SHA-512 does not match for $Wheel. The download was not installed." }
-    Say "Step 3: SHA-512 verified: $($got.Substring(0, 24))..."
+    $gh = Get-Command gh -ErrorAction SilentlyContinue
+    $ghAuthed = $false
+    if ($gh) {
+      if ($env:GH_TOKEN) { $ghAuthed = $true }
+      else {
+        & $gh.Source auth status 2>$null | Out-Null
+        if ($LASTEXITCODE -eq 0) { $ghAuthed = $true }
+      }
+    }
+    if ($gh -and $ghAuthed) {
+      & $gh.Source attestation verify $wheelPath --repo $Repo --signer-workflow "$Repo/.github/workflows/release.yml" --source-ref "refs/tags/v$Version"
+      if ($LASTEXITCODE -ne 0) { throw "Stopped: GitHub build provenance verification failed for $Wheel." }
+      Say "Step 3: GitHub build provenance and SHA-512 verified: $($got.Substring(0, 24))..."
+    } elseif ($RequireAttestation) {
+      throw "Stopped: Authenticated GitHub CLI (gh) is required for -RequireAttestation. Install https://cli.github.com/, run 'gh auth login' (or set GH_TOKEN), and retry."
+    } else {
+      Say "Step 3: SHA-512 verified: $($got.Substring(0, 24))..."
+      Say "  Note: GitHub CLI (gh) is not installed or authenticated; skipped online SLSA provenance check."
+      Say "  For fail-closed provenance verification, run 'gh auth login' and re-run with -RequireAttestation."
+    }
   }
 
   # 4. install
