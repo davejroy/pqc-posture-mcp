@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 # Copyright 2026 Tyrvant Technologies LLC / The pqc-posture-mcp Authors
 # SPDX-License-Identifier: Apache-2.0
-"""ClusterFuzzLite / Atheris fuzzer for untrusted-input parsers in pqc-posture-mcp."""
+"""ClusterFuzzLite / Atheris fuzzer for untrusted-input parsers and math solvers in pqc-posture-mcp."""
 
 from __future__ import annotations
 
@@ -15,7 +15,7 @@ if str(ROOT_SRC) not in sys.path:
 import atheris  # type: ignore[import-not-found]
 
 with atheris.instrument_imports():
-    from pqc_posture_mcp import fw_verify, lint, scope, untrusted
+    from pqc_posture_mcp import fw_verify, scope, untrusted, zt_graph
 
 
 def TestOneInput(data: bytes) -> None:
@@ -31,18 +31,11 @@ def TestOneInput(data: bytes) -> None:
         except ValueError:
             pass
     elif target == 1:
-        # Config linter across all supported formats
-        kind = fdp.PickValueInList(["sshd", "openssl", "traefik", "postgres", "swanctl", "wireguard"])
-        try:
-            lint.lint_config(kind, text, profile="S")
-        except ValueError:
-            pass
-    elif target == 2:
         # Prompt-injection fence neutralization must be total and linear
         untrusted.neutralize_fences(text)
         untrusted.wrap_untrusted(text, kind="fuzz")
-    else:
-        # Firewall rule parser & verifier
+    elif target == 2:
+        # Firewall rule parser & formal 4D hyper-rectangle verifier
         try:
             fw_verify.verify_firewall_rules(
                 [
@@ -57,6 +50,26 @@ def TestOneInput(data: bytes) -> None:
                 ]
             )
         except (ValueError, TypeError):
+            pass
+    else:
+        # Zero-Trust topology tropical semiring analyzer
+        try:
+            zt_graph.analyze_topology(
+                nodes=[
+                    {"id": "a", "zone": text[:32] or "z1", "plane": "data"},
+                    {"id": "b", "zone": "z2", "plane": "control"},
+                ],
+                edges=[
+                    {
+                        "src": "a",
+                        "dst": "b",
+                        "grade": fdp.PickValueInList(["S", "H1024", "H768", "C"]),
+                        "aal": fdp.ConsumeIntInRange(1, 3),
+                        "p_compromise": 0.1,
+                    }
+                ],
+            )
+        except (ValueError, TypeError, KeyError):
             pass
 
 
