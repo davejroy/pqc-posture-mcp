@@ -158,16 +158,6 @@ I built and open-sourced this toolkit to give engineers, architects, and Federal
 
 ## Built & Supported by Tyrvant Technologies LLC
 
-<p align="center">
-  <a href="https://tyrvant.com"><img src="docs/assets/texas-vethub-certified.svg" alt="Certified Texas VetHUB — Tyrvant Technologies LLC" height="84"/></a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cissp.png" alt="ISC2 CISSP Certified" height="84"/></a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://daveroythecyberguy.com"><img src="docs/assets/cissp-credential-badge.svg" alt="David J. Roy, CISSP" height="84"/></a>
-  &nbsp;&nbsp;&nbsp;
-  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/openssf-passing-badge.svg" alt="OpenSSF Best Practices Passing Badge — 100%" height="84"/></a>
-</p>
-
 ### Additional Verified Cybersecurity, Zero-Trust & Critical Infrastructure Credentials
 
 <p align="center">
