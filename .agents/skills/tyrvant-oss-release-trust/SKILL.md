@@ -27,7 +27,7 @@ Before opening a release PR or tagging `vX.Y.Z`:
 - Keep `pqc-setup doctor --json` and the read-only `pqc_health_check` MCP tool secret-free and non-destructive.
 
 ## 3. Release & Multi-Registry Checklist
-1. Bump version across all 10 version locations + `uv lock` + write `docs/RELEASE-NOTES-vX.Y.Z.md`.
+1. Always update `CHANGELOG.md` (documenting notable changes and PR `#N` links) on every feature, security, or release PR, bump version across all 10 version locations + `uv lock`, and write `docs/RELEASE-NOTES-vX.Y.Z.md`.
 2. Merge PR into protected `main`, tag `vX.Y.Z`, and push the tag.
 3. Verify `release.yml` finishes 100% green: Immutable GitHub Release, Sigstore Cosign `.sig`/`.pem`/`.sigstore.json`, SLSA build & CycloneDX 1.6 SBOM attestations, PyPI Trusted Publishing, and GHCR image.
 4. Update Official MCP Registry (`mcp-publisher publish server.json`), Hugging Face Docker Space (`sdk: docker` on `python:3.12-slim`), and re-run `scorecard.yml` to verify live Scorecard metrics.
