@@ -64,12 +64,16 @@ def files(v: str) -> dict[str, str]:
 
 
 def build() -> None:
+    icon_path = PLUGIN / ".claude-plugin" / "icon.png"
+    icon_bytes = icon_path.read_bytes() if icon_path.exists() else None
     if PLUGIN.exists():
         shutil.rmtree(PLUGIN)
     for rel, text in files(version()).items():
         p = ROOT / rel
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(text, encoding="utf-8")
+    if icon_bytes is not None:
+        icon_path.write_bytes(icon_bytes)
     shutil.copytree(SRC_SKILLS, PLUGIN / "skills")
 
 

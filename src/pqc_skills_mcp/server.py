@@ -58,7 +58,8 @@ SKILL_NAME = Annotated[str, Field(max_length=80, description="zt-network-archite
 
 
 def create_server(auth: AuthProvider | None = None, library: Library | None = None,
-                  *, include_tool_surface: bool = True) -> FastMCP:
+                  *, include_tool_surface: bool = True,
+                  include_compat_transforms: bool = True) -> FastMCP:
     lib = library or Library()
     tpls = load_templates(lib)
     mcp = FastMCP("pqc-skills-mcp", instructions=INSTRUCTIONS, version=__version__, auth=auth,
@@ -92,7 +93,7 @@ def create_server(auth: AuthProvider | None = None, library: Library | None = No
     def skills_get_section(
         skill_name: SKILL_NAME,
         heading: Annotated[str, Field(min_length=2, max_length=200, description="Heading text or its start, e.g. 'Strict profile' or 'Phase 3'")],
-        include_subsections: bool = True,
+        include_subsections: Annotated[bool, Field(description="Include child subsections under the matched heading (default true)")] = True,
     ) -> dict:
         """One section of a skill by heading (loose match), with its subsections by default."""
         d = skill(skill_name)
@@ -135,7 +136,7 @@ def create_server(auth: AuthProvider | None = None, library: Library | None = No
     def skills_get_doc_section(
         doc: Annotated[str, Field(max_length=120, description="Doc slug or a unique part of it, e.g. 'getting-started' or 'exception-register'")],
         heading: Annotated[str | None, Field(max_length=200, description="Heading text or start, e.g. '4.2 IPsec'. Omit for the outline")] = None,
-        include_subsections: bool = True,
+        include_subsections: Annotated[bool, Field(description="Include child subsections under the matched heading (default true)")] = True,
     ) -> dict:
         """A document's outline, or one section by heading."""
         fresh()
@@ -156,8 +157,8 @@ def create_server(auth: AuthProvider | None = None, library: Library | None = No
     @mcp.tool(annotations={**RO, "title": "Search skills and docs"}, tags={"search"})
     def skills_search(
         query: Annotated[str, Field(min_length=2, max_length=200, description="Keywords, e.g. 'wireguard psk rotation' or 'ML-KEM-1024 strongswan ppk'")],
-        scope: Literal["all", "skills", "docs"] = "all",
-        limit: Annotated[int, Field(ge=1, le=20)] = 8,
+        scope: Annotated[Literal["all", "skills", "docs"], Field(description="Search scope: 'all' (default), 'skills', or 'docs'")] = "all",
+        limit: Annotated[int, Field(ge=1, le=20, description="Maximum number of ranked section results to return (1-20, default 8)")] = 8,
     ) -> dict:
         """BM25 search over every section; returns where to read next (source + heading) and a snippet."""
         fresh()
@@ -287,8 +288,9 @@ def create_server(auth: AuthProvider | None = None, library: Library | None = No
                 "dual-signed with ML-DSA-87 + LMS. End with: Bottom line: <component> is <grade>/<exceptions>, ready | blocked by <item>.")
 
     # clients without resources/prompts support (e.g. some gateways) get tool versions
-    mcp.add_transform(ResourcesAsTools(mcp))
-    mcp.add_transform(PromptsAsTools(mcp))
+    if include_compat_transforms:
+        mcp.add_transform(ResourcesAsTools(mcp))
+        mcp.add_transform(PromptsAsTools(mcp))
     return mcp
 
 

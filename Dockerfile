@@ -1,5 +1,5 @@
 # syntax=docker/dockerfile:1
-# One image, two servers: pqc-posture-mcp (default) and pqc-skills-mcp.
+# One image, four entrypoints: pqc-posture-mcp (default), pqc-skills-mcp, pqc-all-mcp, and pqc-remote-mcp.
 # TLS is terminated by your reverse proxy; the container speaks plain HTTP on an
 # internal Docker network only and publishes no ports. The base image is pinned
 # by digest (immutable); Dependabot's docker updates bump the digest.
@@ -19,5 +19,5 @@ COPY --from=build /wheels /wheels
 RUN python -m pip install /wheels/*.whl && rm -rf /wheels
 USER 10001:10001
 VOLUME ["/data"]
-EXPOSE 8711 8712
+EXPOSE 8711 8712 8713
 CMD ["pqc-posture-mcp"]
