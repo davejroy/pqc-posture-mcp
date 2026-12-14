@@ -271,7 +271,9 @@ GRADE_MEANING = {
           "certificates, AES-256 and SHA-384, which this probe does not fully check"),
     "H1024": "hybrid SecP384r1MLKEM1024 (category 5 hybrid)",
     "H768": "hybrid ML-KEM-768 (X25519MLKEM768 or SecP256r1MLKEM768)",
+    "P768": "pure ML-KEM-768 (NIST security category 3, post-quantum only, no classical hybrid component)",
     "HX": "post-quantum hybrid that is not a NIST algorithm (sntrup761)",
+    "P512": "pure ML-KEM-512 (NIST security category 1, below the transition baseline)",
     "CPSK": "classical key exchange mixed with a 256-bit pre-shared key (WireGuard PSK): quantum-resistant only if the PSK never crossed a classical channel",
     "C": "classical only: harvest-now-decrypt-later exposed",
     "FAIL": "no TLS 1.3 / unreachable / not the expected protocol",
@@ -290,9 +292,15 @@ GRADE_LEGEND = {
     "H768": {"level": "Good", "name": "Hybrid, medium strength",
              "plain": "Mixes today's encryption with the new quantum-safe one at medium strength. This is what current web browsers and many modern servers use. It protects recorded traffic from being decrypted by a future quantum computer.",
              "action": "Fine for most systems. On TLS, add H1024 (SecP384r1MLKEM1024) if you handle long-lived secrets or follow a strict standard."},
+    "P768": {"level": "Review", "name": "Pure post-quantum, medium strength",
+             "plain": "Uses only the new quantum-safe standard (ML-KEM-768), with no classical half. It is quantum-safe, but it is not the hybrid that browsers and most transition profiles expect, so some clients may not connect.",
+             "action": "Check client compatibility and your profile. Where the profile requires a hybrid, use X25519MLKEM768 or stronger."},
     "HX": {"level": "Acceptable", "name": "Quantum-resistant, not a NIST standard",
            "plain": "Protected against future quantum attacks, but with an algorithm (sntrup761, common in SSH) that is not on the official US NIST list. It is strong in practice, but some regulations and auditors will not accept it.",
            "action": "Acceptable for private use. Switch to an ML-KEM option (mlkem768x25519-sha256 in SSH) where compliance matters."},
+    "P512": {"level": "Below target", "name": "Pure post-quantum, low strength",
+             "plain": "Uses only ML-KEM-512, the lowest-strength NIST parameter set (category 1). It is quantum-resistant but below the baseline these tools grade against.",
+             "action": "Replace it with a hybrid ML-KEM-768 group (X25519MLKEM768) or stronger."},
     "CPSK": {"level": "Acceptable", "name": "Classical plus a shared secret",
              "plain": "Normal encryption plus an extra pre-shared key (WireGuard). Quantum-resistant only if that key was never sent over an ordinary, quantum-vulnerable channel.",
              "action": "Confirm each peer has its own unique key that was shared safely."},
@@ -402,6 +410,19 @@ NEXT_LEVEL: dict[tuple[str, str], dict] = {
             {"step": "Then enable X25519MLKEM768 in the TLS group list.", "fact": "openssl-35"},
         ],
         "verify": "Run pqc_probe_tls again with sni set. Expect grade H768.", "fact_ids": ["rfc10024", "openssl-35"]},
+    ("tls", "P512"): {
+        "next_grade": "H768", "blocked": False,
+        "fix_steps": [
+            {"step": "Remove MLKEM512 from the TLS group list; it is NIST category 1, below the transition baseline.", "fact": "nist-fips203"},
+            {"step": "Enable X25519MLKEM768 (or a stronger hybrid) in the TLS group list.", "fact": "rfc10024"},
+        ],
+        "verify": "Run pqc_probe_tls again. Expect grade H768 or better.", "fact_ids": ["nist-fips203", "rfc10024"]},
+    ("tls", "P768"): {
+        "next_grade": "H768", "blocked": False,
+        "fix_steps": [
+            {"step": "Where the profile requires hybrid key establishment, enable X25519MLKEM768 (or SecP384r1MLKEM1024) alongside or instead of pure MLKEM768.", "fact": "rfc10024"},
+        ],
+        "verify": "Run pqc_probe_tls again and confirm a hybrid group is in accepted_groups.", "fact_ids": ["rfc10024", "nist-fips203"]},
     ("tls", "H768"): {
         "next_grade": "H1024", "blocked": False,
         "fix_steps": [
@@ -423,7 +444,7 @@ NEXT_LEVEL: dict[tuple[str, str], dict] = {
         "fix_steps": [], "verify": "Re-probe after upgrades.", "fact_ids": ["cnsa2-profiles"]},
 }
 _PG_STEP = [{"step": "Set ssl_groups in postgresql.conf, for example 'MLKEM1024:SecP384r1MLKEM1024', then reload.", "fact": "postgres-18"}]
-for _g, _n in (("C", "H1024"), ("H768", "H1024"), ("FAIL", "H1024")):
+for _g, _n in (("C", "H1024"), ("H768", "H1024"), ("P768", "H1024"), ("P512", "H1024"), ("FAIL", "H1024")):
     NEXT_LEVEL[("postgres", _g)] = {"next_grade": _n, "blocked": False, "fix_steps": _PG_STEP,
                                     "verify": "Run pqc_probe_tls with starttls=postgres again.", "fact_ids": ["postgres-18"]}
 NEXT_LEVEL[("postgres", "H1024")] = NEXT_LEVEL[("tls", "H1024")]

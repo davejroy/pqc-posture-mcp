@@ -25,8 +25,8 @@ CLASSICAL_TLS = {"x25519", "x448", "secp256r1", "prime256v1", "secp384r1", "secp
                  "ffdhe6144", "ffdhe8192", "curvep256", "curvep384", "curvep521"}
 PQ_TLS_GRADE = {"mlkem1024": "S", "secp384r1mlkem1024": "H1024",
                 "x25519mlkem768": "H768", "secp256r1mlkem768": "H768",
-                "mlkem768": "H768", "mlkem512": "C"}
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "CPSK": 4, "C": 5, "FAIL": 6}
+                "mlkem768": "P768", "mlkem512": "P512"}
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "P768": 3, "HX": 4, "P512": 5, "CPSK": 6, "C": 7, "FAIL": 8}
 
 
 @dataclass
