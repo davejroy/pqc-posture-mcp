@@ -143,7 +143,7 @@ def register(mcp: FastMCP, db: Store) -> None:
     @mcp.tool(annotations={**RO, "title": "Continuous cryptographic drift e-detector"}, tags={"pqc", "math", "monitoring"})
     def pqc_drift_watch(
         target: Annotated[str | None, Field(max_length=260, description="Optional 'host:port' filter; omit to evaluate every target in stored probe history")] = None,
-        min_grade: Annotated[str, Field(max_length=10, description="Minimum compliant grade threshold (S, H1024, H768, HX, CPSK, or C; default 'H768')")] = "H768",
+        min_grade: Annotated[str, Field(max_length=10, description="Minimum compliant grade threshold (S, H1024, H768, P768, HX, P512, CPSK, or C; default 'H768')")] = "H768",
         alpha: Annotated[float, Field(ge=1e-6, le=0.25, description="Anytime-valid false-alarm bound guaranteeing ARL >= 1/alpha (default 0.01)")] = 0.01,
         p0: Annotated[float, Field(ge=0.001, le=0.5, description="Null-hypothesis baseline transient flake rate (default 0.02)")] = 0.02,
         observations: Annotated[list[dict[str, Any]] | None, Field(max_length=1000, description="Optional explicit chronological observations [{grade, at?}] to evaluate instead of stored probe history")] = None,
@@ -180,8 +180,8 @@ def register(mcp: FastMCP, db: Store) -> None:
 
     @mcp.tool(annotations={**RO, "title": "Compare cryptographic posture (6-axis product lattice)"}, tags={"pqc", "math"})
     def pqc_compare_posture(
-        previous_grade: Annotated[str, Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)")],
-        current_grade: Annotated[str, Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)")],
+        previous_grade: Annotated[str, Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, P768, HX, P512, CPSK, C, or FAIL)")],
+        current_grade: Annotated[str, Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, P768, HX, P512, CPSK, C, or FAIL)")],
         previous_cert: Annotated[str | None, Field(max_length=40, description="Optional baseline leaf certificate label, e.g. 'mldsa-87', 'p-384', or 'rsa-2048'")] = None,
         current_cert: Annotated[str | None, Field(max_length=40, description="Optional new leaf certificate label, e.g. 'slh-dsa', 'mldsa-87', or 'p-256'")] = None,
         previous_aes256: Annotated[bool | None, Field(description="Optional flag indicating whether baseline used AES-256-GCM (true/false/null if unknown)")] = None,

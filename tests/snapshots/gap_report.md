@@ -12,7 +12,7 @@
 |---|---|---|
 | Endpoints Assessed | 6 (3 ssh, 3 tls) | IN SCOPE |
 | Meets Profile T | 4 of 6 [########....] 67% | ACTION REQUIRED |
-| Post-Quantum Key Exchange (S / H1024 / H768) | 3 of 6 [######......] 50% | MIXED |
+| Post-Quantum Key Exchange (S / H1024 / H768 / P768) | 3 of 6 [######......] 50% | MIXED |
 | Immediate Remediation (Classical C / Non-NIST HX) | 2 | URGENT - FIX FIRST |
 | Ecosystem Blocked / Needs Retest (FAIL) | 1 blocked \| 1 FAIL | TRACK EXCEPTIONS |
 
