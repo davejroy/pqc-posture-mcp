@@ -2,6 +2,19 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## 1.2.0 (2026-12-13) — Public Zero-Network Read-Only Streamable HTTP Server (`pqc-remote-mcp`) & Privacy Policy
+
+- **New `pqc-remote-mcp` Entrypoint (`src/pqc_remote_mcp/server.py`):** Added a dedicated, stateless, zero-network, strictly read-only Streamable HTTP MCP server designed for safe public hosting (such as `https://mcp.tyrvant.com/pqc/mcp` and the Claude.ai Connector Directory).
+  - Exposes **29 strictly read-only, closed-world tools** (`readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`, explicit `title`, and 100% parameter schema descriptions): all 7 Zero-Trust & PQC mathematical solvers, 11 offline auditing/linting/PEM cert/inline code-scan/offline CMVP/KMS/standards/reporting tools, and 11 citation-verified assessment skills/checks/docs/templates tools (mounted without unannotated `ResourcesAsTools`/`PromptsAsTools` compatibility wrappers).
+  - Excludes all live network probes (`pqc_probe_*`), server-side filesystem scanning (`directory`), stateful CBOM writes (`pqc_cbom_*`), and host-local diagnostics (`pqc_health_check`, `pqc_local_checks`).
+  - Adds a secret-free `/healthz` JSON healthcheck endpoint for reverse-proxy and container liveness monitoring.
+- **Scoped Public Read-Only Runtime Mode (`runner.py`):** Added explicit opt-in `allow_public_readonly=True` + `MCP_PUBLIC_READONLY=1` exclusively for `pqc-remote-mcp`, while keeping `pqc-posture-mcp`, `pqc-skills-mcp`, and `pqc-all-mcp` strictly fail-closed on non-loopback HTTP without `MCP_TOKENS_FILE`.
+- **100% Skills Parameter Descriptions (`src/pqc_skills_mcp/server.py`):** Added `Field(description=...)` to remaining skills parameters (`include_subsections`, `scope`, `limit`) for complete top-level JSON schema coverage.
+- **Privacy Policy (`PRIVACY.md`):** Published a clear Privacy Policy covering local zero-telemetry installs, stateless zero-retention remote MCP processing, and optional release-alert sign-up.
+- **Tests & Packaging:** Added `tests/test_remote_server.py` verifying tool annotations, 100% schema coverage, forbidden-tool exclusion, fail-closed auth invariants, and `/healthz`; updated `Dockerfile`, `pyproject.toml`, `server.json`, `plugin/`, and `tests/snapshots/tool_surface.sha512.json`.
+
+---
+
 ## 1.1.1 (2026-12-12) — Glama TDQS Grade A Tool Definitions & 100% Parameter Schema Coverage ([#18](https://github.com/davejroy/pqc-posture-mcp/pull/18))
 
 - **100% MCP Tool Definition Quality (`TDQS`) Upgrade across all 32 `pqc-posture-mcp` tools:** Rewrote tool docstrings in `server.py`, `tools_gap.py`, and `tools_math.py` with action-verb framing, explicit *"When to use vs. sibling tools"* agent routing, return-value shapes, authorization/overwrite/failure behavior consistent with `readOnlyHint`/`idempotentHint` annotations, and `Field(description=...)` on 100% of tool parameters.

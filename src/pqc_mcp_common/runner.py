@@ -10,6 +10,7 @@ Environment (all optional):
     MCP_PATH                default /mcp
     MCP_TOKENS_FILE         JSON file of SHA-512 token hashes (required for http)
     MCP_ALLOW_NO_AUTH       "1" allows http without tokens, loopback host only (lab use)
+    MCP_PUBLIC_READONLY     "1" allows unauthenticated public http ONLY on pqc-remote-mcp
     MCP_ALLOWED_HOSTS       comma list of Host header values forwarded by reverse proxy
     MCP_FORWARDED_ALLOW_IPS IPs whose X-Forwarded-For uvicorn may trust (default 127.0.0.1)
     MCP_LOG_LEVEL           default INFO
@@ -123,13 +124,22 @@ def _is_loopback(host: str) -> bool:
         return False
 
 
-def build_auth(transport: str, host: str, read_scope: str) -> AuthProvider | None:
+def build_auth(
+    transport: str,
+    host: str,
+    read_scope: str,
+    *,
+    allow_public_readonly: bool = False,
+) -> AuthProvider | None:
     """Return the auth provider for this transport, or exit with a clear message."""
     if transport == "stdio":
         return None
     tokens_file = os.environ.get("MCP_TOKENS_FILE")
     if tokens_file:
         return HashedTokenVerifier(tokens_file, required_scopes=[read_scope])
+    if allow_public_readonly and os.environ.get("MCP_PUBLIC_READONLY") == "1":
+        log.info("HTTP transport in PUBLIC READ-ONLY mode on %s (MCP_PUBLIC_READONLY=1)", host)
+        return None
     if os.environ.get("MCP_ALLOW_NO_AUTH") == "1" and _is_loopback(host):
         log.warning("HTTP transport WITHOUT auth on %s (MCP_ALLOW_NO_AUTH=1): lab use only", host)
         return None
@@ -152,7 +162,7 @@ def _fail_closed_signing() -> None:
 
 
 def serve(factory: Callable[[AuthProvider | None], FastMCP], *, read_scope: str,
-          default_port: int) -> None:
+          default_port: int, allow_public_readonly: bool = False) -> None:
     from starlette.middleware import Middleware
 
     configure_logging()
@@ -164,7 +174,7 @@ def serve(factory: Callable[[AuthProvider | None], FastMCP], *, read_scope: str,
     path = os.environ.get("MCP_PATH", "/mcp")
     if transport not in ("stdio", "http"):
         raise SystemExit("MCP_TRANSPORT must be stdio or http")
-    auth = build_auth(transport, host, read_scope)
+    auth = build_auth(transport, host, read_scope, allow_public_readonly=allow_public_readonly)
     mcp = factory(auth)
     asyncio.run(governance.check_tool_surface_pin(mcp))
     if transport == "stdio":

@@ -38,6 +38,7 @@
 Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **mathematically proven Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
 - **`pqc-all-mcp`** *(recommended default, 47 tools)* — Single-install combined server exposing every posture, math, diagnostics, and skills tool.
+- **`pqc-remote-mcp`** *(29 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing all 7 Zero-Trust/PQC math solvers, offline linting, PEM certificate inspection, inline code scanning, offline FIPS 140-3 CMVP lookups, standards facts, and all 11 assessment skills with zero outbound network access or disk writes.
 - **`pqc-posture-mcp`** *(32 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
 - **`pqc-skills-mcp`** *(11 tools, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
 
@@ -205,6 +206,8 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 
 | Platform | Purpose | Verified Link |
 |---|---|---|
+| **Public Remote MCP Hub** | Hosted zero-network read-only Streamable HTTP connector & registry | [mcp.tyrvant.com](https://mcp.tyrvant.com) (`https://mcp.tyrvant.com/pqc/mcp`) |
+| **Privacy Policy** | Stateless zero-retention data handling policy | [PRIVACY.md](PRIVACY.md) / [mcp.tyrvant.com/privacy](https://mcp.tyrvant.com/privacy) |
 | **PyPI** | Official Python package (`uv tool install pqc-posture-mcp`) | [pypi.org/project/pqc-posture-mcp](https://pypi.org/project/pqc-posture-mcp/) |
 | **GHCR Container** | Signed & SLSA-attested Docker image | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
 | **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |

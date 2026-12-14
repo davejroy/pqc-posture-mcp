@@ -4,7 +4,7 @@ build-backend = "hatchling.build"
 
 [project]
 name = "pqc-posture-mcp"
-version = "1.1.1"
+version = "1.2.0"
 description = "Post-Quantum Cryptography (FIPS 203/204, CNSA 2.0, CycloneDX 1.6 CBOM) and Zero-Trust Architecture MCP servers with formal mathematical verification and OWASP/NIST/CMMC/FedRAMP controls — by Tyrvant Technologies LLC"
 readme = "README.md"
 requires-python = ">=3.12"
@@ -48,6 +48,7 @@ test = ["pytest>=8", "pytest-asyncio>=0.24", "hypothesis>=6.100"]
 pqc-posture-mcp = "pqc_posture_mcp.server:main"
 pqc-skills-mcp = "pqc_skills_mcp.server:main"
 pqc-all-mcp = "pqc_all_mcp.server:main"
+pqc-remote-mcp = "pqc_remote_mcp.server:main"
 pqc-setup = "pqc_setup.cli:main"
 
 [tool.hatch.build.targets.wheel]
@@ -56,6 +57,7 @@ packages = [
   "src/pqc_posture_mcp",
   "src/pqc_skills_mcp",
   "src/pqc_all_mcp",
+  "src/pqc_remote_mcp",
   "src/pqc_setup",
 ]
 

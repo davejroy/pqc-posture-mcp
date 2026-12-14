@@ -19,9 +19,10 @@ def test_versions_agree():
     v = _version()
     import pqc_all_mcp
     import pqc_posture_mcp
+    import pqc_remote_mcp
     import pqc_setup
     import pqc_skills_mcp
-    assert {m.__version__ for m in (pqc_all_mcp, pqc_posture_mcp, pqc_setup, pqc_skills_mcp)} == {v}
+    assert {m.__version__ for m in (pqc_all_mcp, pqc_posture_mcp, pqc_remote_mcp, pqc_setup, pqc_skills_mcp)} == {v}
     assert json.loads((ROOT / "server.json").read_text())["version"] == v
     assert json.loads((ROOT / "server.json").read_text())["packages"][0]["version"] == v
 
