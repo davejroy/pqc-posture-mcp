@@ -47,7 +47,7 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 ---
 
 ### Stage 3: Prioritize Migration & Architect Zero-Trust Boundaries
-*Goal: Stop guessing what to fix first — compute the mathematically optimal sequence and segmentation plan.*
+*Goal: Stop guessing what to fix first. Compute a ranked migration sequence and segmentation plan.*
 
 1. **CNSA 2.0 / EO 14412 Migration Roadmap (`pqc_plan_migration`):**
    - Inputs: your CBOM assets, data shelf-life ($X$), migration duration ($Y$), engineering budget (hours), and dependency graph (e.g., PKI before edge proxies).

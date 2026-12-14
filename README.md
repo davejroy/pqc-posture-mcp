@@ -35,7 +35,7 @@
 
 > **Community Feedback & Contributions:** This toolkit is free and open-source (Apache-2.0) to help organizations move to **CNSA 2.0** and **Zero Trust** today. *Please let me know if there's anything I can do to make this program better, or if you find any gaps, errors, or omissions, please email me at [info@tyrvant.com](mailto:info@tyrvant.com).*
 
-Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **mathematically proven Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
+Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **formally checked Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
 - **`pqc-all-mcp`** *(recommended default, 47 tools)* — Single-install combined server exposing every posture, math, diagnostics, and skills tool.
 - **`pqc-posture-mcp`** *(32 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
@@ -114,7 +114,7 @@ Once connected to **Claude Code, Codex, Gemini, or Claude Desktop**, paste any o
 | `pqc_health_check` | Zero-network read-only self-diagnostic checking OpenSSL 3.5+ ML-KEM readiness (`PQC-E401`), FIPS 140-3 posture, CBOM storage (`PQC-E104`), and allowlist scope. |
 
 ### 2. Executable Zero-Trust & PQC Mathematical Engine (v1.0)
-Pure-Python, deterministic, zero-external-solver mathematical tools turning Zero-Trust and PQC engineering from checklists into provable guarantees:
+Pure-Python, deterministic math tools with no external solver. They check Zero-Trust and PQC designs with exact calculations instead of checklists:
 
 | Tool | Mathematical Foundation | What It Solves |
 |---|---|---|
