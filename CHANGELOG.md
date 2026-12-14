@@ -2,6 +2,13 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased — Claude Plugin Directory Preparation ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19))
+
+- Added a 1024×1024 listing icon at `plugin/.claude-plugin/icon.png` for the `pqc-toolkit` Claude Code plugin, ahead of submission to the Claude plugin directory (`claude plugin validate ./plugin` now passes with no warnings).
+- Documented in `README.md` and `docs/INSTALL.md` that the Claude Code plugin requires `uv`, since it starts its MCP server with `uvx`.
+
+---
+
 ## 1.1.1 (2026-12-12) — Glama TDQS Grade A Tool Definitions & 100% Parameter Schema Coverage ([#18](https://github.com/davejroy/pqc-posture-mcp/pull/18))
 
 - **100% MCP Tool Definition Quality (`TDQS`) Upgrade across all 32 `pqc-posture-mcp` tools:** Rewrote tool docstrings in `server.py`, `tools_gap.py`, and `tools_math.py` with action-verb framing, explicit *"When to use vs. sibling tools"* agent routing, return-value shapes, authorization/overwrite/failure behavior consistent with `readOnlyHint`/`idempotentHint` annotations, and `Field(description=...)` on 100% of tool parameters.
