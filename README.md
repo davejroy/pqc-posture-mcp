@@ -71,7 +71,7 @@ pqc-setup install --client print    # Print copy-paste JSON / TOML / CLI snippet
 | **Claude Desktop (`.mcpb`)** | Download `pqc-all-<version>.mcpb` from [Releases](https://github.com/davejroy/pqc-posture-mcp/releases/latest) and double-click to install. |
 | **macOS / Linux One-Liner** | `curl -fsSL https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.sh \| sh` *(add `-s -- --client codex` or `--client gemini` or `--fips`)* |
 | **Windows PowerShell** | `irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 \| iex` |
-| **Claude Code Plugin** | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` |
+| **Claude Code Plugin** | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` *(requires [`uv`](https://docs.astral.sh/uv/getting-started/installation/): the plugin starts its MCP server with `uvx`)* |
 | **FIPS 140-3 Host / VM** | `pqc-setup install --client <client> --fips --fips-strict` — see [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) |
 | **Docker / Kubernetes / Air-Gapped** | `docker pull ghcr.io/davejroy/pqc-posture-mcp` — see [`DEPLOY.md`](DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md) |
 
