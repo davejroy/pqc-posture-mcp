@@ -2,7 +2,7 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
-## 1.2.0 (2026-12-13) — Public Zero-Network Read-Only Streamable HTTP Server (`pqc-remote-mcp`) & Privacy Policy
+## 1.2.0 (2026-12-13) — Public Zero-Network Read-Only Streamable HTTP Server (`pqc-remote-mcp`), Privacy Policy & Claude Plugin Icon ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19), [#20](https://github.com/davejroy/pqc-posture-mcp/pull/20))
 
 - **New `pqc-remote-mcp` Entrypoint (`src/pqc_remote_mcp/server.py`):** Added a dedicated, stateless, zero-network, strictly read-only Streamable HTTP MCP server designed for safe public hosting (such as `https://mcp.tyrvant.com/pqc/mcp` and the Claude.ai Connector Directory).
   - Exposes **29 strictly read-only, closed-world tools** (`readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`, explicit `title`, and 100% parameter schema descriptions): all 7 Zero-Trust & PQC mathematical solvers, 11 offline auditing/linting/PEM cert/inline code-scan/offline CMVP/KMS/standards/reporting tools, and 11 citation-verified assessment skills/checks/docs/templates tools (mounted without unannotated `ResourcesAsTools`/`PromptsAsTools` compatibility wrappers).
@@ -11,6 +11,7 @@ All notable changes to `pqc-posture-mcp` are documented here, including pull-req
 - **Scoped Public Read-Only Runtime Mode (`runner.py`):** Added explicit opt-in `allow_public_readonly=True` + `MCP_PUBLIC_READONLY=1` exclusively for `pqc-remote-mcp`, while keeping `pqc-posture-mcp`, `pqc-skills-mcp`, and `pqc-all-mcp` strictly fail-closed on non-loopback HTTP without `MCP_TOKENS_FILE`.
 - **100% Skills Parameter Descriptions (`src/pqc_skills_mcp/server.py`):** Added `Field(description=...)` to remaining skills parameters (`include_subsections`, `scope`, `limit`) for complete top-level JSON schema coverage.
 - **Privacy Policy (`PRIVACY.md`):** Published a clear Privacy Policy covering local zero-telemetry installs, stateless zero-retention remote MCP processing, and optional release-alert sign-up.
+- **Claude Plugin Directory Preparation ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19)):** Added a 1024×1024 listing icon at `plugin/.claude-plugin/icon.png` (preserved by `scripts/build_plugin.py`) and documented the `uv` requirement in `README.md` and `docs/INSTALL.md`.
 - **Tests & Packaging:** Added `tests/test_remote_server.py` verifying tool annotations, 100% schema coverage, forbidden-tool exclusion, fail-closed auth invariants, and `/healthz`; updated `Dockerfile`, `pyproject.toml`, `server.json`, `plugin/`, and `tests/snapshots/tool_surface.sha512.json`.
 
 ---
