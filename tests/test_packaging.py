@@ -25,6 +25,8 @@ def test_versions_agree():
     assert {m.__version__ for m in (pqc_all_mcp, pqc_posture_mcp, pqc_remote_mcp, pqc_setup, pqc_skills_mcp)} == {v}
     assert json.loads((ROOT / "server.json").read_text())["version"] == v
     assert json.loads((ROOT / "server.json").read_text())["packages"][0]["version"] == v
+    gem = json.loads((ROOT / "gemini-extension.json").read_text())
+    assert gem["version"] == v and f"pqc-posture-mcp=={v}" in gem["mcpServers"]["pqc-toolkit"]["args"]
 
 
 def test_plugin_copy_in_sync():

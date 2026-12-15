@@ -41,13 +41,17 @@ from pqc_posture_mcp import (
     cert_strength,
     certs,
     cmvp,
+    cnsa_score,
     codescan,
     drift,
+    exporters,
     fw_verify,
     gap,
     kms_agility,
     lint,
     migration_planner,
+    remediate,
+    sbom_bridge,
     standards,
     zt_graph,
 )
@@ -449,32 +453,53 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except certs.CertError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Scan inline code for crypto use"}, tags={"code", "inventory"})
+    @mcp.tool(annotations={**RO, "title": "Scan inline code, IaC, configs, and docs"}, tags={"code", "inventory"})
     def pqc_scan_code(
         files: Annotated[
             list[dict[str, str]],
             Field(
                 min_length=1,
                 max_length=codescan.MAX_FILES,
-                description="Inline source/manifest list [{path, content}] (max 500 files / 2 MB total)",
+                description="Inline file list [{path, content}] covering code, YAML/JSON/TOML/Terraform/Docker/proxy configs, PEM certs, manifests, Markdown, or Jupyter notebooks (max 500 files / 2 MB total)",
             ),
         ],
         include_pqc_ready: Annotated[
             bool,
             Field(description="Include informational hits for PQC-ready algorithms/libraries such as ML-KEM or ML-DSA (default true)"),
         ] = True,
+        profile: Annotated[
+            Literal["S", "T"],
+            Field(description="Target compliance profile for severity calibration: 'S' (strict CNSA 2.0, default) or 'T' (transition)"),
+        ] = "S",
+        include_docs: Annotated[
+            bool,
+            Field(description="Include fenced snippet and secret auditing for Markdown/RST docs and Jupyter notebooks (default true)"),
+        ] = True,
+        include_tests: Annotated[
+            bool,
+            Field(description="Include findings inside test files/fixtures tagged with context='test' (default true)"),
+        ] = True,
     ) -> dict:
-        """Scan inline application source code and manifests statically for cryptographic primitives.
+        """Scan inline source code, IaC, configs, manifests, notebooks, and docs statically for crypto risks.
 
-        Use this for SAST/SCA crypto discovery on pasted or inline repository files. Use
-        pqc_lint_config for server config files (openssl, traefik, postgres, sshd, swanctl, wireguard).
+        Use this for multi-language Python AST, YAML/K8s/GitHub Actions/Compose/Helm/OpenAPI,
+        JSON/TOML/Terraform/Dockerfile/Nginx/HAProxy/PEM/dotenv/Markdown/Jupyter auditing on
+        inline payloads. Use pqc_lint_config for single-service deep posture grading (openssl,
+        traefik, postgres, sshd, swanctl, wireguard).
 
         Zero network and zero server filesystem access. Lines containing private keys or secrets
-        are never echoed. Returns files_scanned, summary counts, findings, crypto dependencies,
-        CBOM candidates, and secret_warning if keys were spotted.
+        are never echoed. Returns files_scanned, verdict, summary breakdowns (by_category,
+        by_algorithm, by_severity, by_format, by_context), findings, crypto dependencies, CBOM
+        candidates, suppressed_count, and secret_warning if keys were spotted.
         """
         try:
-            res = codescan.scan_files(files, include_info=include_pqc_ready)
+            res = codescan.scan_files(
+                files,
+                include_info=include_pqc_ready,
+                profile=profile,
+                include_docs=include_docs,
+                include_tests=include_tests,
+            )
         except codescan.CodeScanError as exc:
             raise ToolError(str(exc)) from exc
         out = {
@@ -485,13 +510,13 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             "dependencies": res.dependencies,
             "skipped": res.skipped[:50],
             "truncated": res.truncated,
-            "fact_ids": ["omb-m2615"],
+            "fact_ids": ["omb-m2615", "cnsa2-algorithms", "nist-sp800-52r2"],
         }
         if res.secrets_found:
             out["secrets_found"] = res.secrets_found
             out["secret_warning"] = (
-                "Private key material is present in the submitted source. Rotate those keys and "
-                "remove them from history. Their contents were not read into this result."
+                "Private key or hardcoded secret material is present in the submitted source/config. "
+                "Rotate those keys and remove them from history. Their contents were not echoed."
             )
         return out
 
@@ -702,6 +727,105 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             if r.get("grade") not in standards.GRADE_LEGEND:
                 raise ToolError(f"result for {r.get('host', '?')} has an unknown grade")
         return gap.render_report(rows, profile=profile, title=title, include_sources=include_sources, run_at=None)
+
+    @mcp.tool(annotations={**RO, "title": "Compute CNSA 2.0 readiness scorecard"}, tags={"report", "standards"})
+    def pqc_cnsa_score(
+        findings: Annotated[
+            list[dict[str, Any]] | None,
+            Field(max_length=1000, description="Optional findings list from pqc_scan_code to score against CNSA 2.0 pillars"),
+        ] = None,
+        secrets_found: Annotated[
+            list[dict[str, Any]] | None,
+            Field(max_length=200, description="Optional secret-alert metadata list from pqc_scan_code (never pass secret values)"),
+        ] = None,
+        profile: PROFILE = "S",
+        system_name: Annotated[
+            str,
+            Field(max_length=80, description="System label embedded in optional OSCAL/HTML exports (default 'my-environment')"),
+        ] = "my-environment",
+        export_format: Annotated[
+            Literal["none", "sarif", "oscal", "html", "badge"],
+            Field(description="Optional export format: 'none' (default), 'sarif' (SARIF 2.1.0), 'oscal' (OSCAL 1.1.2), 'html' (executive report), or 'badge' (SVG)"),
+        ] = "none",
+    ) -> dict[str, Any]:
+        """Compute a deterministic 0-100 CNSA 2.0 readiness score, deadline matrix, and optional SARIF/OSCAL/HTML export.
+
+        Use this after pqc_scan_code to produce a 5-pillar CNSA 2.0 grade (A+..F), CNSSP 15 /
+        EO 14412 / EO 14306 deadline risk status, MITRE ATT&CK / OWASP mappings, and optional
+        SARIF 2.1.0, NIST OSCAL 1.1.2, HTML, or SVG badge exports. Use pqc_gap_report for an
+        endpoint-by-endpoint markdown report.
+
+        Stateless, zero network, and strictly read-only. Returns score, grade, pillars, deadlines,
+        shields_badge, fact_ids, and the requested export payload when export_format != 'none'.
+        """
+        score_data = cnsa_score.score_posture(
+            findings=findings,
+            secrets_found=secrets_found,
+            profile=profile,
+        )
+        out: dict[str, Any] = dict(score_data)
+        if export_format == "sarif":
+            out["sarif"] = exporters.to_sarif(findings or [], secrets_found=secrets_found)
+        elif export_format == "oscal":
+            out["oscal_export"] = exporters.to_oscal_assessment_results(
+                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
+            )
+        elif export_format == "html":
+            out["html"] = exporters.to_html_report(
+                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
+            )
+        elif export_format == "badge":
+            out["badge_svg"] = cnsa_score.render_badge_svg(score_data)
+        return out
+
+    @mcp.tool(annotations={**RO, "title": "Ingest SBOM for PQC & CNSA 2.0 blockers"}, tags={"inventory", "standards"})
+    def pqc_ingest_sbom(
+        sbom_json: Annotated[
+            str,
+            Field(min_length=2, max_length=2_000_000, description="CycloneDX or SPDX SBOM JSON document string (max 2 MB, max 5000 components)"),
+        ],
+        profile: PROFILE = "S",
+    ) -> dict[str, Any]:
+        """Analyze a CycloneDX or SPDX SBOM for version-level PQC and CNSA 2.0 library blockers.
+
+        Use this to bridge software supply-chain SBOMs into CBOM candidates and identify exact
+        version upgrades required (OpenSSL 3.5+, Go 1.26+, Node 22.20+, Traefik 3.7+, strongSwan
+        6.0.2+, PostgreSQL 18+). Use pqc_scan_code to audit source code and IaC files directly.
+
+        Stateless, zero network, and strictly read-only; raises ToolError on invalid SBOM JSON.
+        Returns sbom_format, summary, components, blockers, cbom_candidates, and fact_ids.
+        """
+        try:
+            return sbom_bridge.analyze_sbom(sbom_json, profile=profile)
+        except sbom_bridge.SbomError as exc:
+            raise ToolError(str(exc)) from exc
+
+    @mcp.tool(annotations={**RO, "title": "Generate CNSA 2.0 remediation diff"}, tags={"lint", "code"})
+    def pqc_generate_fix(
+        kind: Annotated[
+            Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"],
+            Field(description="Target config/IaC/code format: openssl, traefik, nginx, postgres, sshd, swanctl, dockerfile, terraform, or python"),
+        ],
+        text: Annotated[
+            str,
+            Field(min_length=1, max_length=100_000, description="Redacted config, IaC, Dockerfile, or Python snippet to patch (never pass secrets or private keys)"),
+        ],
+        profile: PROFILE = "S",
+    ) -> dict[str, Any]:
+        """Generate a read-only CNSA 2.0 unified diff, verification command, and rollback checklist.
+
+        Use this after pqc_lint_config or pqc_scan_code identifies classical or weak crypto to
+        produce a reviewable unified patch before human-approved deployment. Use pqc_lint_config
+        to grade a service config without generating a patch.
+
+        Stateless, zero network, and zero disk writes; refuses inputs containing private keys or
+        secrets with ToolError. Returns changed, changes, unified_diff, patched_text,
+        verify_command, rollback_steps, and fact_ids.
+        """
+        try:
+            return remediate.generate_fix(kind, text, profile=profile)
+        except remediate.RemediationError as exc:
+            raise ToolError(str(exc)) from exc
 
     @mcp.resource(
         "pqc://brand",

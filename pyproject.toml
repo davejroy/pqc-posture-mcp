@@ -50,6 +50,7 @@ pqc-skills-mcp = "pqc_skills_mcp.server:main"
 pqc-all-mcp = "pqc_all_mcp.server:main"
 pqc-remote-mcp = "pqc_remote_mcp.server:main"
 pqc-setup = "pqc_setup.cli:main"
+pqc-scan = "pqc_posture_mcp.scan_cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = [

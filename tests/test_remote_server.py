@@ -40,8 +40,8 @@ async def test_remote_tool_surface_is_strictly_readonly_and_fully_annotated():
     tools = await mcp.list_tools()
     names = {t.name for t in tools}
 
-    # Exact surface: 7 math + 11 offline posture/standards/report + 11 skills = 29
-    assert len(tools) == 29, f"Expected 29 tools, got {len(tools)}: {sorted(names)}"
+    # Exact surface: 7 math + 14 offline posture/standards/report/remediation/SBOM/CNSA + 11 skills = 32
+    assert len(tools) == 32, f"Expected 32 tools, got {len(tools)}: {sorted(names)}"
     assert names.isdisjoint(FORBIDDEN_TOOLS), f"Forbidden tools exposed: {names & FORBIDDEN_TOOLS}"
 
     for tool in tools:

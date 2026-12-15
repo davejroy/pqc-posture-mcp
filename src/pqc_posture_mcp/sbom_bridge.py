@@ -1,0 +1,208 @@
+# Copyright 2026 Tyrvant Technologies LLC / The pqc-posture-mcp Authors
+# SPDX-License-Identifier: Apache-2.0
+"""SBOM-to-CBOM bridge: evaluate CycloneDX or SPDX SBOMs for version-aware PQC & CNSA 2.0 readiness.
+
+Maps OMB M-26-15 Appendix A Sec. 6 ("SCA on SBOMs ... feeding a central CBOM").
+Pure stdlib, bounded component counts (OWASP LLM10), and sanitized untrusted fields (OWASP LLM01).
+"""
+
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass
+from typing import Any
+
+from pqc_posture_mcp.untrusted import sanitize_text
+
+MAX_SBOM_COMPONENTS = 5000
+
+
+class SbomError(ValueError):
+    pass
+
+
+@dataclass(frozen=True)
+class CapabilityRule:
+    id: str
+    match: re.Pattern[str]
+    display: str
+    min_pqc: tuple[int, ...] | None        # minimum version with FIPS 203/204 support
+    min_cnsa2: tuple[int, ...] | None      # minimum version reaching ML-KEM-1024 / ML-DSA-87
+    fact_id: str
+    upgrade_hint: str
+    research_only: bool = False
+    classical_only: bool = False
+    exception_id: str = ""
+
+
+_CAP_RULES: tuple[CapabilityRule, ...] = (
+    CapabilityRule("openssl", re.compile(r"(?i)(?:^|[/:])openssl(?:-libs)?$"), "OpenSSL", (3, 5, 0), (3, 5, 0), "openssl-35",
+                   "Upgrade to OpenSSL 3.5+ (Debian 13 / Ubuntu 26.04) and set Groups = MLKEM1024:SecP384r1MLKEM1024 explicitly."),
+    CapabilityRule("go", re.compile(r"(?i)(?:^|[/:])(?:go|golang)$"), "Go toolchain", (1, 24, 0), (1, 27, 0), "go-tls",
+                   "Upgrade to Go 1.26+ (SecP384r1MLKEM1024 default) or Go 1.27+ (tls.MLKEM1024 & crypto/mldsa)."),
+    CapabilityRule("node", re.compile(r"(?i)(?:^|[/:])node(?:js)?$"), "Node.js", (22, 20, 0), (22, 20, 0), "runtimes",
+                   "Upgrade to Node 22.20 LTS+ (ships OpenSSL 3.5.2) and configure ecdhCurve for MLKEM1024."),
+    CapabilityRule("openssh", re.compile(r"(?i)(?:^|[/:])openssh(?:-server|-client)?$"), "OpenSSH", (9, 9, 0), None, "openssh-106",
+                   "Upgrade to OpenSSH 10.x for mlkem768x25519-sha256 and keep SSH inside the IPsec ML-KEM-1024 core (exception E-04).",
+                   exception_id="E-04"),
+    CapabilityRule("traefik", re.compile(r"(?i)(?:^|[/:])traefik$"), "Traefik", (3, 7, 0), None, "traefik-37",
+                   "Upgrade to Traefik v3.7+ for SecP384r1MLKEM1024 curvePreferences (H1024 ceiling until pure MLKEM1024 ships).",
+                   exception_id="E-15"),
+    CapabilityRule("strongswan", re.compile(r"(?i)(?:^|[/:])strongswan$"), "strongSwan", (6, 0, 2), (6, 0, 2), "strongswan-6",
+                   "Upgrade to strongSwan 6.0.2+ and enable ke1_mlkem1024 + RFC 8784 ppk_required = yes."),
+    CapabilityRule("postgres", re.compile(r"(?i)(?:^|[/:])postgres(?:ql)?$"), "PostgreSQL", (18, 0, 0), (18, 0, 0), "postgres-18",
+                   "Upgrade to PostgreSQL 18+ (built with OpenSSL 3.5+) and set ssl_groups = 'MLKEM1024:SecP384r1MLKEM1024'."),
+    CapabilityRule("openbao", re.compile(r"(?i)(?:^|[/:])openbao$"), "OpenBao", (2, 7, 0), (2, 7, 0), "openbao-27",
+                   "Upgrade to OpenBao 2.7.0+ for ML-DSA-44/65/87 PKI/Transit and ML-KEM-1024 listeners."),
+    CapabilityRule("cryptography", re.compile(r"(?i)(?:^|[/:])cryptography$"), "pyca/cryptography", (44, 0, 0), (46, 0, 0), "omb-m2615",
+                   "Upgrade pyca/cryptography and linked OpenSSL to 3.5+ for ML-KEM / ML-DSA support."),
+    CapabilityRule("bouncycastle", re.compile(r"(?i)(?:^|[/:])(?:bcprov.*|bouncycastle.*)$"), "Bouncy Castle", (1, 78, 0), (1, 79, 0), "omb-m2615",
+                   "Upgrade Bouncy Castle to 1.79+ for finalized FIPS 203/204 ML-KEM and ML-DSA."),
+    CapabilityRule("rustls", re.compile(r"(?i)(?:^|[/:])rustls(?:-post-quantum)?$"), "rustls", (0, 23, 0), (0, 23, 0), "omb-m2615",
+                   "Upgrade rustls to 0.23+ with aws-lc-rs / rustls-post-quantum provider."),
+    CapabilityRule("aws-lc", re.compile(r"(?i)(?:^|[/:])aws-lc(?:-rs|-fips)?$"), "AWS-LC", (1, 0, 0), (1, 0, 0), "cmvp-pqc",
+                   "Verify FIPS 140-3 CMVP certificate coverage (e.g., #5314) for ML-KEM."),
+    CapabilityRule("noble-pq", re.compile(r"(?i)@noble/post-quantum"), "@noble/post-quantum", (0, 1, 0), (0, 1, 0), "nist-fips203",
+                   "Confirm ML-KEM-1024 and ML-DSA-87 parameter sets for CNSA 2.0."),
+    CapabilityRule("circl", re.compile(r"(?i)cloudflare/circl"), "Cloudflare CIRCL", (1, 4, 0), (1, 5, 0), "nist-fips203",
+                   "Verify finalized FIPS 203/204 parameter sets (not legacy Kyber/Dilithium drafts)."),
+    CapabilityRule("liboqs", re.compile(r"(?i)(?:^|[/:])(?:liboqs|liboqs-python|oqs|oqs-sys)$"), "liboqs", None, None, "cmvp-pqc",
+                   "liboqs is a research library; replace with a FIPS 140-3 validated module before production.",
+                   research_only=True),
+    CapabilityRule("pycrypto", re.compile(r"(?i)(?:^|[/:])(?:pycrypto|pycryptodome|pycryptodomex)$"), "PyCryptodome/PyCrypto", None, None, "omb-m2615",
+                   "No FIPS 203/204 PQC support (pycrypto is unmaintained). Migrate to pyca/cryptography + OpenSSL 3.5+.",
+                   classical_only=True),
+    CapabilityRule("classical-jwt", re.compile(r"(?i)(?:^|[/:])(?:jsonwebtoken|pyjwt|python-jose|node-forge|elliptic|tweetnacl)$"), "Classical JWT/Crypto Lib", None, None, "omb-m2615",
+                   "Classical-only crypto/JWT package unless release notes confirm RFC 9964 ML-DSA support; plan PQC-agile replacement.",
+                   classical_only=True),
+)
+
+
+def _parse_version(raw: str) -> tuple[int, ...] | None:
+    if not raw:
+        return None
+    nums = re.findall(r"\d+", raw)
+    if not nums:
+        return None
+    return tuple(int(x) for x in nums[:3]) + (0,) * max(0, 3 - len(nums[:3]))
+
+
+def _extract_components(doc: dict[str, Any]) -> tuple[str, list[dict[str, str]]]:
+    """Extract normalized `[{name, version, purl}]` from CycloneDX or SPDX JSON."""
+    out: list[dict[str, str]] = []
+    if doc.get("bomFormat") == "CycloneDX" or isinstance(doc.get("components"), list):
+        fmt = "cyclonedx"
+        for c in (doc.get("components") or [])[:MAX_SBOM_COMPONENTS]:
+            if not isinstance(c, dict):
+                continue
+            name = sanitize_text(str(c.get("name") or ""), max_len=160)
+            ver = sanitize_text(str(c.get("version") or ""), max_len=64)
+            purl = sanitize_text(str(c.get("purl") or ""), max_len=240)
+            if name or purl:
+                out.append({"name": name, "version": ver, "purl": purl})
+        return fmt, out
+
+    if "spdxVersion" in doc or isinstance(doc.get("packages"), list):
+        fmt = "spdx"
+        for p in (doc.get("packages") or [])[:MAX_SBOM_COMPONENTS]:
+            if not isinstance(p, dict):
+                continue
+            name = sanitize_text(str(p.get("name") or ""), max_len=160)
+            ver = sanitize_text(str(p.get("versionInfo") or ""), max_len=64)
+            purl = ""
+            for ref in (p.get("externalRefs") or [])[:10]:
+                if isinstance(ref, dict) and ref.get("referenceType") == "purl":
+                    purl = sanitize_text(str(ref.get("referenceLocator") or ""), max_len=240)
+                    break
+            if name or purl:
+                out.append({"name": name, "version": ver, "purl": purl})
+        return fmt, out
+
+    raise SbomError("Unrecognized SBOM format: expected CycloneDX (bomFormat/components) or SPDX (spdxVersion/packages) JSON")
+
+
+def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S") -> dict[str, Any]:
+    """Evaluate a CycloneDX or SPDX SBOM for version-level PQC / CNSA 2.0 readiness and blockers."""
+    if profile not in ("S", "T"):
+        raise SbomError("profile must be 'S' or 'T'")
+    if isinstance(sbom, str):
+        if len(sbom) > 2_000_000:
+            raise SbomError("SBOM JSON exceeds 2 MB limit")
+        try:
+            doc = json.loads(sbom)
+        except ValueError as exc:
+            raise SbomError(f"Invalid SBOM JSON: {exc}") from exc
+    elif isinstance(sbom, dict):
+        doc = sbom
+    else:
+        raise SbomError("sbom must be a JSON string or dict")
+    if not isinstance(doc, dict):
+        raise SbomError("SBOM root must be a JSON object")
+
+    fmt, components = _extract_components(doc)
+    assessed: list[dict[str, Any]] = []
+    blockers: list[dict[str, Any]] = []
+    cbom_candidates: list[dict[str, Any]] = []
+    fact_ids: set[str] = {"omb-m2615"}
+
+    for comp in components:
+        hay = comp["purl"].split("@", 1)[0] if comp["purl"] else comp["name"]
+        for rule in _CAP_RULES:
+            if not (rule.match.search(comp["name"]) or rule.match.search(hay)):
+                continue
+            fact_ids.add(rule.fact_id)
+            vtuple = _parse_version(comp["version"])
+            if rule.research_only:
+                status, sev = "RESEARCH_ONLY", "medium"
+            elif rule.classical_only:
+                status, sev = "BLOCKER", "high"
+            elif vtuple is None:
+                status, sev = "VERSION_UNKNOWN", "medium"
+            elif rule.min_pqc and vtuple < rule.min_pqc:
+                status, sev = "BLOCKER", "high"
+            elif profile == "S" and rule.min_cnsa2 is None:
+                status, sev = "ECOSYSTEM_CEILING", "medium"
+            elif profile == "S" and rule.min_cnsa2 and vtuple < rule.min_cnsa2:
+                status, sev = "HYBRID_ONLY", "medium"
+            else:
+                status, sev = "PQC_READY", "info"
+
+            row: dict[str, Any] = {
+                "component": comp["name"],
+                "version": comp["version"] or "unknown",
+                "library": rule.display,
+                "status": status,
+                "severity": sev,
+                "upgrade_hint": rule.upgrade_hint,
+                "fact_id": rule.fact_id,
+            }
+            if rule.exception_id:
+                row["exception_id"] = rule.exception_id
+            assessed.append(row)
+            if status in ("BLOCKER", "RESEARCH_ONLY"):
+                blockers.append(row)
+            cbom_candidates.append({
+                "name": f"sbom: {comp['name']} {comp['version'] or ''}".strip(),
+                "asset_type": "protocol" if rule.id in ("openssl", "openssh", "traefik", "strongswan", "postgres") else "algorithm",
+                "location": comp["purl"] or comp["name"],
+                "notes": f"{rule.display} ({status}): {rule.upgrade_hint}",
+            })
+            break
+
+    pqc_ready = sum(1 for r in assessed if r["status"] == "PQC_READY")
+    return {
+        "sbom_format": fmt,
+        "profile": profile,
+        "summary": {
+            "total_components": len(components),
+            "crypto_components": len(assessed),
+            "blocker_count": len(blockers),
+            "pqc_ready_count": pqc_ready,
+            "verdict": "BLOCKED" if blockers else ("READY" if pqc_ready else "NO_CRYPTO_COMPONENTS_FOUND"),
+        },
+        "components": assessed,
+        "blockers": blockers,
+        "cbom_candidates": cbom_candidates[:100],
+        "fact_ids": sorted(fact_ids),
+    }

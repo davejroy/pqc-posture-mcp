@@ -37,9 +37,10 @@
 
 Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **mathematically proven Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
-- **`pqc-all-mcp`** *(recommended default, 47 tools)* — Single-install combined server exposing every posture, math, diagnostics, and skills tool.
-- **`pqc-remote-mcp`** *(29 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing all 7 Zero-Trust/PQC math solvers, offline linting, PEM certificate inspection, inline code scanning, offline FIPS 140-3 CMVP lookups, standards facts, and all 11 assessment skills with zero outbound network access or disk writes.
-- **`pqc-posture-mcp`** *(32 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
+- **`pqc-all-mcp`** *(recommended default, 50 tools)* — Single-install combined server exposing every posture, math, remediation, SBOM, diagnostics, and skills tool.
+- **`pqc-remote-mcp`** *(32 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing all 7 Zero-Trust/PQC math solvers, offline linting, PEM certificate inspection, multi-format inline code/IaC scanning, SBOM-to-CBOM blocker analysis, CNSA 2.0 readiness scoring & SARIF/OSCAL/HTML exports, read-only remediation diffs, offline FIPS 140-3 CMVP lookups, standards facts, and all 11 assessment skills with zero outbound network access or disk writes.
+- **`pqc-posture-mcp`** *(35 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, multi-language AST + YAML/IaC/Docker/Terraform/Nginx/PEM/Markdown/Jupyter cryptographic auditing, SBOM-to-CBOM version blocker analysis, CNSA 2.0 readiness scorecard + SARIF/OSCAL/HTML/SVG exports, read-only remediation diffs, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
+- **`pqc-scan` CLI & Reusable GitHub Action (`action.yml`)** *(zero LLM required)* — Drop-in local terminal scanner and CI/CD PR gate outputting SARIF 2.1.0 (GitHub Code Scanning), CycloneDX 1.6 CBOM, NIST OSCAL 1.1.2, offline executive HTML reports, and CNSA 2.0 SVG badges.
 - **`pqc-skills-mcp`** *(11 tools, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
 
 <!-- mcp-name: io.github.davejroy/pqc-posture-mcp -->
@@ -78,6 +79,27 @@ pqc-setup install --client print    # Print copy-paste JSON / TOML / CLI snippet
 
 Verify any install with `pqc-setup doctor` (or `pqc-setup doctor --fips` on a FIPS 140-3 VM).
 
+### Option 3: Zero-LLM CLI (`pqc-scan`) & GitHub Action (CI/CD SARIF + CBOM + CNSA 2.0 Score)
+Run a complete CNSA 2.0 audit on any repository without an LLM, or try the included Before (`F`) → After (`A+`) [`examples/cnsa2-migration-lab/`](examples/cnsa2-migration-lab/README.md):
+```bash
+# Terminal CNSA 2.0 scorecard (Python AST, YAML/K8s/GHA/Helm, Terraform, Docker, Nginx, PEM, Notebooks):
+uvx --from pqc-posture-mcp pqc-scan . --profile S --format table
+
+# CI/CD PR gate + SARIF 2.1.0 + CycloneDX 1.6 CBOM + Executive HTML + OSCAL 1.1.2:
+pqc-scan . --profile S --format sarif --output pqc-results.sarif --fail-on high
+pqc-scan . --profile S --format html  --output cnsa2-report.html
+pqc-scan . --profile S --format oscal --output oscal-results.json
+pqc-scan . --profile S --format badge --output cnsa2-badge.svg
+```
+Drop into `.github/workflows/pqc-cnsa2.yml` for native GitHub Code Scanning:
+```yaml
+- uses: davejroy/pqc-posture-mcp@<40-char-commit-sha>
+  with:
+    profile: "S"
+    fail-on: "high"
+    upload-sarif: "true"
+```
+
 ---
 
 ## Try It in Your First 60 Seconds
@@ -106,7 +128,10 @@ Once connected to **Claude Code, Codex, Gemini, or Claude Desktop**, paste any o
 | `pqc_probe_many` | **Learning-augmented Gittins/SRPT scheduled** parallel sweeps with per-subnet AIMD concurrency governance (no Head-of-Line blocking behind firewalled hosts). |
 | `pqc_inspect_certs` | Classifies X.509 chains (live or PEM) across ML-DSA, SLH-DSA, LMS/XMSS, RSA, and ECDSA OIDs. |
 | `pqc_lint_config` | Static linter for `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` configs against Profile S (CNSA 2.0) or T (transition). |
-| `pqc_scan_code` | SAST/SCA scanner for quantum-vulnerable primitives, weak crypto, hard-coded algorithms, and PQC libraries feeding CBOM candidates. |
+| `pqc_scan_code` | Multi-language Python AST + YAML/K8s/GHA/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfile, Nginx/HAProxy, dotenv, PEM, Markdown, and Jupyter `.ipynb` crypto auditor with FP suppression and CBOM candidates. |
+| `pqc_cnsa_score` | Computes deterministic 0–100 CNSA 2.0 readiness score (`A+`–`F`), 5-pillar breakdown, CNSSP 15 / EO 14412 deadline risk matrix, MITRE ATT&CK / OWASP 2025 mappings, and SARIF 2.1.0 / OSCAL 1.1.2 / HTML / SVG badge exports. |
+| `pqc_ingest_sbom` | Ingests CycloneDX or SPDX SBOM JSON to flag version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`) and emit CBOM candidates. |
+| `pqc_generate_fix` | Generates read-only CNSA 2.0 unified diffs, verification commands, and rollback checklists across OpenSSL, Traefik, Nginx, PostgreSQL, OpenSSH, strongSwan, Dockerfile, Terraform, and Python (refuses secrets). |
 | `pqc_cmvp_lookup` | Checks FIPS 140-3 CMVP certificates (offline register incl. OpenSSL `#5586`, Chainguard `#5523`, AWS-LC `#5314`, Go `#5247` + optional redirect-pinned live lookup). |
 | `pqc_check_kms_agility` | Evaluates KMS/HSM key metadata inventories against OMB M-26-15 App. A Sec. 5 (refuses key material). |
 | `pqc_cbom_*` | Full CycloneDX 1.6 CBOM store & export with constituent combiner dependencies, SHA-512 digest, and monotonic high-water no-backsliding tracking. |
