@@ -9,3 +9,10 @@ Governed AI Engineering.
 
 Built on FastMCP (https://github.com/PrefectHQ/fastmcp), Apache-2.0.
 CycloneDX CBOM validation uses cyclonedx-python-lib, Apache-2.0.
+
+TRADEMARKS (Apache License 2.0, Section 6):
+"Tyrvant", "Tyrvant Technologies", "daveroythecyberguy", and the Tyrvant Technologies
+logo and crest are trademarks of Tyrvant Technologies LLC. The Apache-2.0 license does
+not grant permission to use the trade names, trademarks, service marks, or product names
+of Tyrvant Technologies LLC, except as required for reasonable and customary use in
+describing the origin of the Work and reproducing the content of this NOTICE file.
