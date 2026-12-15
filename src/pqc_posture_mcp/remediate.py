@@ -45,14 +45,14 @@ def _fix_openssl(text: str, profile: str) -> tuple[str, list[str], str]:
     groups = "MLKEM1024:SecP384r1MLKEM1024" if profile == "S" else "SecP384r1MLKEM1024:X25519MLKEM768"
     out = text
     changes: list[str] = []
-    if re.search(r"(?im)^\s*MinProtocol\s*=", out):
-        out = re.sub(r"(?im)^(\s*MinProtocol\s*=\s*).*$", r"\1TLSv1.3", out)
+    if re.search(r"(?im)^[ \t]*MinProtocol[ \t]*=", out):
+        out = re.sub(r"(?im)^([ \t]*MinProtocol[ \t]*=[ \t]*)[^\n]*", r"\1TLSv1.3", out)
     else:
         out = out.rstrip("\n") + "\nMinProtocol = TLSv1.3\n"
     changes.append("Enforce MinProtocol = TLSv1.3")
 
-    if re.search(r"(?im)^\s*Groups\s*=", out):
-        out = re.sub(r"(?im)^(\s*Groups\s*=\s*).*$", rf"\1{groups}", out)
+    if re.search(r"(?im)^[ \t]*Groups[ \t]*=", out):
+        out = re.sub(r"(?im)^([ \t]*Groups[ \t]*=[ \t]*)[^\n]*", rf"\1{groups}", out)
     else:
         out = out.rstrip("\n") + f"\nGroups = {groups}\n"
     changes.append(f"Set Groups = {groups}")
@@ -63,18 +63,18 @@ def _fix_nginx(text: str, profile: str) -> tuple[str, list[str], str]:
     groups = "MLKEM1024:SecP384r1MLKEM1024" if profile == "S" else "SecP384r1MLKEM1024:X25519MLKEM768"
     out = text
     changes: list[str] = []
-    if re.search(r"(?im)^\s*ssl_protocols\b", out):
-        out = re.sub(r"(?im)^(\s*)ssl_protocols\s+[^;]+;", r"\1ssl_protocols TLSv1.3;", out)
+    if re.search(r"(?im)^[ \t]*ssl_protocols\b", out):
+        out = re.sub(r"(?im)^([ \t]*)ssl_protocols[ \t]+[^;\n]+;", r"\1ssl_protocols TLSv1.3;", out)
     else:
         out = out.rstrip("\n") + "\nssl_protocols TLSv1.3;\n"
     changes.append("Restrict ssl_protocols to TLSv1.3")
 
-    if re.search(r"(?im)^\s*ssl_ciphers\b", out):
-        out = re.sub(r"(?im)^(\s*)ssl_ciphers\s+[^;]+;", r"\1ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;", out)
+    if re.search(r"(?im)^[ \t]*ssl_ciphers\b", out):
+        out = re.sub(r"(?im)^([ \t]*)ssl_ciphers[ \t]+[^;\n]+;", r"\1ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;", out)
         changes.append("Replace legacy ssl_ciphers with TLS 1.3 TLS_AES_256_GCM_SHA384")
 
-    if re.search(r"(?im)^\s*(?:ssl_ecdh_curve|ssl_conf_command\s+Groups)\b", out):
-        out = re.sub(r"(?im)^(\s*)(?:ssl_ecdh_curve|ssl_conf_command\s+Groups)\s+[^;]+;", rf"\1ssl_conf_command Groups {groups};", out)
+    if re.search(r"(?im)^[ \t]*(?:ssl_ecdh_curve|ssl_conf_command[ \t]+Groups)\b", out):
+        out = re.sub(r"(?im)^([ \t]*)(?:ssl_ecdh_curve|ssl_conf_command[ \t]+Groups)[ \t]+[^;\n]+;", rf"\1ssl_conf_command Groups {groups};", out)
     else:
         out = out.rstrip("\n") + f"\nssl_conf_command Groups {groups};\n"
     changes.append(f"Set ssl_conf_command Groups {groups}")
@@ -85,15 +85,15 @@ def _fix_traefik(text: str, profile: str) -> tuple[str, list[str], str]:
     curves = "        - SecP384r1MLKEM1024" if profile == "S" else "        - SecP384r1MLKEM1024\n        - X25519MLKEM768"
     out = text
     changes: list[str] = []
-    if re.search(r"(?im)^\s*minVersion\s*:", out):
-        out = re.sub(r"(?im)^(\s*minVersion\s*:\s*).*$", r"\1VersionTLS13", out)
+    if re.search(r"(?im)^[ \t]*minVersion[ \t]*:", out):
+        out = re.sub(r"(?im)^([ \t]*minVersion[ \t]*:[ \t]*)[^\n]*", r"\1VersionTLS13", out)
     else:
         out = out.rstrip("\n") + "\n      minVersion: VersionTLS13\n"
     changes.append("Enforce minVersion: VersionTLS13")
 
-    if re.search(r"(?im)^\s*curvePreferences\s*:", out):
+    if re.search(r"(?im)^[ \t]*curvePreferences[ \t]*:", out):
         out = re.sub(
-            r"(?im)^(\s*)curvePreferences\s*:(?:[^\n]*\n(?:\1[ \t]+-[^\n]*\n)*|[^\n]*)",
+            r"(?im)^([ \t]*)curvePreferences[ \t]*:(?:[^\n]*\n(?:\1[ \t]+-[^\n]*\n)*|[^\n]*)",
             rf"\1curvePreferences:\n{curves}\n",
             out,
         )
@@ -108,8 +108,8 @@ def _fix_postgres(text: str, profile: str) -> tuple[str, list[str], str]:
     out = text
     changes: list[str] = []
     for key, val in (("ssl", "on"), ("ssl_min_protocol_version", "'TLSv1.3'"), ("ssl_groups", f"'{groups}'")):
-        if re.search(rf"(?im)^\s*{key}\s*=", out):
-            out = re.sub(rf"(?im)^(\s*{key}\s*=\s*).*$", rf"\1{val}", out)
+        if re.search(rf"(?im)^[ \t]*{key}[ \t]*=", out):
+            out = re.sub(rf"(?im)^([ \t]*{key}[ \t]*=[ \t]*)[^\n]*", rf"\1{val}", out)
         else:
             out = out.rstrip("\n") + f"\n{key} = {val}\n"
         changes.append(f"Set {key} = {val}")
@@ -119,35 +119,35 @@ def _fix_postgres(text: str, profile: str) -> tuple[str, list[str], str]:
 def _fix_sshd(text: str, profile: str) -> tuple[str, list[str], str]:
     out = text
     changes: list[str] = []
-    if re.search(r"(?im)^\s*KexAlgorithms\b", out):
-        out = re.sub(r"(?im)^(\s*KexAlgorithms\s+).*$", r"\1mlkem768x25519-sha256", out)
+    if re.search(r"(?im)^[ \t]*KexAlgorithms\b", out):
+        out = re.sub(r"(?im)^([ \t]*KexAlgorithms[ \t]+)[^\n]*", r"\1mlkem768x25519-sha256", out)
     else:
         out = out.rstrip("\n") + "\nKexAlgorithms mlkem768x25519-sha256\n"
     changes.append("Restrict KexAlgorithms to mlkem768x25519-sha256 (keep SSH inside IPsec core per exception E-04)")
 
-    if re.search(r"(?im)^\s*Ciphers\b", out):
-        out = re.sub(r"(?im)^(\s*Ciphers\s+).*$", r"\1aes256-gcm@openssh.com", out)
+    if re.search(r"(?im)^[ \t]*Ciphers\b", out):
+        out = re.sub(r"(?im)^([ \t]*Ciphers[ \t]+)[^\n]*", r"\1aes256-gcm@openssh.com", out)
     else:
         out = out.rstrip("\n") + "\nCiphers aes256-gcm@openssh.com\n"
     changes.append("Restrict Ciphers to aes256-gcm@openssh.com")
-    return out, changes, "sshd -t && pqc_probe_ssh(host='<host>', port=22, authorized_to_scan=True)"
+    return out, changes, "sshd -t && pqc_probe_network(target='<host>', protocol='ssh', port=22, authorized_to_scan=True)"
 
 
 def _fix_swanctl(text: str, profile: str) -> tuple[str, list[str], str]:
     out = text
     changes: list[str] = []
-    if re.search(r"(?im)^\s*proposals\s*=", out):
-        out = re.sub(r"(?im)^(\s*proposals\s*=\s*).*$", r"\1aes256gcm16-prfsha384-ecp384-ke1_mlkem1024", out)
-    if re.search(r"(?im)^\s*esp_proposals\s*=", out):
-        out = re.sub(r"(?im)^(\s*esp_proposals\s*=\s*).*$", r"\1aes256gcm16-ecp384-ke1_mlkem1024", out)
-    if re.search(r"(?im)^\s*version\s*=\s*1\b", out):
-        out = re.sub(r"(?im)^(\s*version\s*=\s*)1\b", r"\g<1>2", out)
-    if not re.search(r"(?im)^\s*ppk_required\s*=\s*yes", out):
+    if re.search(r"(?im)^[ \t]*proposals[ \t]*=", out):
+        out = re.sub(r"(?im)^([ \t]*proposals[ \t]*=[ \t]*)[^\n]*", r"\1aes256gcm16-prfsha384-ecp384-ke1_mlkem1024", out)
+    if re.search(r"(?im)^[ \t]*esp_proposals[ \t]*=", out):
+        out = re.sub(r"(?im)^([ \t]*esp_proposals[ \t]*=[ \t]*)[^\n]*", r"\1aes256gcm16-ecp384-ke1_mlkem1024", out)
+    if re.search(r"(?im)^[ \t]*version[ \t]*=[ \t]*1\b", out):
+        out = re.sub(r"(?im)^([ \t]*version[ \t]*=[ \t]*)1\b", r"\g<1>2", out)
+    if not re.search(r"(?im)^[ \t]*ppk_required[ \t]*=[ \t]*yes", out):
         out = out.rstrip("\n") + "\n    ppk_required = yes\n"
-    if not re.search(r"(?im)^\s*fragmentation\s*=\s*(?:yes|force)", out):
+    if not re.search(r"(?im)^[ \t]*fragmentation[ \t]*=[ \t]*(?:yes|force)", out):
         out = out.rstrip("\n") + "    fragmentation = yes\n"
     changes.append("Upgrade IKEv2/ESP proposals to aes256gcm16 + ecp384 + ke1_mlkem1024, ppk_required = yes, fragmentation = yes")
-    return out, changes, "swanctl --load-all --noprompt && pqc_probe_ike(host='<host>', authorized_to_scan=True)"
+    return out, changes, "swanctl --load-all --noprompt && pqc_probe_network(target='<host>', protocol='ike', authorized_to_scan=True)"
 
 
 def _fix_dockerfile(text: str, profile: str) -> tuple[str, list[str], str]:
@@ -180,7 +180,7 @@ def _fix_terraform(text: str, profile: str) -> tuple[str, list[str], str]:
     if re.search(r'(?i)(customer_master_key_spec|key_spec)\s*=\s*"RSA_\d+"', out):
         out = re.sub(r'(?i)((?:customer_master_key_spec|key_spec)\s*=\s*)"RSA_\d+"', r'\1"ML_DSA_87" # or "ML_KEM_1024" for KEM', out)
         changes.append("Upgrade AWS KMS key_spec from RSA to CNSA 2.0 ML_DSA_87 / ML_KEM_1024")
-    return out, changes, "terraform plan && pqc_scan_code(files=[...], profile='S')"
+    return out, changes, "terraform plan && pqc_audit_codebase(mode='files', files=[...], profile='S')"
 
 
 def _fix_python(text: str, profile: str) -> tuple[str, list[str], str]:

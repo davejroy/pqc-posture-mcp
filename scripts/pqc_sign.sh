@@ -36,7 +36,7 @@ case "$cmd" in
     dir="${1:?usage: keygen DIR}"
     umask 077
     mkdir -p "$dir"
-    [ -e "$dir/release-mldsa87.key" ] && die "$dir/release-mldsa87.key exists; refusing to overwrite"
+    [[ -e "$dir/release-mldsa87.key" ]] && die "$dir/release-mldsa87.key exists; refusing to overwrite"
     "$OPENSSL" genpkey -algorithm ML-DSA-87 -aes-256-cbc -out "$dir/release-mldsa87.key"
     "$OPENSSL" pkey -in "$dir/release-mldsa87.key" -pubout -out "$dir/release-mldsa87.pub"
     echo "public key: $dir/release-mldsa87.pub  sha512: $(sha512sum "$dir/release-mldsa87.pub" | cut -d' ' -f1)"

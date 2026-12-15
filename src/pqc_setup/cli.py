@@ -385,7 +385,7 @@ def _pick_clients(want: str, desktop_cfg: Path | None, have_code: bool,
 
 def _install_json_client(label: str, path: Path, flavor: str, targets: str | None, *,
                          fips: bool, fips_strict: bool, openssl_conf: str | None,
-                         dry_run: bool, restart_hint: str) -> int:
+                         dry_run: bool, restart_hint: str) -> None:
     cfg = load_config(path)
     new, changes = build_config(
         cfg, flavor, targets, fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
@@ -395,15 +395,14 @@ def _install_json_client(label: str, path: Path, flavor: str, targets: str | Non
         _say(f"  {c}")
     if dry_run:
         _say("  (dry run: nothing was written)")
-        return 0
+        return
     if new == cfg:
         _say("  No change needed.")
-        return 0
+        return
     backup = write_config(path, new)
     if backup:
         _say(f"  Backup saved: {backup}")
     _say(f"  Done. {restart_hint}")
-    return 0
 
 
 def cmd_install(a: argparse.Namespace) -> int:
@@ -440,7 +439,7 @@ def cmd_install(a: argparse.Namespace) -> int:
                      "or use --client print to get the lines to paste.")
                 rc = 1
                 continue
-            rc |= _install_json_client(
+            _install_json_client(
                 "Claude Desktop", desktop_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
@@ -486,14 +485,14 @@ def cmd_install(a: argparse.Namespace) -> int:
                 _say(f"  Backup saved: {backup}")
             _say("  Done. Start a new Codex session to use it.")
         elif client == "gemini":
-            rc |= _install_json_client(
+            _install_json_client(
                 "Gemini CLI / Antigravity", gemini_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
                 restart_hint="Start a new Gemini CLI / Antigravity session to use it.",
             )
         elif client == "cursor":
-            rc |= _install_json_client(
+            _install_json_client(
                 "Cursor", cursor_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
