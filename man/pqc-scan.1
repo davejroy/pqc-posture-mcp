@@ -1,0 +1,119 @@
+.TH PQC-SCAN 1 "December 2026" "pqc-posture-mcp 1.2.0" "Tyrvant Technologies Manual"
+.SH NAME
+pqc-scan \- Zero-LLM multi-format CNSA 2.0 and post-quantum cryptographic auditor
+.SH SYNOPSIS
+.B pqc-scan
+.RI [ PATH ]
+.RB [ \-\-profile
+.IR S | T ]
+.RB [ \-\-format
+.IR table | json | markdown | sarif | cbom | oscal | html | badge ]
+.RB [ \-\-output
+.IR FILE ]
+.RB [ \-\-system\-name
+.IR NAME ]
+.RB [ \-\-sbom
+.IR SBOM.json ]
+.RB [ \-\-baseline
+.IR BASELINE.json ]
+.RB [ \-\-fail\-on
+.IR none | high | medium | any | score:<N> ]
+.RB [ \-\-no\-docs ]
+.RB [ \-\-no\-tests ]
+.RB [ \-\-no\-pqc\-ready ]
+.SH DESCRIPTION
+.B pqc-scan
+performs offline, deterministic, zero-LLM cryptographic auditing across source code
+(Python AST with intra-scope constant propagation plus comment-aware rules for Go, JS/TS,
+Java/Kotlin, C/C++, Rust, C#, Ruby, PHP, Swift, Shell), IaC and configs (YAML, Kubernetes,
+GitHub Actions, Helm, Docker Compose, OpenAPI, JSON/JWKS, TOML, Terraform/HCL, Dockerfile,
+Nginx/HAProxy/OpenSSL/SSH/strongSwan, dotenv, X.509 PEM), Markdown fenced code blocks,
+and Jupyter (.ipynb) notebooks.
+.PP
+It computes a deterministic 0-100 CNSA 2.0 readiness score (A+ through F) across 5 pillars
+(Key Establishment, Signatures, Symmetric/Hash, Protocol Floor, Agility/Hygiene) with
+MITRE ATT&CK and OWASP Top 10:2025 threat mappings.
+.SH OPTIONS
+.TP
+.I PATH
+Directory or single file to scan (default: current directory \fB.\fR).
+.TP
+.BI \-\-profile " S|T"
+Compliance profile: \fBS\fR (strict CNSA 2.0, default) or \fBT\fR (transition profile).
+.TP
+.BI \-\-format " FORMAT"
+Output format: \fBtable\fR (default), \fBjson\fR, \fBmarkdown\fR, \fBsarif\fR (OASIS SARIF 2.1.0),
+\fBcbom\fR (CycloneDX 1.6 CBOM + SHA-512), \fBoscal\fR (NIST OSCAL 1.1.2 Assessment Results),
+\fBhtml\fR (CSP-locked executive report), or \fBbadge\fR (SVG readiness badge).
+.TP
+.BI \-\-output " FILE"
+Write output to \fIFILE\fR instead of stdout. Output path is excluded from scanning.
+.TP
+.BI \-\-system\-name " NAME"
+System or repository name embedded in CBOM, OSCAL, and HTML reports (default: \fBtarget-repo\fR).
+.TP
+.BI \-\-sbom " FILE"
+Ingest a CycloneDX or SPDX SBOM JSON file to report version-level PQC/CNSA 2.0 library blockers.
+.TP
+.BI \-\-baseline " FILE"
+Compare against a prior \fBpqc-scan\fR JSON or SARIF report using SHA-512 finding fingerprints
+and report/gate only new regressions.
+.TP
+.BI \-\-fail\-on " RULE"
+CI/CD gate: \fBnone\fR (default), \fBhigh\fR, \fBmedium\fR, \fBany\fR, or \fBscore:<0-100>\fR.
+.TP
+.BI \-\-only " MODULE"
+Run a single module (\fBcode\fR, \fBiac\fR, \fBdocs\fR, \fBsecrets\fR, \fBsbom\fR) or \fBall\fR (default).
+.TP
+.BI \-\-exclude " GLOB"
+Exclude matching paths (repeatable). Also auto-loads globs from \fB.pqcignore\fR.
+.TP
+.B \-\-examples
+Print copy-paste CLI recipes and exit 0.
+.TP
+.B \-\-no\-docs
+Skip Markdown and Jupyter notebook auditing.
+.TP
+.B \-\-no\-tests
+Exclude test files and fixtures.
+.TP
+.B \-\-no\-pqc\-ready
+Omit informational PQC-ready hits.
+.SH EXIT STATUS
+.TP
+.B 0
+Scan completed and passed \fB\-\-fail\-on\fR gate.
+.TP
+.B 1
+Scan completed and violated \fB\-\-fail\-on\fR gate (or committed secrets found).
+.TP
+.B 2
+Invalid arguments, unreadable path, or malformed SBOM/baseline file.
+.SH EXAMPLES
+.TP
+Terminal CNSA 2.0 scorecard:
+.B pqc-scan . --profile S --format table
+.TP
+GitHub Code Scanning SARIF + CI gate:
+.B pqc-scan . --profile S --format sarif --output pqc-results.sarif --fail-on high
+.TP
+PR regression diff mode:
+.B pqc-scan . --profile S --baseline baseline.json --format markdown --fail-on high
+.TP
+Executive HTML + NIST OSCAL 1.1.2 report with SBOM:
+.B pqc-scan . --profile S --sbom sbom.cdx.json --format html --output report.html
+.SH AUTHORIZED USE & DISCLAIMER
+This software is intended strictly for official, sanctioned, and defensive auditing of
+codebases, configurations, and infrastructure you own or have prior written authorization
+to assess. Users must comply with all applicable federal, state, local, and international
+laws. Provided "AS IS" under Apache-2.0 Sections 7-8; Tyrvant Technologies LLC assumes
+no legal liability for misuse or unauthorized use.
+.SH SEE ALSO
+.BR pqc-posture-mcp (1),
+.I docs/CLI-REFERENCE.md ,
+.I docs/MATHEMATICAL-FOUNDATIONS.md
+.SH AUTHORS
+David J. Roy, CISSP (daveroythecyberguy) and Tyrvant Technologies LLC <info@tyrvant.com>.
+.SH COPYRIGHT & TRADEMARKS
+Copyright (C) 2026 Tyrvant Technologies LLC. Licensed under Apache-2.0.
+Trademarks reserved per Apache-2.0 Section 6 (see NOTICE).

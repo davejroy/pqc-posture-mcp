@@ -26,9 +26,10 @@ Then connect your preferred AI client in **one command**:
 > **Need FIPS 140-3?** Add `--fips` (or `--fips-strict`) to `pqc-setup install` and install against your OS system Python — see [FIPS-140-3-INSTALL.md](FIPS-140-3-INSTALL.md).
 
 ### Choosing the Right Flavor for Your Model
-- **`--flavor all`** *(default, 46 tools)*: Best for Claude 4.x, OpenAI Codex / GPT-5, and Gemini 2.5/3.x.
-- **`--flavor posture`** *(31 tools)*: Probes, CBOM, compliance & 7 math solvers without skills text (leaner context).
-- **`--flavor skills`** *(11 tools)*: Offline Zero-Trust & PQC assessment skills/templates with **zero network access**.
+- **`--flavor all`** *(default, 50 tools)*: Best for Claude 4.x, OpenAI Codex / GPT-5, and Gemini 2.5/3.x.
+- **`--flavor posture`** *(35 tools)*: Probes, multi-format code/IaC auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM, compliance & 7 math solvers without skills text (leaner context).
+- **`--flavor skills`** *(15 tools)*: Offline Zero-Trust & PQC assessment skills/templates (11 core tools + 4 compatibility views) with **zero network access**.
+- **Zero-LLM Terminal CLI (`pqc-scan`)**: Run `pqc-scan . --profile S --format table` (or `sarif`, `cbom`, `oscal`, `html`, `markdown`, `badge`) with no LLM or network access required.
 
 Verify your setup anytime:
 ```bash
@@ -55,7 +56,7 @@ It deterministically proves Rule 2 is completely shadowed by Rule 1, flags Rule 
 > *- `edge-tls` (grade H768, 7-year data sensitivity, 25h effort, depends on `pki-root`)*
 > *- `internal-ssh` (grade C, 5-year data sensitivity, 20h effort)"*
 
-It computes stochastic Mosca risk ($X + Y > Z$) and returns an optimal dependency-ordered rollout plan.
+It computes stochastic Mosca risk ($X + Y > Z$; Mosca 2018) and returns a priority-ranked, dependency-ordered rollout plan. See [`MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the exact equations, scope notes, and peer-reviewed citations behind all 7 solvers.
 
 ### 3. Live Network Probe — Grade a Local or Private Host (`pqc_probe_tls`, `pqc_probe_ssh`)
 By default, live probes only connect to **RFC 1918 / loopback private ranges** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`) and require explicit scan authorization (`authorized_to_scan=true`).

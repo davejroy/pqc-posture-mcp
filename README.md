@@ -37,9 +37,11 @@
 
 Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **formally checked Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
-- **`pqc-all-mcp`** *(recommended default, 47 tools)* — Single-install combined server exposing every posture, math, diagnostics, and skills tool.
-- **`pqc-posture-mcp`** *(32 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, source/dependency SAST/SCA scanning, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
-- **`pqc-skills-mcp`** *(11 tools, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
+- **`pqc-all-mcp`** *(recommended default, 50 tools)* — Single-install combined server exposing every posture, math, remediation, SBOM, diagnostics, and skills tool.
+- **`pqc-remote-mcp`** *(32 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing all 7 Zero-Trust/PQC math solvers, offline linting, PEM certificate inspection, multi-format inline code/IaC scanning, SBOM-to-CBOM blocker analysis, CNSA 2.0 readiness scoring & SARIF/OSCAL/HTML exports, read-only remediation diffs, offline FIPS 140-3 CMVP lookups, standards facts, and all 11 assessment skills with zero outbound network access or disk writes.
+- **`pqc-posture-mcp`** *(35 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, multi-language AST + YAML/IaC/Docker/Terraform/Nginx/PEM/Markdown/Jupyter cryptographic auditing, SBOM-to-CBOM version blocker analysis, CNSA 2.0 readiness scorecard + SARIF/OSCAL/HTML/SVG exports, read-only remediation diffs, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
+- **`pqc-scan` CLI & Reusable GitHub Action (`action.yml`)** *(zero LLM required)* — Drop-in local terminal scanner and CI/CD PR gate outputting SARIF 2.1.0 (GitHub Code Scanning), CycloneDX 1.6 CBOM, NIST OSCAL 1.1.2, offline executive HTML reports, and CNSA 2.0 SVG badges.
+- **`pqc-skills-mcp`** *(15 tools — 11 core + 4 compatibility views, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
 
 <!-- mcp-name: io.github.davejroy/pqc-posture-mcp -->
 
@@ -77,6 +79,27 @@ pqc-setup install --client print    # Print copy-paste JSON / TOML / CLI snippet
 
 Verify any install with `pqc-setup doctor` (or `pqc-setup doctor --fips` on a FIPS 140-3 VM).
 
+### Option 3: Zero-LLM CLI (`pqc-scan`) & GitHub Action (CI/CD SARIF + CBOM + CNSA 2.0 Score)
+Run a complete CNSA 2.0 audit on any repository without an LLM, or try the included Before (`F`) → After (`A+`) [`examples/cnsa2-migration-lab/`](examples/cnsa2-migration-lab/README.md):
+```bash
+# Terminal CNSA 2.0 scorecard (Python AST, YAML/K8s/GHA/Helm, Terraform, Docker, Nginx, PEM, Notebooks):
+uvx --from pqc-posture-mcp pqc-scan . --profile S --format table
+
+# CI/CD PR gate + SARIF 2.1.0 + CycloneDX 1.6 CBOM + Executive HTML + OSCAL 1.1.2:
+pqc-scan . --profile S --format sarif --output pqc-results.sarif --fail-on high
+pqc-scan . --profile S --format html  --output cnsa2-report.html
+pqc-scan . --profile S --format oscal --output oscal-results.json
+pqc-scan . --profile S --format badge --output cnsa2-badge.svg
+```
+Drop into `.github/workflows/pqc-cnsa2.yml` for native GitHub Code Scanning:
+```yaml
+- uses: davejroy/pqc-posture-mcp@<40-char-commit-sha>
+  with:
+    profile: "S"
+    fail-on: "high"
+    upload-sarif: "true"
+```
+
 ---
 
 ## Try It in Your First 60 Seconds
@@ -105,7 +128,10 @@ Once connected to **Claude Code, Codex, Gemini, or Claude Desktop**, paste any o
 | `pqc_probe_many` | **Learning-augmented Gittins/SRPT scheduled** parallel sweeps with per-subnet AIMD concurrency governance (no Head-of-Line blocking behind firewalled hosts). |
 | `pqc_inspect_certs` | Classifies X.509 chains (live or PEM) across ML-DSA, SLH-DSA, LMS/XMSS, RSA, and ECDSA OIDs. |
 | `pqc_lint_config` | Static linter for `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` configs against Profile S (CNSA 2.0) or T (transition). |
-| `pqc_scan_code` | SAST/SCA scanner for quantum-vulnerable primitives, weak crypto, hard-coded algorithms, and PQC libraries feeding CBOM candidates. |
+| `pqc_scan_code` | Multi-language Python AST + YAML/K8s/GHA/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfile, Nginx/HAProxy, dotenv, PEM, Markdown, and Jupyter `.ipynb` crypto auditor with FP suppression and CBOM candidates. |
+| `pqc_cnsa_score` | Computes deterministic 0–100 CNSA 2.0 readiness score (`A+`–`F`), 5-pillar breakdown, CNSSP 15 / EO 14412 deadline risk matrix, MITRE ATT&CK / OWASP 2025 mappings, and SARIF 2.1.0 / OSCAL 1.1.2 / HTML / SVG badge exports. |
+| `pqc_ingest_sbom` | Ingests CycloneDX or SPDX SBOM JSON to flag version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`) and emit CBOM candidates. |
+| `pqc_generate_fix` | Generates read-only CNSA 2.0 unified diffs, verification commands, and rollback checklists across OpenSSL, Traefik, Nginx, PostgreSQL, OpenSSH, strongSwan, Dockerfile, Terraform, and Python (refuses secrets). |
 | `pqc_cmvp_lookup` | Checks FIPS 140-3 CMVP certificates (offline register incl. OpenSSL `#5586`, Chainguard `#5523`, AWS-LC `#5314`, Go `#5247` + optional redirect-pinned live lookup). |
 | `pqc_check_kms_agility` | Evaluates KMS/HSM key metadata inventories against OMB M-26-15 App. A Sec. 5 (refuses key material). |
 | `pqc_cbom_*` | Full CycloneDX 1.6 CBOM store & export with constituent combiner dependencies, SHA-512 digest, and monotonic high-water no-backsliding tracking. |
@@ -137,7 +163,7 @@ Pure-Python, deterministic math tools with no external solver. They check Zero-T
 
 Runs **100% locally with zero telemetry** and is engineered for Federal, State & Local (SLTT / TX-RAMP / StateRAMP), CMMC 2.0, FedRAMP, and commercial Zero-Trust environments:
 
-- **Guides & Playbooks:** [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/ERROR-CODES.md`](docs/ERROR-CODES.md) (`PQC-E100`–`PQC-E599` diagnostics & `doctor --json`) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (formal theorems & proofs) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) (FIPS 140-3 VM/container guide) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
+- **Guides, Manuals & Scholarly Citations:** [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md) (complete CLI commands, flags, env vars & Unix `man pqc-posture-mcp` / `man pqc-scan` pages) · [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/ERROR-CODES.md`](docs/ERROR-CODES.md) (`PQC-E100`–`PQC-E599` diagnostics & `doctor --json`) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (quantum threat theory, Shor/Grover/Regev/Mosca/NIST FIPS 203–205 citations, formal models & DOI-verified bibliography) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) (FIPS 140-3 VM/container guide) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
 
 - **OWASP Top 10:2025 & OWASP LLM Top 10 (2025):** Dual-layer indirect prompt-injection defense ($O(n)$ 21-state NFA nonce-fenced evidence blocks + global `OutputGuardMiddleware`), secret redaction, `MCP_TOOL_SURFACE_SHA512` rug-pull pinning, per-tool RBAC scopes (`pqc:read`, `pqc:write`, `pqc:ack_backslide`), $O(1)$ GCRA + keyed HMAC-SHA384 Count-Min Sketch + Page spray e-detector HTTP throttling, and strict HTTP security headers.
 - **FIPS 140-3 Mode:** `--fips` / `--fips-strict` installer & `pqc-setup` flags force OS system Python linkage (`--python-preference only-system`), validate kernel & OpenSSL FIPS providers via `pqc-setup doctor --fips`, and fail closed on non-FIPS hosts when `PQC_FIPS_STRICT=1`.
@@ -205,6 +231,8 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 
 | Platform | Purpose | Verified Link |
 |---|---|---|
+| **Public Remote MCP Hub** | Hosted zero-network read-only Streamable HTTP connector & registry | [mcp.tyrvant.com](https://mcp.tyrvant.com) (`https://mcp.tyrvant.com/pqc/mcp`) |
+| **Privacy Policy** | Stateless zero-retention data handling policy | [PRIVACY.md](PRIVACY.md) / [mcp.tyrvant.com/privacy](https://mcp.tyrvant.com/privacy) |
 | **PyPI** | Official Python package (`uv tool install pqc-posture-mcp`) | [pypi.org/project/pqc-posture-mcp](https://pypi.org/project/pqc-posture-mcp/) |
 | **GHCR Container** | Signed & SLSA-attested Docker image | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
 | **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |
@@ -214,9 +242,13 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 | **Glama MCP Directory** | Approved MCP directory listing & container inspection | [glama.ai/mcp/servers/@davejroy/pqc-posture-mcp](https://glama.ai/mcp/servers/@davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | Community MCP server catalog listing | [mcp.so/servers/pqc-posture-mcp](https://mcp.so/servers/pqc-posture-mcp) |
 
-## License & Enterprise Support
+## Authorized Use, License & Enterprise Support
 
-`pqc-posture-mcp` is **100% free and open source under the [Apache-2.0 License](LICENSE)** (see [`NOTICE`](NOTICE)) — free for commercial, enterprise, federal, state, and local government use with zero per-seat or commercial-use licensing fees. Built on [FastMCP](https://github.com/PrefectHQ/fastmcp).
+> **Authorized & Lawful Use Only (Disclaimer & Limitation of Liability):** `pqc-posture-mcp` and `pqc-scan` are defensive cryptographic-readiness tools intended **solely for official, sanctioned, and authorized use** on systems, codebases, and networks you own or have **prior written permission** from the owner to assess. This toolkit is **not** intended for unauthorized scanning, reconnaissance, or malicious activity. You are solely responsible for complying with all applicable **federal, state, local, and international laws** (including the CFAA, 18 U.S.C. § 1030). Per **Apache-2.0 Sections 7–8**, this software is provided **"AS IS"** without warranty, and **Tyrvant Technologies LLC** assumes no legal liability for misuse or unauthorized use (see [`SECURITY.md`](SECURITY.md)).
+
+`pqc-posture-mcp` is **Copyright © 2026 Tyrvant Technologies LLC** and is **100% free and open source under the [Apache-2.0 License](LICENSE)** (see [`NOTICE`](NOTICE)) — free for commercial, enterprise, federal, state, and local government use with zero per-seat or commercial-use licensing fees. Built on [FastMCP](https://github.com/PrefectHQ/fastmcp).
+
+> **Trademarks & Ownership (Apache-2.0 Section 6):** *"Tyrvant"*, *"Tyrvant Technologies"*, *"daveroythecyberguy"*, and the Tyrvant Technologies logo/crest are trademarks of **Tyrvant Technologies LLC**. The Apache-2.0 license grants broad rights to use, modify, and distribute the software, but does not grant rights to use Tyrvant Technologies trademarks, trade names, or logos except as required for reasonable and customary attribution.
 
 **Need hands-on CNSA 2.0 readiness, custom enterprise integration, or dedicated SLA support?** **Tyrvant Technologies LLC** (Veteran-Owned · Certified Texas VetHUB) offers commercial PQC/Zero-Trust assessments, architecture remediation, CMMC/FedRAMP/TX-RAMP advisory, and private enterprise deployment engineering — contact **[info@tyrvant.com](mailto:info@tyrvant.com)** or visit **[tyrvant.com](https://tyrvant.com)**.
 

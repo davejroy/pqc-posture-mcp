@@ -1,0 +1,101 @@
+# Copyright 2026 Tyrvant Technologies LLC / The pqc-posture-mcp Authors
+# SPDX-License-Identifier: Apache-2.0
+name: "Tyrvant PQC & CNSA 2.0 Cryptographic Auditor"
+description: "Scan code, YAML, IaC, containers, certs, and notebooks for PQC/CNSA 2.0 readiness, emit SARIF 2.1.0 & CycloneDX 1.6 CBOM."
+author: "Tyrvant Technologies LLC"
+branding:
+  icon: "shield"
+  color: "blue"
+
+inputs:
+  path:
+    description: "Repository path to scan (default: .)"
+    required: false
+    default: "."
+  profile:
+    description: "Target compliance profile: S (strict CNSA 2.0) or T (transition)"
+    required: false
+    default: "S"
+  baseline:
+    description: "Optional path to a prior pqc-scan JSON/SARIF baseline file to gate only new regressions"
+    required: false
+    default: ""
+  fail-on:
+    description: "Fail build threshold: none | high | medium | any | score:<0-100>"
+    required: false
+    default: "none"
+  sarif-file:
+    description: "Output path for SARIF 2.1.0 results"
+    required: false
+    default: "pqc-results.sarif"
+  cbom-file:
+    description: "Output path for CycloneDX 1.6 CBOM JSON"
+    required: false
+    default: "pqc-cbom.json"
+  upload-sarif:
+    description: "Upload SARIF results to GitHub Code Scanning (requires security-events: write)"
+    required: false
+    default: "true"
+
+outputs:
+  score:
+    description: "CNSA 2.0 readiness score (0-100)"
+    value: ${{ steps.scan.outputs.score }}
+  grade:
+    description: "CNSA 2.0 readiness letter grade (A+ to F)"
+    value: ${{ steps.scan.outputs.grade }}
+  verdict:
+    description: "Cryptographic verdict (PQC_PRESENT, MIXED, CLASSICAL_ONLY, NO_PUBLIC_KEY_CRYPTO_FOUND)"
+    value: ${{ steps.scan.outputs.verdict }}
+  sarif-file:
+    description: "Path to generated SARIF 2.1.0 file"
+    value: ${{ inputs.sarif-file }}
+  cbom-file:
+    description: "Path to generated CycloneDX 1.6 CBOM JSON file"
+    value: ${{ inputs.cbom-file }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: Set up Python
+      uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      with:
+        python-version: "3.13"
+    - name: Set up uv
+      uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+    - name: Run pqc-scan (SARIF, CBOM & CNSA 2.0 Readiness Score)
+      id: scan
+      shell: bash
+      # All inputs are passed via env: to prevent shell/template injection (OWASP CICD-SEC-4).
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+        SCAN_PROFILE: ${{ inputs.profile }}
+        SCAN_BASELINE: ${{ inputs.baseline }}
+        SCAN_FAIL_ON: ${{ inputs.fail-on }}
+        SARIF_FILE: ${{ inputs.sarif-file }}
+        CBOM_FILE: ${{ inputs.cbom-file }}
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        set -euo pipefail
+        BASE_ARGS=()
+        if [ -n "${SCAN_BASELINE}" ]; then
+          BASE_ARGS=(--baseline "${SCAN_BASELINE}")
+        fi
+        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format sarif --output "${SARIF_FILE}"
+        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format cbom --output "${CBOM_FILE}"
+        JSON_OUT="$(uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format json)"
+        SCORE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["readiness"]["score"])' <<< "${JSON_OUT}")"
+        GRADE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["readiness"]["grade"])' <<< "${JSON_OUT}")"
+        VERDICT="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["verdict"])' <<< "${JSON_OUT}")"
+        echo "score=${SCORE}" >> "${GITHUB_OUTPUT}"
+        echo "grade=${GRADE}" >> "${GITHUB_OUTPUT}"
+        echo "verdict=${VERDICT}" >> "${GITHUB_OUTPUT}"
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
+          uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format markdown >> "${GITHUB_STEP_SUMMARY}"
+        fi
+        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format table --fail-on "${SCAN_FAIL_ON}"
+    - name: Upload SARIF to GitHub Code Scanning
+      if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-file) != ''
+      uses: github/codeql-action/upload-sarif@2d92b76c45b91eb80fc44c74ce3fce0ee94e8f9d # v3
+      with:
+        sarif_file: ${{ inputs.sarif-file }}

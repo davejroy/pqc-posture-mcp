@@ -15,12 +15,12 @@ if str(ROOT_SRC) not in sys.path:
 import atheris  # type: ignore[import-not-found]
 
 with atheris.instrument_imports():
-    from pqc_posture_mcp import fw_verify, scope, untrusted, zt_graph
+    from pqc_posture_mcp import codescan, fw_verify, scope, untrusted, zt_graph
 
 
 def TestOneInput(data: bytes) -> None:
     fdp = atheris.FuzzedDataProvider(data)
-    target = fdp.ConsumeIntInRange(0, 3)
+    target = fdp.ConsumeIntInRange(0, 4)
     text = fdp.ConsumeUnicodeNoSurrogates(512)
 
     if target == 0:
@@ -51,7 +51,7 @@ def TestOneInput(data: bytes) -> None:
             )
         except (ValueError, TypeError):
             pass
-    else:
+    elif target == 3:
         # Zero-Trust topology tropical semiring analyzer
         try:
             zt_graph.analyze_topology(
@@ -70,6 +70,17 @@ def TestOneInput(data: bytes) -> None:
                 ],
             )
         except (ValueError, TypeError, KeyError):
+            pass
+    else:
+        # Multi-language & multi-format codescan parsers must never raise unexpected crashes
+        fn = fdp.PickValueInList([
+            "a.py", "a.go", "a.yaml", "a.json", "a.toml", "a.tf",
+            "Dockerfile", "nginx.conf", ".env.example", "a.md", "a.ipynb",
+        ])
+        try:
+            res = codescan.scan_files([{"path": fn, "content": text}])
+            codescan.summarize(res)
+        except codescan.CodeScanError:
             pass
 
 

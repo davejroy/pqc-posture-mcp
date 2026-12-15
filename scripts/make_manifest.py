@@ -51,9 +51,12 @@ def _candidates(root: Path) -> list[Path]:
 
 
 def build_lines(root: Path) -> list[str]:
-    files = sorted({p for p in _candidates(root) if p.is_file() and not (SKIP & set(p.relative_to(root).parts))
-                    and not any(part.endswith(".egg-info") for part in p.parts)
-                    and not (p.name == NAME and p.parent == root) and not p.name.endswith(".sig")})
+    files = sorted(
+        {p for p in _candidates(root) if p.is_file() and not (SKIP & set(p.relative_to(root).parts))
+         and not any(part.endswith(".egg-info") for part in p.parts)
+         and not (p.name == NAME and p.parent == root) and not p.name.endswith(".sig")},
+        key=lambda p: p.relative_to(root).as_posix(),
+    )
     return [f"{sha512_file(p)}  {p.relative_to(root).as_posix()}" for p in files]
 
 
@@ -69,7 +72,7 @@ def main() -> int:
     body = "\n".join(lines) + "\n"
     target = root / NAME
     if not check:
-        target.write_text(body, encoding="utf-8")
+        target.write_text(body, encoding="utf-8", newline="\n")
         print(f"wrote {target} ({len(lines)} files)")
         return 0
     current = target.read_text(encoding="utf-8") if target.is_file() else ""

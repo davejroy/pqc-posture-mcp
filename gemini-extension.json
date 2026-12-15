@@ -1,0 +1,16 @@
+{
+  "name": "pqc-posture-mcp",
+  "version": "1.2.0",
+  "description": "Tyrvant Technologies Post-Quantum Cryptography (CNSA 2.0, CycloneDX 1.6 CBOM) and formal Zero-Trust Architecture MCP toolkit.",
+  "contextFileName": "AGENTS.md",
+  "mcpServers": {
+    "pqc-toolkit": {
+      "command": "uvx",
+      "args": [
+        "--from",
+        "pqc-posture-mcp==1.2.0",
+        "pqc-all-mcp"
+      ]
+    }
+  }
+}

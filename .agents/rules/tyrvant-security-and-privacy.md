@@ -25,5 +25,9 @@
 - Encourage independent multi-model security review before minor/major releases (e.g., Antigravity, Copilot, Claude, Codex).
 - Verify every finding empirically with tests rather than blindly accepting or rejecting automated suggestions.
 - Whenever adding or modifying MCP tools, update `tests/snapshots/tool_surface.sha512.json` intentionally and document any new error codes in `docs/ERROR-CODES.md`.
-- **Day-0 MCP Tool Definition Quality (`TDQS A`):** Every MCP tool must ship with an action-verb docstring, explicit "When to use vs. sibling tools" routing, 100% `Field(description=...)` parameter coverage, and return/error behavior consistent with `readOnlyHint`/`idempotentHint` annotations.
+- **Day-0 MCP Tool Definition Quality (`TDQS A` / Glama `100%`):** Every MCP tool must ship with an action-verb docstring, explicit "When to use vs. sibling tools" routing, 100% `Field(description=...)` parameter coverage, return/error behavior consistent with `readOnlyHint`/`idempotentHint` annotations, and intact `glama.json` maintainer verification.
+- **Automatic OpenSSF + Glama + NIST SSDF Pre-PR Gate (MANDATORY on every coding task):** Before every PR or release, automatically verify:
+  1. **OpenSSF Best Practices (`#18029`) & OpenSSF Scorecard (`>= 8.0/10`):** SHA-pinned Actions, digest-pinned Docker images, hash-locked CI tools, `ruff` + `mypy` + `pytest` passing, `MANIFEST.sha512` up to date, and zero unreviewed `CODEOWNERS` bypasses.
+  2. **Glama (`TDQS A` / `100%`):** `tests/test_mcp_security.py` (including `tool_surface.sha512.json`), `tests/test_diagnostics.py` (100% `Field(description=...)` coverage), and `glama.json` verified.
+  3. **NIST SSDF (SP 800-218) & Zero-Leak Privacy:** `tests/test_privacy_hygiene.py`, `tests/test_cnsa_policy.py`, `tests/test_threat_model.py`, and `CHANGELOG.md` updated.
 - Always update `CHANGELOG.md` (with PR `#N` references) on every feature, security, or release PR so repository change history stays complete and auditable alongside GitHub Release notes.

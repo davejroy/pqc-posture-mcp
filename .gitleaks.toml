@@ -32,3 +32,14 @@ regexes = [
   '''abcdefgh12345?''',
   '''kHtPXy3\+2s3d4f5g6h7j8k9l0zXcVbNmQwErTyUiOpA=''',
 ]
+
+[[allowlists]]
+description = "Python cryptography API method name tuples in AST auditor (false-positive generic-api-key entropy match)"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^src/pqc_posture_mcp/codescan_ast\.py$''',
+]
+regexes = [
+  '''(?:X25519|X448|Ed25519|Ed448)PrivateKey\.generate''',
+]
