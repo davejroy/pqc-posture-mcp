@@ -236,7 +236,8 @@ def _s_server(cert_key: tuple[str, str], groups: str, port: int | None = None):
 
 
 async def _record(client, host, port, name="edge"):
-    return await client.call_tool("pqc_cbom_record_probe", {
+    return await client.call_tool("pqc_write_cbom", {
+        "action": "record_probe",
         "host": host, "port": port, "protocol": "tls",
         "authorized_to_scan": True, "name": name, "timeout_s": 4,
     })
@@ -254,12 +255,12 @@ async def test_e2e_p384_to_rsa2048_in_history_and_cbom(store, posture_certs):
         asset = second.data["asset"]
         assert asset.get("backslide") is True
         assert "certificate" in (asset.get("notes") or "").lower()
-        hist = (await client.call_tool("pqc_probe_history", {"target": f"127.0.0.1:{port}"})).data
+        hist = (await client.call_tool("pqc_read_cbom", {"action": "history", "target": f"127.0.0.1:{port}"})).data
         assert hist["count"] >= 2
         labels = [i.get("cert_label") for i in hist["items"]]
         assert "p-384" in labels and "rsa-2048" in labels
         assert any(i.get("leaf_cert") for i in hist["items"])
-        exp = await client.call_tool("pqc_cbom_export", {})
+        exp = await client.call_tool("pqc_read_cbom", {"action": "export"})
         blob = json.dumps(exp.data)
         assert "pqc:backslide" in blob
         assert "pqc:cert-label" in blob or "rsa-2048" in blob
@@ -290,7 +291,7 @@ async def test_e2e_pq_only_to_pq_plus_classical(store, posture_certs):
             second = await _record(client, "127.0.0.1", port, name="pq-edge")
         assert second.data["asset"].get("backslide") is True
         assert "fallback" in (second.data["asset"].get("notes") or "").lower()
-        hist = (await client.call_tool("pqc_probe_history", {"target": f"127.0.0.1:{port}"})).data
+        hist = (await client.call_tool("pqc_read_cbom", {"action": "history", "target": f"127.0.0.1:{port}"})).data
         assert any("fallback" in " ".join(i.get("notes") or []) for i in hist["items"]) or any(
             i.get("pq_only") is False for i in hist["items"]
         )
@@ -306,7 +307,8 @@ async def test_e2e_localhost_vs_ip_cannot_dodge_cert_drop(store, posture_certs):
             second = await _record(client, "localhost", port, name="dodge-edge")
         assert second.data["asset"].get("backslide") is True
         loc = first.data["asset"]["location"]
-        manual = await client.call_tool("pqc_cbom_add_asset", {
+        manual = await client.call_tool("pqc_write_cbom", {
+            "action": "add_asset",
             "name": "override-web", "asset_type": "protocol",
             "location": "web", "address": loc,
             "protocol": "tls", "grade": "S",

@@ -102,7 +102,7 @@ async def test_pqc_health_check_mcp_tool(tmp_path, monkeypatch):
     monkeypatch.delenv("PQC_ALLOWED_TARGETS", raising=False)
     monkeypatch.setattr("pqc_posture_mcp.tls_handshake.pq_handshake_possible", lambda: False)
     async with Client(create_server()) as c:
-        res = await c.call_tool("pqc_health_check", {})
+        res = await c.call_tool("pqc_check_health", {})
     data = res.data
     assert data["status"] == "degraded"
     assert data["pq_tls_handshake_ready"] is False

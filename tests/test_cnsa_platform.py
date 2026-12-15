@@ -193,13 +193,13 @@ async def test_new_mcp_tools_work_in_local_and_remote_servers():
     sbom_str = json.dumps({"bomFormat": "CycloneDX", "components": [{"name": "openssl", "version": "3.0.13"}]})
     for server_fn in (create_posture, create_remote):
         async with Client(server_fn()) as c:
-            s = await c.call_tool("pqc_ingest_sbom", {"sbom_json": sbom_str, "profile": "S"})
+            s = await c.call_tool("pqc_analyze_sbom", {"sbom_json": sbom_str, "profile": "S"})
             assert s.data["summary"]["blocker_count"] == 1
 
-            fix = await c.call_tool("pqc_generate_fix", {"kind": "nginx", "text": "ssl_protocols TLSv1.1;\n", "profile": "S"})
+            fix = await c.call_tool("pqc_generate_remediation", {"kind": "nginx", "text": "ssl_protocols TLSv1.1;\n", "profile": "S"})
             assert "TLSv1.3" in fix.data["patched_text"]
 
-            sc = await c.call_tool("pqc_cnsa_score", {"profile": "S", "export_format": "badge"})
+            sc = await c.call_tool("pqc_score_readiness", {"profile": "S", "export_format": "badge"})
             assert sc.data["score"] == 100 and "<svg " in sc.data["badge_svg"]
 
 
@@ -238,4 +238,29 @@ def test_pqc_scan_cli_only_exclude_pqcignore_and_examples(tmp_path, capsys):
 
     # --only sbom without --sbom exits 2
     assert scan_cli.main([str(tmp_path), "--only", "sbom"]) == 2
+
+
+def test_sbom_epoch_dedup_gzip_and_sbom_dir(tmp_path):
+    import gzip
+    sbom_dir = tmp_path / "sboms"
+    sbom_dir.mkdir()
+    doc = {
+        "bomFormat": "CycloneDX",
+        "specVersion": "1.6",
+        "components": [
+            {"name": "openssh-server", "version": "1:10.0p1-7+deb13u4", "purl": "pkg:deb/debian/openssh-server@1:10.0p1-7+deb13u4"},
+            {"name": "openssl", "version": "3.5.7-1~deb13u3", "purl": "pkg:deb/debian/openssl@3.5.7-1~deb13u3"},
+            {"name": "openssl", "version": "3.5.7", "purl": "pkg:deb/debian/openssl@3.5.7"},
+            {"name": "openssl", "version": "0.10.81", "purl": "pkg:cargo/openssl@0.10.81"},
+        ],
+    }
+    gz_path = sbom_dir / "host-a.cdx.json.gz"
+    gz_path.write_bytes(gzip.compress(json.dumps(doc).encode("utf-8")))
+    res = sbom_bridge.analyze_sbom_file(gz_path, profile="S")
+    assert res["summary"]["blocker_count"] == 0  # Epoch 1:10.0p1 -> 10.0 (not 1.0), cargo/openssl skipped
+    assert res["summary"]["pqc_ready_count"] == 1  # Deduplicated OpenSSL 3.5.7
+
+    out_html = tmp_path / "fleet.html"
+    assert scan_cli.main([str(tmp_path), "--only", "sbom", "--sbom-dir", str(sbom_dir), "--format", "html", "--output", str(out_html)]) == 0
+    assert out_html.exists() and "Tyrvant Technologies" in out_html.read_text(encoding="utf-8")
 

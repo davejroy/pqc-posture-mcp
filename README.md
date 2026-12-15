@@ -107,55 +107,46 @@ Drop into `.github/workflows/pqc-cnsa2.yml` for native GitHub Code Scanning:
 Once connected to **Claude Code, Codex, Gemini, or Claude Desktop**, paste any of these prompts (full cookbook in [`docs/QUICKSTART.md`](docs/QUICKSTART.md)):
 
 1. **Zero-Network Firewall Math Proof:**
-   > *"Use `zt_verify_firewall_rules` to check these rules for shadowed controls and leaks: (1) allow 10.10.0.0/24 -> 10.20.0.0/24 tcp 443; (2) deny 10.10.0.5/32 -> 10.20.0.0/24 tcp 443; (3) allow 0.0.0.0/0 -> 10.20.0.0/24 tcp 22."*
+   > *"Use `pqc_verify_zero_trust` with `mode='firewall'` to check these rules for shadowed controls and leaks: (1) allow 192.0.2.0/24 -> 198.51.100.0/24 tcp 443; (2) deny 192.0.2.5/32 -> 198.51.100.0/24 tcp 443; (3) allow 0.0.0.0/0 -> 198.51.100.0/24 tcp 22."*
 2. **Budgeted CNSA 2.0 Migration Plan:**
    > *"Use `pqc_plan_migration` with a 100-hour budget for `pki-root` (C, 15y data life, 40h), `edge-tls` (H768, 7y, 25h, depends on `pki-root`), and `vpn-core` (C, 10y, 30h)."*
 3. **Live Lab Probe (RFC 1918 private ranges by default; requires your authorization):**
-   > *"I am authorized to scan my lab. Run `pqc_probe_tls` on `192.168.1.10:443` and `pqc_probe_ssh` on `192.168.1.10:22`, explain the grades, and give me the fix order."*
+   > *"I am authorized to scan my lab. Run `pqc_probe_network` (`protocol='tls'` on `192.0.2.10:443` and `protocol='ssh'` on `192.0.2.10:22`), explain the grades, and give me the fix order."*
    *(To probe public domains you own, pass `--targets "api.yourdomain.com"` to `pqc-setup install` or set `PQC_ALLOWED_TARGETS`.)*
 
 ---
 
-## Tool Capabilities
+## Tool Capabilities (`v2.0.0` Unified Surface)
 
-### 1. Live Post-Quantum Probes & Inventory (`pqc-posture-mcp`)
+In `v2.0.0`, all MCP tools were consolidated into a high-clarity `pqc_<verb>_<noun>` surface engineered for deterministic LLM tool selection and minimal context-window overhead (**15** tools in `pqc-posture-mcp`, **4** core `pqc_skills_*` tools in `pqc-skills-mcp`, **14** stateless zero-network tools in `pqc-remote-mcp`). See [`CHANGELOG.md`](CHANGELOG.md) for the complete `v1.x -> v2.0.0` migration table.
+
+### 1. Live Probes, Multi-Format Auditor, CBOM & Compliance (`pqc-posture-mcp` — 15 Tools)
 | Tool | Purpose |
 |---|---|
-| `pqc_probe_tls` | Verifies TLS 1.3 ML-KEM groups with real handshake `Finished` verification (anti-spoofing), captures leaf cert chain, checks `TLS_AES_256_GCM_SHA384`. Postgres STARTTLS supported. |
-| `pqc_probe_ssh` | Inspects SSH `KEXINIT` (and optional wire-level `SSH_MSG_NEWKEYS` verification), host keys, ciphers, and exception mapping (`E-04`). |
-| `pqc_probe_ike` | Read-only UDP 500/4500 `IKE_SA_INIT` probe testing RFC 9370 `ADDKE1` ML-KEM-1024/768/512 support on IPsec gateways. |
-| `pqc_probe_tls_versions` | Checks SSL 3.0 through TLS 1.3 support and TLS 1.2 cipher suites against NIST SP 800-52r2 & EO 14306. |
-| `pqc_probe_many` | **Learning-augmented Gittins/SRPT scheduled** parallel sweeps with per-subnet AIMD concurrency governance (no Head-of-Line blocking behind firewalled hosts). |
-| `pqc_inspect_certs` | Classifies X.509 chains (live or PEM) across ML-DSA, SLH-DSA, LMS/XMSS, RSA, and ECDSA OIDs. |
-| `pqc_lint_config` | Static linter for `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` configs against Profile S (CNSA 2.0) or T (transition). |
-| `pqc_scan_code` | Multi-language Python AST + YAML/K8s/GHA/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfile, Nginx/HAProxy, dotenv, PEM, Markdown, and Jupyter `.ipynb` crypto auditor with FP suppression and CBOM candidates. |
-| `pqc_cnsa_score` | Computes deterministic 0–100 CNSA 2.0 readiness score (`A+`–`F`), 5-pillar breakdown, CNSSP 15 / EO 14412 deadline risk matrix, MITRE ATT&CK / OWASP 2025 mappings, and SARIF 2.1.0 / OSCAL 1.1.2 / HTML / SVG badge exports. |
-| `pqc_ingest_sbom` | Ingests CycloneDX or SPDX SBOM JSON to flag version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`) and emit CBOM candidates. |
-| `pqc_generate_fix` | Generates read-only CNSA 2.0 unified diffs, verification commands, and rollback checklists across OpenSSL, Traefik, Nginx, PostgreSQL, OpenSSH, strongSwan, Dockerfile, Terraform, and Python (refuses secrets). |
-| `pqc_cmvp_lookup` | Checks FIPS 140-3 CMVP certificates (offline register incl. OpenSSL `#5586`, Chainguard `#5523`, AWS-LC `#5314`, Go `#5247` + optional redirect-pinned live lookup). |
-| `pqc_check_kms_agility` | Evaluates KMS/HSM key metadata inventories against OMB M-26-15 App. A Sec. 5 (refuses key material). |
-| `pqc_cbom_*` | Full CycloneDX 1.6 CBOM store & export with constituent combiner dependencies, SHA-512 digest, and monotonic high-water no-backsliding tracking. |
-| `pqc_gap_report` / `pqc_evidence_pack` | 11-section PQC gap report & OMB M-26-15 / EO 14412 / M-22-09 evidence pack with Tyrvant Technologies report formatting (overridable via `PQC_BRAND`). |
-| `pqc_search_facts` / `pqc_facts_freshness` | Dated primary-verified PQC fact register (`VP`/`VS`/`UV`), blocked claims list, and staleness alarm. |
-| `pqc_health_check` | Zero-network read-only self-diagnostic checking OpenSSL 3.5+ ML-KEM readiness (`PQC-E401`), FIPS 140-3 posture, CBOM storage (`PQC-E104`), and allowlist scope. |
+| `pqc_probe_network` | Live read-only probes (`protocol='tls' | 'tls_versions' | 'ssh' | 'ike' | 'many'`): TLS 1.3 ML-KEM handshake `Finished` verification, SP 800-52r2 downgrade checks, SSH `KEXINIT`/`NEWKEYS`, RFC 9370 IKEv2 `ADDKE1`, and Gittins/SRPT parallel sweeps. |
+| `pqc_inspect_certificates` | Classifies X.509 certificate chains (live endpoint or pasted PEM) across ML-DSA, SLH-DSA, LMS/XMSS, RSA, and ECDSA OIDs. |
+| `pqc_audit_codebase` | Multi-language Python AST + YAML/K8s/GHA/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfile, Nginx/HAProxy, dotenv, PEM, Markdown, and Jupyter `.ipynb` crypto auditor (`mode='files' | 'repo'`) with FP suppression and CBOM candidates. |
+| `pqc_lint_configuration` | Static linter for `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` configs against Profile S (CNSA 2.0) or T (transition). |
+| `pqc_score_readiness` | Deterministic 0–100 CNSA 2.0 readiness score (`A+`–`F`), 5-pillar breakdown, CNSSP 15 / EO 14412 deadline risk matrix, MITRE ATT&CK / OWASP 2025 mappings, and SARIF 2.1.0 / OSCAL 1.1.2 / HTML / SVG badge exports. |
+| `pqc_analyze_sbom` | Ingests CycloneDX or SPDX SBOM JSON (and `.json.gz` via `pqc-scan --sbom-dir`) with Debian/RPM epoch stripping and PURL ecosystem guards to flag PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`). |
+| `pqc_generate_remediation` | Generates read-only CNSA 2.0 unified diffs, verification commands, and rollback checklists across OpenSSL, Traefik, Nginx, PostgreSQL, OpenSSH, strongSwan, Dockerfile, Terraform, and Python (refuses secrets). |
+| `pqc_read_cbom` | Reads CycloneDX 1.6 CBOM exports, probe history, cryptographic assumption diversity (Shannon/HHI), and 6-axis product-lattice posture comparisons. |
+| `pqc_write_cbom` | Records manual/offline CBOM assets, updates high-water baseline tracking, and persists audit snapshots with SHA-512 digests (`pqc:write`). |
+| `pqc_verify_compliance` | Unified compliance oracle (`check='cmvp' | 'kms_agility' | 'profile' | 'facts_search' | 'facts_freshness' | 'exceptions' | 'zt_touchpoints'`): FIPS 140-3 CMVP register, OMB M-26-15 KMS agility, primary-verified fact register, and dated exceptions. |
+| `pqc_generate_report` | Renders 11-section Markdown PQC gap reports (`kind='gap_report'`) and OMB M-26-15 / EO 14412 / M-22-09 compliance evidence packs (`kind='evidence_pack'`) with Tyrvant branding (overridable via `PQC_BRAND`). |
+| `pqc_verify_zero_trust` | **Executable Zero-Trust Math Engine** (`mode='topology' | 'segmentation' | 'firewall'`): Tropical $(\min,+)$ semiring weakest-link routing, Gusfield/Gomory-Hu all-pairs min-cut PEP placement, and exact 4D packet-header firewall verification. |
+| `pqc_plan_migration` | **Stochastic Mosca ($X+Y>Z$) + Submodular DAG Scheduler:** Budgeted, dependency-ordered migration plan maximizing HNDL risk retired per engineering hour against CNSA 2.0 / EO 14412 deadlines. |
+| `pqc_watch_drift` | **Anytime-Valid Sequential E-Detectors (Ville's Inequality):** Detects silent PQC downgrades over continuous probe streams with guaranteed Average Run Length ($\text{ARL} \ge 1/\alpha$). |
+| `pqc_check_health` | Zero-network read-only self-diagnostic checking OpenSSL 3.5+ ML-KEM readiness (`PQC-E401`), FIPS 140-3 posture, CBOM storage (`PQC-E104`), and allowlist scope. |
 
-### 2. Executable Zero-Trust & PQC Mathematical Engine (v1.0)
-Pure-Python, deterministic math tools with no external solver. They check Zero-Trust and PQC designs with exact calculations instead of checklists:
+### 2. Zero-Trust & PQC Skills Library (`pqc-skills-mcp` — 4 Core Tools)
+- `pqc_skills_list` — Enumerates SHA-512 verified skills, engineering docs, 79 Zero-Trust/PQC checks, 15 dated exceptions, and config templates.
+- `pqc_skills_read` — Reads specific skill sections, doc sections, check definitions, or exception records by ID.
+- `pqc_skills_search` — **Hybrid BM25 + 2-Step Personalized PageRank + Reciprocal Rank Fusion** traversing skills, checks, NIST/OWASP standards, exceptions, and MCP tools.
+- `pqc_skills_render_template` — Secret-refusing config template renderer for CNSA 2.0 hardened deployments.
 
-| Tool | Mathematical Foundation | What It Solves |
-|---|---|---|
-| `zt_analyze_topology` | **Tropical $(\min, +)$ & Bottleneck Semirings** | Computes exact end-to-end weakest-link PQC grade, SP 800-63B-4 AAL ceilings, control-plane isolation violations (`SP 800-207 Sec. 3.4.1`), and maximum-probability lateral attack paths. |
-| `zt_optimize_segmentation` | **Gusfield / Gomory-Hu All-Pairs Min-Cut Tree & Dinic Max-Flow** | Computes exact minimum-cut blast-radius boundaries between every zone pair and optimal minimum-cardinality PEP / PQC-terminator placement (`ZTPQ-NW-2`). |
-| `zt_verify_firewall_rules` | **Exact 4D Packet-Header Hyper-Rectangle Subtraction** | Deterministically proves shadowed rules, contradictory dead controls, any-any leaks, missing default-deny (`SC-7(5)`, checks `B2`/`B5`), and Flow Register drift (`A3`). |
-| `pqc_plan_migration` | **Stochastic Mosca Inequality ($X+Y>Z$) + Monotone Submodular Knapsack/DAG Greedy** | Generates a budget-aware, dependency-ordered migration schedule maximizing HNDL risk retired per engineering hour against CNSA 2.0 / EO 14412 deadlines. |
-| `pqc_drift_watch` | **Anytime-Valid Sequential E-Detectors (Ville's Inequality)** | Detects partial-fleet VIP downgrades and silent PQC drift over continuous probe streams with exact false-alarm bounds and guaranteed Average Run Length ($\text{ARL} \ge 1/\alpha$). |
-| `pqc_cbom_diversity` | **Shannon Entropy & Herfindahl-Hirschman Index (HHI)** | Quantifies mathematical hard-problem concentration across your CBOM (Module-LWE vs hash-based/code-based/classical hedges). |
-| `pqc_compare_posture` | **6-Axis Product Lattice Order Theory** | Compares posture transitions across `(KEM, hedge, signature, symmetric, CNSA 2.0, CMVP)` to distinguish strict upgrades, regressions, and Pareto trade-offs (e.g., ML-DSA-87 vs SLH-DSA). |
-
-### 3. Zero-Trust & PQC Skills Library (`pqc-skills-mcp`)
-- `skills_list`, `skills_get_section`, `skills_list_docs`, `skills_get_doc_section`
-- `skills_search` — **Hybrid BM25 + 2-Step Personalized PageRank + Reciprocal Rank Fusion** traversing skills, checks, NIST/OWASP standards, exceptions, and MCP tools.
-- `skills_list_checks`, `skills_get_check`, `skills_get_exception`, `skills_list_templates`, `skills_render_template`.
+### 3. Hosted Stateless Remote Server (`pqc-remote-mcp` — 14 Read-Only, Zero-Network Tools)
+- Available over Streamable HTTP at `https://mcp.tyrvant.com/pqc/mcp` with 10 stateless analysis tools (`pqc_inspect_certificates`, `pqc_audit_codebase`, `pqc_lint_configuration`, `pqc_score_readiness`, `pqc_analyze_sbom`, `pqc_generate_remediation`, `pqc_verify_compliance`, `pqc_generate_report`, `pqc_verify_zero_trust`, `pqc_analyze_posture`) plus all 4 `pqc_skills_*` tools.
 
 ---
 
@@ -163,7 +154,7 @@ Pure-Python, deterministic math tools with no external solver. They check Zero-T
 
 Runs **100% locally with zero telemetry** and is engineered for Federal, State & Local (SLTT / TX-RAMP / StateRAMP), CMMC 2.0, FedRAMP, and commercial Zero-Trust environments:
 
-- **Guides, Manuals & Scholarly Citations:** [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md) (complete CLI commands, flags, env vars & Unix `man pqc-posture-mcp` / `man pqc-scan` pages) · [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/ERROR-CODES.md`](docs/ERROR-CODES.md) (`PQC-E100`–`PQC-E599` diagnostics & `doctor --json`) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (quantum threat theory, Shor/Grover/Regev/Mosca/NIST FIPS 203–205 citations, formal models & DOI-verified bibliography) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) (FIPS 140-3 VM/container guide) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
+- **Guides, Governance, Manuals & Scholarly Citations:** [`docs/CLI-REFERENCE.md`](docs/CLI-REFERENCE.md) (complete CLI commands, `--sbom-dir` fleet mode, flags, env vars & Unix `man pqc-posture-mcp` / `man pqc-scan` pages) · [`docs/QUICKSTART.md`](docs/QUICKSTART.md) (60-second prompt cookbook) · [`docs/ERROR-CODES.md`](docs/ERROR-CODES.md) (`PQC-E100`–`PQC-E599` diagnostics & `doctor --json`) · [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md) (Federal, State, Local & Enterprise 5-step playbook) · [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md) (quantum threat theory, Shor/Grover/Regev/Mosca/NIST FIPS 203–205 citations, formal models & DOI-verified bibliography) · [`GOVERNANCE.md`](GOVERNANCE.md) · [`ROADMAP.md`](ROADMAP.md) · [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) · [`docs/COMPLIANCE-CONTROLS.md`](docs/COMPLIANCE-CONTROLS.md) · [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md)
 
 - **OWASP Top 10:2025 & OWASP LLM Top 10 (2025):** Dual-layer indirect prompt-injection defense ($O(n)$ 21-state NFA nonce-fenced evidence blocks + global `OutputGuardMiddleware`), secret redaction, `MCP_TOOL_SURFACE_SHA512` rug-pull pinning, per-tool RBAC scopes (`pqc:read`, `pqc:write`, `pqc:ack_backslide`), $O(1)$ GCRA + keyed HMAC-SHA384 Count-Min Sketch + Page spray e-detector HTTP throttling, and strict HTTP security headers.
 - **FIPS 140-3 Mode:** `--fips` / `--fips-strict` installer & `pqc-setup` flags force OS system Python linkage (`--python-preference only-system`), validate kernel & OpenSSL FIPS providers via `pqc-setup doctor --fips`, and fail closed on non-FIPS hosts when `PQC_FIPS_STRICT=1`.

@@ -13,14 +13,19 @@ Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
 
 from __future__ import annotations
 
+import gzip
 import json
 import re
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from pqc_posture_mcp.untrusted import sanitize_text
 
 MAX_SBOM_COMPONENTS = 5000
+DEFAULT_MAX_SBOM_BYTES = 2_000_000
+LOCAL_CLI_MAX_SBOM_BYTES = 25_000_000
+MAX_GZIP_DECOMPRESSED_BYTES = 50_000_000
 
 
 class SbomError(ValueError):
@@ -84,10 +89,15 @@ _CAP_RULES: tuple[CapabilityRule, ...] = (
 )
 
 
+_EPOCH_RE = re.compile(r"^\d+:")
+
+
 def _parse_version(raw: str) -> tuple[int, ...] | None:
     if not raw:
         return None
-    nums = re.findall(r"\d+", raw)
+    # Strip Debian/Ubuntu/RPM epoch prefixes (e.g. "1:10.0p1-7+deb13u4" -> "10.0p1-7+deb13u4")
+    cleaned = _EPOCH_RE.sub("", raw.strip())
+    nums = re.findall(r"\d+", cleaned)
     if not nums:
         return None
     return tuple(int(x) for x in nums[:3]) + (0,) * max(0, 3 - len(nums[:3]))
@@ -127,13 +137,30 @@ def _extract_components(doc: dict[str, Any]) -> tuple[str, list[dict[str, str]]]
     raise SbomError("Unrecognized SBOM format: expected CycloneDX (bomFormat/components) or SPDX (spdxVersion/packages) JSON")
 
 
-def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S") -> dict[str, Any]:
+def analyze_sbom_file(path: Path, *, profile: str = "S", max_bytes: int = LOCAL_CLI_MAX_SBOM_BYTES) -> dict[str, Any]:
+    """Read a CycloneDX/SPDX `.json` or gzip-compressed `.json.gz` SBOM safely (bounded against gzip bombs)."""
+    if not path.is_file() or path.is_symlink():
+        raise SbomError(f"SBOM file not found or symlink refused: {path}")
+    if path.suffix.lower() == ".gz":
+        with gzip.open(path, "rb") as gz:
+            data = gz.read(min(max_bytes, MAX_GZIP_DECOMPRESSED_BYTES) + 1)
+        if len(data) > max_bytes:
+            raise SbomError(f"Decompressed SBOM exceeds {max_bytes // 1_000_000} MB limit")
+        raw = data.decode("utf-8", errors="replace")
+    else:
+        if path.stat().st_size > max_bytes:
+            raise SbomError(f"SBOM file exceeds {max_bytes // 1_000_000} MB limit")
+        raw = path.read_text(encoding="utf-8", errors="replace")
+    return analyze_sbom(raw, profile=profile, max_bytes=max_bytes)
+
+
+def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S", max_bytes: int = DEFAULT_MAX_SBOM_BYTES) -> dict[str, Any]:
     """Evaluate a CycloneDX or SPDX SBOM for version-level PQC / CNSA 2.0 readiness and blockers."""
     if profile not in ("S", "T"):
         raise SbomError("profile must be 'S' or 'T'")
     if isinstance(sbom, str):
-        if len(sbom) > 2_000_000:
-            raise SbomError("SBOM JSON exceeds 2 MB limit")
+        if len(sbom) > max_bytes:
+            raise SbomError(f"SBOM JSON exceeds {max_bytes // 1_000_000} MB limit")
         try:
             doc = json.loads(sbom)
         except ValueError as exc:
@@ -150,14 +177,30 @@ def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S") -> dict[str,
     blockers: list[dict[str, Any]] = []
     cbom_candidates: list[dict[str, Any]] = []
     fact_ids: set[str] = {"omb-m2615"}
+    seen_lib_ver: set[tuple[str, tuple[int, ...] | None, str]] = set()
 
     for comp in components:
-        hay = comp["purl"].split("@", 1)[0] if comp["purl"] else comp["name"]
+        purl = comp["purl"]
+        purl_l = purl.lower()
+        hay = purl.split("@", 1)[0] if purl else comp["name"]
         for rule in _CAP_RULES:
             if not (rule.match.search(comp["name"]) or rule.match.search(hay)):
                 continue
+            # Avoid language-ecosystem wrapper false positives (e.g. cargo/openssl 0.10, github.com/*/go, npm/node)
+            if rule.id == "openssl" and purl_l.startswith(("pkg:cargo/", "pkg:npm/", "pkg:pypi/", "pkg:gem/")):
+                continue
+            if rule.id == "go" and purl_l.startswith("pkg:golang/") and not purl_l.startswith(("pkg:golang/stdlib", "pkg:golang/go@")):
+                continue
+            if rule.id == "node" and purl_l.startswith(("pkg:npm/", "pkg:golang/", "pkg:cargo/", "pkg:pypi/")):
+                continue
+            if rule.id == "postgres" and purl_l.startswith(("pkg:npm/", "pkg:pypi/", "pkg:golang/", "pkg:cargo/")):
+                continue
             fact_ids.add(rule.fact_id)
             vtuple = _parse_version(comp["version"])
+            dedup_key = (rule.id, vtuple, comp["version"] if vtuple is None else "")
+            if dedup_key in seen_lib_ver:
+                break
+            seen_lib_ver.add(dedup_key)
             if rule.research_only:
                 status, sev = "RESEARCH_ONLY", "medium"
             elif rule.classical_only:

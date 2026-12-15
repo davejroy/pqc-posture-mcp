@@ -80,7 +80,7 @@ Every item on each OWASP top 10 below maps to at least one row.
 | T-23 | Scope creep: a read client reaches write tools | MCP02, ASI03 | Server | Separate read and write scopes per tool | tests/test_auth.py::test_http_read_vs_write_scopes | Tested |
 | T-24 | Stale, expired or revoked tokens keep working | MCP01, ASI03 | Server | Expiry enforced; token file reloads on change, no restart needed | tests/test_auth.py::test_verifier_reloads_on_change | Tested |
 | T-25 | Confused deputy: the server acts with its own privileges for any caller | ASI03 | Server and Ops | No upstream credentials held; container runs as UID 10001; same scopes on the combined server | tests/test_all_server.py::test_http_scopes_on_combined_server | Tested |
-| T-26 | Shadow or look-alike MCP servers; ambiguous tool prefixes | MCP09, Wiz-RG, AML.T0074 | Server and Client | pqc_ prefix and registry name check. The skills_ tools predate the prefix; rename to pqc_skills_ is planned for the next major version | tests/test_packaging.py::test_registry_name_line_in_readme | Partial |
+| T-26 | Shadow or look-alike MCP servers; ambiguous tool prefixes | MCP09, Wiz-RG, AML.T0074 | Server and Client | Uniform `pqc_` / `pqc_skills_` prefix across all servers and verified registry name check | tests/test_packaging.py::test_registry_name_line_in_readme | Tested |
 
 ### D. Supply chain and integrity
 

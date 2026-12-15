@@ -58,28 +58,28 @@ It deterministically proves Rule 2 is completely shadowed by Rule 1, flags Rule 
 
 It computes stochastic Mosca risk ($X + Y > Z$; Mosca 2018) and returns a priority-ranked, dependency-ordered rollout plan. See [`MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the exact equations, scope notes, and peer-reviewed citations behind all 7 solvers.
 
-### 3. Live Network Probe — Grade a Local or Private Host (`pqc_probe_tls`, `pqc_probe_ssh`)
+### 3. Live Network Probe — Grade a Local or Private Host (`pqc_probe_network`)
 By default, live probes only connect to **RFC 1918 / loopback private ranges** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`) and require explicit scan authorization (`authorized_to_scan=true`).
-> *"I am authorized to scan my internal lab. Run `pqc_probe_tls` on `192.168.1.10:443` and `pqc_probe_ssh` on `192.168.1.10:22`, explain the grades in plain English, and tell me what to fix first."*
+> *"I am authorized to scan my internal lab. Run `pqc_probe_network` (`protocol='tls'` on `192.0.2.10:443` and `protocol='ssh'` on `192.0.2.10:22`), explain the grades in plain English, and tell me what to fix first."*
 
 **Want to probe a public domain you own?** Pass `--targets` during setup (or set `PQC_ALLOWED_TARGETS`):
 ```bash
 pqc-setup install --client codex --targets "api.yourdomain.com,203.0.113.0/24"
 ```
 
-### 4. Zero-Trust Topology & Optimal PEP Placement (`zt_analyze_topology`, `zt_optimize_segmentation`)
-> *"Use `zt_analyze_topology` and `zt_optimize_segmentation` on this architecture: `internet -> dmz-proxy (H768, AAL2) -> app-tier (C, AAL2) -> db-tier (C, AAL1)` and `admin-workstation -> control-plane (S, AAL3)` plus a forbidden path `dmz-proxy -> control-plane (C, AAL1)`. Find the weakest PQC link, control-plane isolation violations, and the minimum-cut place to insert a PQC terminator."*
+### 4. Zero-Trust Topology & Optimal PEP Placement (`pqc_verify_zero_trust`)
+> *"Use `pqc_verify_zero_trust` (`mode='topology'` and `mode='segmentation'`) on this architecture: `internet -> dmz-proxy (H768, AAL2) -> app-tier (C, AAL2) -> db-tier (C, AAL1)` and `admin-workstation -> control-plane (S, AAL3)` plus a forbidden path `dmz-proxy -> control-plane (C, AAL1)`. Find the weakest PQC link, control-plane isolation violations, and the minimum-cut place to insert a PQC terminator."*
 
-### 5. Lint a Config Before Deploying (`pqc_lint_config`)
-> *"Lint this `sshd_config` against Profile S (CNSA 2.0) and Profile T (transition) using `pqc_lint_config`:*
+### 5. Lint a Config Before Deploying (`pqc_lint_configuration`)
+> *"Lint this `sshd_config` against Profile S (CNSA 2.0) and Profile T (transition) using `pqc_lint_configuration`:*
 > *`KexAlgorithms mlkem768x25519-sha256,curve25519-sha256`*
 > *`Ciphers aes256-gcm@openssh.com`"*
 
-### 6. Build a CycloneDX 1.6 CBOM & Check Algorithm Monoculture (`pqc_cbom_export`, `pqc_cbom_diversity`)
-> *"Record my probe results into the CBOM, export a validated CycloneDX 1.6 CBOM with its SHA-512 digest, and run `pqc_cbom_diversity` to check whether we have a lattice monoculture."*
+### 6. Build a CycloneDX 1.6 CBOM & Check Algorithm Monoculture (`pqc_read_cbom`)
+> *"Record my probe results into the CBOM (`pqc_write_cbom`), export a validated CycloneDX 1.6 CBOM with its SHA-512 digest (`pqc_read_cbom(action='export')`), and run `pqc_read_cbom(action='diversity')` to check whether we have a lattice monoculture."*
 
-### 7. Monitor Continuous Drift (`pqc_drift_watch`) & Generate Executive Evidence (`pqc_evidence_pack`)
-> *"Run `pqc_drift_watch` over our stored probe history to check for silent PQC downgrades, then generate an OMB M-26-15 / EO 14412 evidence pack with `pqc_evidence_pack`."*
+### 7. Monitor Continuous Drift (`pqc_watch_drift`) & Generate Executive Evidence (`pqc_generate_report`)
+> *"Run `pqc_watch_drift` over our stored probe history to check for silent PQC downgrades, then generate an OMB M-26-15 / EO 14412 evidence pack with `pqc_generate_report(kind='evidence_pack')`."*
 
 ---
 

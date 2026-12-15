@@ -12,10 +12,10 @@ Installing `pqc-posture-mcp` (via `uv tool install pqc-posture-mcp` or `pip inst
 |---|---|---|
 | `pqc-scan` | Zero-LLM CLI | Local & CI/CD multi-format CNSA 2.0 cryptographic auditor, scorecard, SARIF/CBOM/OSCAL/HTML/Markdown/SVG exporter, and PR regression gate. |
 | `pqc-setup` | Setup & Diagnostics CLI | One-command MCP client installer (`install`, `uninstall`, `status`, `doctor`) for Claude, Codex, Gemini, Cursor, and FIPS 140-3 hosts. |
-| `pqc-all-mcp` | MCP Server (50 tools) | Combined single-process MCP server (posture probes + auditor + 7 math solvers + skills library). Default recommended server. |
-| `pqc-posture-mcp` | MCP Server (35 tools) | Posture probes, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM store, CMVP, KMS, and 7 math solvers. |
-| `pqc-skills-mcp` | MCP Server (15 tools) | Offline zero-network Zero-Trust & PQC assessment skills, 79 checks, exception register, templates, and BM25+PPR+RRF search. |
-| `pqc-remote-mcp` | MCP Server (32 tools) | Stateless, zero-network read-only Streamable HTTP server for public/hosted remote MCP deployments (`https://mcp.tyrvant.com/pqc/mcp`). |
+| `pqc-all-mcp` | MCP Server (19 core / 23 compat tools) | Combined single-process MCP server (15 unified `pqc_<verb>_<noun>` posture/auditor/math tools + 4 `pqc_skills_*` tools). Default recommended server. |
+| `pqc-posture-mcp` | MCP Server (15 tools) | Unified 15-tool `pqc_<verb>_<noun>` server for live probes, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM store, CMVP, KMS, and 7 math solvers. |
+| `pqc-skills-mcp` | MCP Server (4 core / 8 compat tools) | Offline zero-network Zero-Trust & PQC assessment skills (`pqc_skills_*`), 79 checks, exception register, templates, and BM25+PPR+RRF search. |
+| `pqc-remote-mcp` | MCP Server (14 tools) | Stateless, zero-network read-only Streamable HTTP server for public/hosted remote MCP deployments (`https://mcp.tyrvant.com/pqc/mcp`). |
 
 ---
 
@@ -34,7 +34,8 @@ pqc-scan [PATH] [OPTIONS]
 | `--format` | `table` (default) \| `json` \| `markdown` \| `sarif` \| `cbom` \| `oscal` \| `html` \| `badge` | Output format. `sarif` outputs OASIS SARIF 2.1.0; `cbom` outputs CycloneDX 1.6 CBOM + SHA-512 digest; `oscal` outputs NIST OSCAL 1.1.2 Assessment Results; `html` outputs a CSP-locked standalone executive report; `badge` outputs an embeddable SVG badge; `markdown` is ideal for `$GITHUB_STEP_SUMMARY` and PR comments. |
 | `--output` | path (default: stdout) | Write output to a file instead of stdout (parent directories created automatically; automatically excluded from being scanned). |
 | `--system-name` | string (default: `target-repo`) | System or repository label embedded in CBOM, OSCAL, and HTML reports. |
-| `--sbom` | path | Optional CycloneDX or SPDX SBOM JSON path to include version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`). |
+| `--sbom` | path | Optional CycloneDX or SPDX SBOM file (`.json` or `.json.gz`, up to 25 MB local CLI) to include version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`). |
+| `--sbom-dir` | dir | Optional directory of CycloneDX/SPDX SBOMs (`.json` / `.json.gz`) for unified multi-host fleet analysis (Executive HTML, CBOM, OSCAL, SARIF). |
 | `--baseline` | path | Optional prior `pqc-scan --format json` or `sarif` file. Filters findings using line-resilient SHA-512 fingerprints so only **new regressions** are reported and gated in CI. |
 | `--fail-on` | `none` (default) \| `high` \| `medium` \| `any` \| `score:<0-100>` | CI/CD exit gate. Exits with code `1` if findings meet the threshold, any committed secret is detected, or the CNSA 2.0 score falls below `score:<N>`. |
 | `--only` | `all` (default) \| `code` \| `iac` \| `docs` \| `secrets` \| `sbom` | Run a single auditing module independently or `all` modules together under one command. |
@@ -123,7 +124,7 @@ All MCP servers default to **stdio** transport and **RFC 1918 / loopback private
 |---|---|---|
 | `PQC_ALLOWED_TARGETS` | RFC 1918 + `localhost` | Comma-separated extra CIDRs or exact hostnames you own and authorize for live probes. Cloud metadata (`169.254.169.254`) and link-local ranges are always denied. |
 | `PQC_DATA_DIR` | `~/.local/share/pqc-posture-mcp` | Directory for CBOM store, probe history, and high-water backslide tracking. |
-| `PQC_CODE_SCAN_ROOTS` | unset | Comma-separated allowed root directories for `pqc_scan_code` filesystem scans. |
+| `PQC_CODE_SCAN_ROOTS` | unset | Comma-separated allowed root directories for `pqc_audit_codebase` filesystem scans. |
 | `PQC_PROFILE_FILE` | built-in `S` / `T` | Path to custom YAML reference crypto profile & exception register. |
 | `PQC_BRAND` | `Tyrvant Technologies LLC` | Report branding override (`none` to disable). |
 | `PQC_FIPS_MODE` / `PQC_FIPS_STRICT` | `0` / `0` | Enable FIPS 140-3 posture checks (`PQC_FIPS_STRICT=1` fails closed on non-FIPS hosts). |

@@ -8,8 +8,8 @@ A clear, step-by-step operational playbook for **Federal agencies, State & Local
 
 | Sector | Mandates & Frameworks Covered | Primary `pqc-posture-mcp` Tools |
 |---|---|---|
-| **Federal Civilian (FCEB)** | **OMB M-26-15**, **OMB M-23-02**, **EO 14412**, **EO 14306** (TLS 1.3 by Jan 2, 2030), **OMB M-22-09** (Zero Trust), **NIST SP 800-53r5**, **SP 800-207**, **FedRAMP** | `pqc_evidence_pack`, `pqc_scan_code`, `pqc_probe_tls_versions`, `pqc_cmvp_lookup`, `pqc_check_kms_agility`, `pqc_zt_touchpoints` |
-| **Defense & National Security (DoD / DIB)** | **NSA CNSA 2.0** (ML-KEM-1024, ML-DSA-87, AES-256, SHA-384/512), **DoW PQC Strategy** (Dec 31, 2030 / 2031), **CMMC 2.0 / NIST SP 800-171r3** | `pqc_probe_tls`, `pqc_probe_ssh`, `pqc_probe_ike`, `pqc_inspect_certs`, `pqc_lint_config`, `pqc_cbom_export`, `pqc_plan_migration` |
+| **Federal Civilian (FCEB)** | **OMB M-26-15**, **OMB M-23-02**, **EO 14412**, **EO 14306** (TLS 1.3 by Jan 2, 2030), **OMB M-22-09** (Zero Trust), **NIST SP 800-53r5**, **SP 800-207**, **FedRAMP** | `pqc_generate_report`, `pqc_audit_codebase`, `pqc_probe_network`, `pqc_verify_compliance` |
+| **Defense & National Security (DoD / DIB)** | **NSA CNSA 2.0** (ML-KEM-1024, ML-DSA-87, AES-256, SHA-384/512), **DoW PQC Strategy** (Dec 31, 2030 / 2031), **CMMC 2.0 / NIST SP 800-171r3** | `pqc_probe_network`, `pqc_inspect_certificates`, `pqc_lint_configuration`, `pqc_read_cbom`, `pqc_plan_migration` |
 | **State & Local Government (SLTT)** | **TX-RAMP** (Texas DIR), **StateRAMP / GovRAMP**, **CISA ZTMM v2.0**, **FBI CJIS Security Policy**, **HIPAA** | `pqc_gap_report`, `zt_analyze_topology`, `zt_optimize_segmentation`, `zt_verify_firewall_rules`, `skills_get_check` |
 | **Commercial & Critical Infrastructure** | **NIST CSF 2.0**, **ISO/IEC 27001:2022**, **OWASP Top 10:2025**, **OWASP LLM Top 10** | `pqc_probe_many`, `pqc_cbom_diversity`, `pqc_drift_watch`, `pqc_compare_posture` |
 
@@ -23,17 +23,17 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 *Goal: Find every application library, TLS/SSH/IPsec endpoint, certificate, KMS key, and FIPS 140-3 module.*
 
 1. **Applications, IaC, Configs, Notebooks & SBOMs (OMB M-26-15 App. A Sec. 6):**
-   - Run `pqc_scan_code` (or zero-LLM `pqc-scan . --profile S`) across source repos (Python AST + Go/JS/TS/Java/C/Rust/C#/Shell), YAML/K8s/GitHub Actions/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfiles, Nginx/HAProxy, dotenv templates, X.509 PEMs, Markdown snippets, and Jupyter `.ipynb` notebooks.
+   - Run `pqc_audit_codebase` (or zero-LLM `pqc-scan . --profile S`) across source repos (Python AST + Go/JS/TS/Java/C/Rust/C#/Shell), YAML/K8s/GitHub Actions/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfiles, Nginx/HAProxy, dotenv templates, X.509 PEMs, Markdown snippets, and Jupyter `.ipynb` notebooks.
    - Run `pqc_ingest_sbom` on CycloneDX or SPDX SBOMs to flag version-level PQC/CNSA 2.0 blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`).
    - Flags quantum-vulnerable RSA/ECDH/ECDSA/X25519 calls (Shor 1997), hard-coded algorithms blocking crypto-agility, weak primitives (MD5/SHA-1/3DES/RC4/ECB/CBC), naive non-SP-800-227 hybrid KEM combiners (Giacon–Heuer–Poettering 2018), and `X25519MLKEM768` FIPS IG D.S caveats. See [`docs/MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the complete scholarly bibliography.
 2. **Live Network Services (TLS, SSH, Postgres, IPsec/IKEv2):**
    - Run `pqc_probe_many` across allowlisted internal subnets (up to 32 endpoints per batch, Gittins/SRPT scheduled so dead/firewalled hosts never stall the sweep).
-   - Run `pqc_probe_tls_versions` to detect prohibited SSL 3.0 / TLS 1.0 / TLS 1.1 and non-SP-800-52r2 TLS 1.2 ciphers.
+   - Run `pqc_probe_network(protocol="tls_versions", ...)` to detect prohibited SSL 3.0 / TLS 1.0 / TLS 1.1 and non-SP-800-52r2 TLS 1.2 ciphers.
    - Run `pqc_probe_ike` against VPN/IPsec gateways (UDP 500/4500) to verify RFC 9370 `ADDKE1` ML-KEM support.
 3. **Certificates, KMS & FIPS 140-3 Modules:**
    - Run `pqc_inspect_certs` on live endpoints or PEM chains to inventory RSA/ECDSA vs ML-DSA/SLH-DSA/LMS.
    - Run `pqc_check_kms_agility` on exported KMS/HSM metadata (key names, specs, rotation — **never key material**).
-   - Run `pqc_cmvp_lookup` to verify active **FIPS 140-3** certificates (and flag **FIPS 140-2 Historical** modules moved to the Historical List on **September 21, 2026** that require POA&Ms).
+   - Run `pqc_verify_compliance(check="cmvp", ...)` to verify active **FIPS 140-3** certificates (and flag **FIPS 140-2 Historical** modules moved to the Historical List on **September 21, 2026** that require POA&Ms).
 
 ---
 
@@ -66,7 +66,7 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 ### Stage 4: Implement Safely (One Change at a Time)
 *Goal: Upgrade applications, proxies, SSH, VPNs, and firewalls without breaking production or compliance.*
 
-1. **Test Config Changes & Generate Reviewable Diffs Offline (`pqc_lint_config`, `pqc_generate_fix`):**
+1. **Test Config Changes & Generate Reviewable Diffs Offline (`pqc_lint_configuration`, `pqc_generate_remediation`):**
    - Lint redacted `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` snippets against **Profile S (CNSA 2.0)** or **Profile T (Transition)** before deploying, and generate read-only unified remediation diffs with rollback checklists via `pqc_generate_fix`.
 2. **Check Operational Wire-Size & MTU Impact (`pqc_compare_posture`):**
    - Verify whether moving to `ML-KEM-1024` + `ML-DSA-87` exceeds 1,500 B Ethernet MTU or TCP IW10 (~14.6 KB) and check whether legacy DPI firewalls or UDP 500/4500 IPsec gateways require RFC 7383 fragmentation.

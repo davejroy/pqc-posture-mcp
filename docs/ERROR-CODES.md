@@ -40,7 +40,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 ## 2xx — Scope, Authorization & Governance
 
 ### `PQC-E201` — Scan not authorized (`not_authorized`)
-- **Cause:** A live network probe (`pqc_probe_tls`, `pqc_probe_ssh`, `pqc_probe_many`, `pqc_probe_ike`, `pqc_probe_tls_versions`) was invoked without `authorized_to_scan=true`.
+- **Cause:** A live network probe (`pqc_probe_network` across `tls`, `tls_versions`, `ssh`, `ike`, or `many`) was invoked without `authorized_to_scan=true`.
 - **Fix:** Set `authorized_to_scan=true` **only** for infrastructure you own or have written authorization to test.
 
 ### `PQC-E202` — Target outside probe allowlist (`not_allowlisted`)
@@ -73,7 +73,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 
 ### `PQC-E303` — No TLS 1.3 answer (`no_tls13_groups`)
 - **Cause:** No TLS 1.3 key exchange group succeeded — the port may not speak TLS, may require an explicit `sni` hostname, or may offer TLS 1.2 only.
-- **Fix:** Retry with `sni` set to the endpoint's FQDN, or run `pqc_probe_tls_versions` to check if the service is TLS 1.2 only.
+- **Fix:** Retry with `sni` set to the endpoint's FQDN, or run `pqc_probe_network(protocol='tls_versions', ...)` to check if the service is TLS 1.2 only.
 
 ### `PQC-E304` — SSH or IKEv2 protocol mismatch
 - **Cause:** The target did not return a valid SSH identification string or IKEv2 `IKE_SA_INIT` response.
@@ -101,7 +101,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 ## 5xx — Parsing, Input Validation & General
 
 ### `PQC-E501` — Config not parsed (`config_not_parsed`)
-- **Cause:** `pqc_lint_config` did not find a recognisable crypto configuration section for the selected `kind`.
+- **Cause:** `pqc_lint_configuration` did not find a recognisable crypto configuration section for the selected `kind`.
 - **Fix:** Confirm the `kind` matches the config (`openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, `wireguard`) and paste the complete crypto block with keys redacted.
 
 ### `PQC-E502` — Invalid parameter or schema

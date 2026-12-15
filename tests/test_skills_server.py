@@ -50,10 +50,10 @@ def test_tampered_content_detected(tmp_path, monkeypatch):
 
 async def test_tools_and_transforms(client):
     names = {t.name for t in await client.list_tools()}
-    assert {"skills_list", "skills_search", "skills_get_check", "skills_render_template",
+    assert {"pqc_skills_list", "pqc_skills_read", "pqc_skills_search", "pqc_skills_render_template",
             "list_resources", "read_resource", "list_prompts", "get_prompt"} <= names
     tools = await client.list_tools()
-    assert all(t.annotations.read_only_hint for t in tools if t.name.startswith("skills_"))
+    assert all(t.annotations.read_only_hint for t in tools if t.name.startswith("pqc_skills_"))
 
 
 async def test_skill_resources(client):
@@ -66,35 +66,35 @@ async def test_skill_resources(client):
 
 
 async def test_sections_search_checks(client):
-    r = await client.call_tool("skills_get_section", {"skill_name": "zt-network-assessor", "heading": "Phase 4"})
+    r = await client.call_tool("pqc_skills_read", {"kind": "skill_section", "target": "zt-network-assessor", "heading": "Phase 4"})
     assert r.data["heading"].startswith("Phase 4")
-    r = await client.call_tool("skills_search", {"query": "ppk_required swanctl ML-KEM-1024", "limit": 3})
+    r = await client.call_tool("pqc_skills_search", {"query": "ppk_required swanctl ML-KEM-1024", "limit": 3})
     assert r.data["count"] == 3
-    r = await client.call_tool("skills_get_check", {"check_id": "pq-01"})
+    r = await client.call_tool("pqc_skills_read", {"kind": "check", "target": "pq-01"})
     assert {d["source"] for d in r.data["definitions"]} == {"pqc-readiness", "zt-network-assessor"}
-    r = await client.call_tool("skills_list_checks", {"prefix": "PQS"})
+    r = await client.call_tool("pqc_skills_list", {"kind": "checks", "prefix": "PQS"})
     assert r.data["count"] == 14
-    r = await client.call_tool("skills_get_exception", {"exception_id": "E-04"})
+    r = await client.call_tool("pqc_skills_read", {"kind": "exception", "target": "E-04"})
     assert "SSH" in str(r.data)
-    r = await client.call_tool("skills_get_doc_section", {"doc": "getting-started", "heading": "Lint"})
+    r = await client.call_tool("pqc_skills_read", {"kind": "doc_section", "target": "getting-started", "heading": "Lint"})
     assert "redact" in r.data["text"].lower()
     with pytest.raises(ToolError, match="no unique doc"):
-        await client.call_tool("skills_get_doc_section", {"doc": "e"})
+        await client.call_tool("pqc_skills_read", {"kind": "doc_section", "target": "e"})
 
 
 async def test_templates(client):
-    r = await client.call_tool("skills_list_templates", {})
+    r = await client.call_tool("pqc_skills_list", {"kind": "templates"})
     names = {t["name"] for t in r.data["templates"]}
     assert {"build_card", "decision_record", "flow_register_row", "npe_register_row", "change_step", "cbom_row",
             "exception_row", "finding_row", "house_standard_row", "firewall_rule_description", "assessment_report"} <= names
-    r = await client.call_tool("skills_render_template", {"name": "cbom_row", "fields": {"asset": "traefik m2m", "hash": "SHA-512", "grade": "H1024"}})
+    r = await client.call_tool("pqc_skills_render_template", {"name": "cbom_row", "fields": {"asset": "traefik m2m", "hash": "SHA-512", "grade": "H1024"}})
     assert "| traefik m2m |" in r.data["markdown"] and "SHA-512" in r.data["markdown"]
-    r = await client.call_tool("skills_render_template", {"name": "firewall_rule_description", "fields": {
+    r = await client.call_tool("pqc_skills_render_template", {"name": "firewall_rule_description", "fields": {
         "src": "AI_GATEWAY", "dst": "PROXY01", "proto_port": "tcp/8711", "purpose": "pqc-posture-mcp", "owner": "netops",
         "date": "2026-10-17", "review": "2027-01"}})
     assert r.data["markdown"] == "AI_GATEWAY -> PROXY01 tcp/8711 | pqc-posture-mcp | netops | 2026-10-17 | review 2027-01"
     with pytest.raises(ToolError, match="secret"):
-        await client.call_tool("skills_render_template", {"name": "npe_register_row", "fields": {"where stored": "password=hunter2hunter2"}})
+        await client.call_tool("pqc_skills_render_template", {"name": "npe_register_row", "fields": {"where stored": "password=hunter2hunter2"}})
 
 
 async def test_prompts(client):

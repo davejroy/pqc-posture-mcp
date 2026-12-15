@@ -111,13 +111,13 @@ async def test_http_requires_token(http_server):
 async def test_http_read_vs_write_scopes(http_server):
     async with Client(http_server, auth=READ_TOKEN) as c:
         names = {t.name for t in await c.list_tools()}
-        assert "pqc_get_profile" in names and "pqc_cbom_add_asset" not in names
-        r = await c.call_tool("pqc_get_profile", {"profile": "S"})
+        assert "pqc_verify_compliance" in names and "pqc_write_cbom" not in names
+        r = await c.call_tool("pqc_verify_compliance", {"check": "profile", "profile": "S"})
         assert r.data["profile"] == "S"
         with pytest.raises(ToolError):
-            await c.call_tool("pqc_cbom_add_asset", {"name": "nope", "asset_type": "protocol"})
+            await c.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "nope", "asset_type": "protocol", "location": "192.0.2.10:443"})
     async with Client(http_server, auth=WRITE_TOKEN) as c:
         names = {t.name for t in await c.list_tools()}
-        assert "pqc_cbom_add_asset" in names
-        r = await c.call_tool("pqc_cbom_add_asset", {"name": "ok asset", "asset_type": "protocol", "protocol": "tls"})
+        assert "pqc_write_cbom" in names
+        r = await c.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "ok asset", "asset_type": "protocol", "location": "192.0.2.10:443"})
         assert r.data["name"] == "ok asset"

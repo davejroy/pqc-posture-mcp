@@ -75,25 +75,24 @@ INSTRUCTIONS = f"""\
 Stateless, zero-network, read-only Post-Quantum Cryptography (CNSA 2.0) and Zero-Trust
 Architecture MCP server by Tyrvant Technologies LLC (v{__version__}, facts checked {standards.CHECKED}).
 
-Capabilities in this remote read-only server:
-- Mathematical Zero-Trust & PQC solvers: zt_analyze_topology, zt_optimize_segmentation,
-  zt_verify_firewall_rules, pqc_plan_migration, pqc_drift_watch, pqc_cbom_diversity,
-  and pqc_compare_posture.
-- Offline PQC auditing & standards: pqc_lint_config, pqc_inspect_certs (PEM only),
-  pqc_scan_code (inline files only), pqc_cmvp_lookup (offline NIST FIPS 140-3 register),
-  pqc_check_kms_agility, pqc_get_profile, pqc_search_facts, pqc_list_exceptions,
-  pqc_get_exception, pqc_facts_freshness, and pqc_gap_report (inline results).
-- Assessment skills, 79 checks, docs & templates: skills_list, skills_get_section,
-  skills_search, skills_list_checks, skills_get_check, skills_get_exception,
-  skills_list_docs, skills_get_doc_section, skills_list_templates, skills_render_template,
-  and skills_pqc_zt_touchpoints.
+Unified 14-tool v2.0.0 read-only surface (`pqc_<verb>_<noun>`):
+- Offline auditing & remediation: `pqc_inspect_certificates` (PEM only), `pqc_audit_codebase`
+  (inline files only), `pqc_lint_configuration`, `pqc_score_readiness` (5-pillar CNSA 2.0 +
+  SARIF/OSCAL/HTML/SVG), `pqc_analyze_sbom`, and `pqc_generate_remediation`.
+- Standards & reporting: `pqc_verify_compliance` (offline CMVP, KMS agility, profile, facts,
+  exceptions) and `pqc_generate_report` (inline gap report).
+- Formal Zero-Trust & PQC math solvers: `pqc_verify_zero_trust` (topology, segmentation,
+  firewall) and `pqc_analyze_posture` (migration, drift, diversity, compare).
+- Assessment skills, 79 checks, docs & templates: `pqc_skills_list`, `pqc_skills_read`,
+  `pqc_skills_search`, and `pqc_skills_render_template`.
 
 All inputs are processed statelessly in memory with no outbound network access and no
 persistent storage. Never submit private keys, PSKs, API keys, or secrets.
 """
 
 
-def create_server(auth: AuthProvider | None = None, *, include_tool_surface: bool = True) -> FastMCP:
+def create_server(auth: AuthProvider | None = None, *, include_tool_surface: bool = True,
+                  surface: Literal["v2", "v1"] = "v2") -> FastMCP:
     mcp = FastMCP(
         "pqc-remote-mcp",
         instructions=INSTRUCTIONS,
@@ -104,6 +103,17 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
     add_standard_middleware(mcp, include_tool_surface=False)
     if include_tool_surface:
         governance.add_tool_surface_resource(mcp)
+
+    handlers: dict[str, Any] = {}
+
+    class _Collector:
+        def tool(self, *args: Any, **kwargs: Any):
+            def _dec(fn):
+                handlers[fn.__name__] = fn
+                return fn
+            return _dec
+
+    reg: Any = _Collector() if surface == "v2" else mcp
 
     # ------------------------------------------------------------ healthz
     @mcp.custom_route("/healthz", methods=["GET"])
@@ -118,7 +128,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         )
 
     # -------------------------------------------------------- math solvers
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Analyze Zero-Trust & PQC topology (semiring)"},
         tags={"zero-trust", "math", "graph"},
     )
@@ -163,7 +173,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except zt_graph.TopologyError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Optimize Zero-Trust micro-segmentation & PEP placement"},
         tags={"zero-trust", "math", "graph"},
     )
@@ -204,7 +214,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except zt_graph.TopologyError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Formally verify firewall rules (4D interval algebra)"},
         tags={"zero-trust", "math", "firewall"},
     )
@@ -232,7 +242,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except fw_verify.FirewallVerifyError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Plan optimal PQC migration (Mosca + submodular)"},
         tags={"pqc", "math", "planning"},
     )
@@ -273,7 +283,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except migration_planner.PlannerError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Continuous cryptographic drift e-detector"},
         tags={"pqc", "math", "monitoring"},
     )
@@ -313,7 +323,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "CBOM cryptographic assumption diversity"},
         tags={"cbom", "math"},
     )
@@ -338,7 +348,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         """
         return cbom.assumption_diversity(assets)
 
-    @mcp.tool(
+    @reg.tool(
         annotations={**RO, "title": "Compare cryptographic posture (6-axis product lattice)"},
         tags={"pqc", "math"},
     )
@@ -397,7 +407,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         return out
 
     # ---------------------------------------------- offline audit & lint
-    @mcp.tool(annotations={**RO, "title": "Lint a crypto config"}, tags={"lint"})
+    @reg.tool(annotations={**RO, "title": "Lint a crypto config"}, tags={"lint"})
     def pqc_lint_config(
         kind: Annotated[
             Literal["openssl", "traefik", "postgres", "sshd", "swanctl", "wireguard"],
@@ -427,7 +437,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except ValueError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Inspect PEM certificates"}, tags={"pki"})
+    @reg.tool(annotations={**RO, "title": "Inspect PEM certificates"}, tags={"pki"})
     def pqc_inspect_certs(
         pem: Annotated[
             str,
@@ -453,7 +463,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except certs.CertError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Scan inline code, IaC, configs, and docs"}, tags={"code", "inventory"})
+    @reg.tool(annotations={**RO, "title": "Scan inline code, IaC, configs, and docs"}, tags={"code", "inventory"})
     def pqc_scan_code(
         files: Annotated[
             list[dict[str, str]],
@@ -520,7 +530,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             )
         return out
 
-    @mcp.tool(annotations={**RO, "title": "Check a FIPS 140-3 certificate for PQC"}, tags={"standards", "cmvp"})
+    @reg.tool(annotations={**RO, "title": "Check a FIPS 140-3 certificate for PQC"}, tags={"standards", "cmvp"})
     def pqc_cmvp_lookup(
         certificate: Annotated[
             int,
@@ -545,7 +555,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except cmvp.CmvpError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Check KMS/HSM crypto agility"}, tags={"kms", "agility"})
+    @reg.tool(annotations={**RO, "title": "Check KMS/HSM crypto agility"}, tags={"kms", "agility"})
     def pqc_check_kms_agility(
         keys: Annotated[
             list[dict[str, Any]],
@@ -583,7 +593,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             raise ToolError(str(exc)) from exc
 
     # ---------------------------------------------------------- standards
-    @mcp.tool(annotations={**RO, "title": "Reference crypto profile"}, tags={"standards"})
+    @reg.tool(annotations={**RO, "title": "Reference crypto profile"}, tags={"standards"})
     def pqc_get_profile(
         profile: PROFILE = "S",
         function: Annotated[
@@ -612,7 +622,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
                 )
         return {"profile": profile, "checked": standards.CHECKED, "rows": rows}
 
-    @mcp.tool(annotations={**RO, "title": "Search verified facts"}, tags={"standards"})
+    @reg.tool(annotations={**RO, "title": "Search verified facts"}, tags={"standards"})
     def pqc_search_facts(
         query: Annotated[
             str,
@@ -641,7 +651,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         blocked = [b for b in standards.BLOCKED_CLAIMS if any(t in str(b).lower() for t in terms)]
         return {"checked": standards.CHECKED, "count": len(hits), "facts": hits, "blocked_claims": blocked[:5]}
 
-    @mcp.tool(annotations={**RO, "title": "List exceptions"}, tags={"standards"})
+    @reg.tool(annotations={**RO, "title": "List exceptions"}, tags={"standards"})
     def pqc_list_exceptions() -> dict:
         """List all documented PQC policy exceptions (E-01 to E-15).
 
@@ -653,7 +663,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         """
         return {"exceptions": standards.EXCEPTIONS}
 
-    @mcp.tool(annotations={**RO, "title": "Get one exception"}, tags={"standards"})
+    @reg.tool(annotations={**RO, "title": "Get one exception"}, tags={"standards"})
     def pqc_get_exception(
         exception_id: Annotated[
             str,
@@ -673,7 +683,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             raise ToolError(f"{exception_id} not found; ids: {', '.join(e['id'] for e in standards.EXCEPTIONS)}")
         return hit
 
-    @mcp.tool(annotations={**RO, "title": "Facts freshness alarm"}, tags={"standards"})
+    @reg.tool(annotations={**RO, "title": "Facts freshness alarm"}, tags={"standards"})
     def pqc_facts_freshness(
         max_age_days: Annotated[
             int | None,
@@ -690,7 +700,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         """
         return standards.facts_freshness(max_age_days=max_age_days)
 
-    @mcp.tool(annotations={**RO, "title": "Gap report (markdown)"}, tags={"report"})
+    @reg.tool(annotations={**RO, "title": "Gap report (markdown)"}, tags={"report"})
     def pqc_gap_report(
         results: Annotated[
             list[dict[str, Any]],
@@ -728,7 +738,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
                 raise ToolError(f"result for {r.get('host', '?')} has an unknown grade")
         return gap.render_report(rows, profile=profile, title=title, include_sources=include_sources, run_at=None)
 
-    @mcp.tool(annotations={**RO, "title": "Compute CNSA 2.0 readiness scorecard"}, tags={"report", "standards"})
+    @reg.tool(annotations={**RO, "title": "Compute CNSA 2.0 readiness scorecard"}, tags={"report", "standards"})
     def pqc_cnsa_score(
         findings: Annotated[
             list[dict[str, Any]] | None,
@@ -778,7 +788,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             out["badge_svg"] = cnsa_score.render_badge_svg(score_data)
         return out
 
-    @mcp.tool(annotations={**RO, "title": "Ingest SBOM for PQC & CNSA 2.0 blockers"}, tags={"inventory", "standards"})
+    @reg.tool(annotations={**RO, "title": "Ingest SBOM for PQC & CNSA 2.0 blockers"}, tags={"inventory", "standards"})
     def pqc_ingest_sbom(
         sbom_json: Annotated[
             str,
@@ -800,7 +810,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         except sbom_bridge.SbomError as exc:
             raise ToolError(str(exc)) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Generate CNSA 2.0 remediation diff"}, tags={"lint", "code"})
+    @reg.tool(annotations={**RO, "title": "Generate CNSA 2.0 remediation diff"}, tags={"lint", "code"})
     def pqc_generate_fix(
         kind: Annotated[
             Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"],
@@ -835,9 +845,209 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
     def brand_resource() -> dict[str, Any]:
         return brand_metadata()
 
-    # Mount the 11 read-only assessment skills/checks/docs/templates tools without
-    # unannotated ResourcesAsTools/PromptsAsTools compatibility wrappers.
-    mcp.mount(create_skills(auth, include_tool_surface=False, include_compat_transforms=False))
+    if surface == "v2":
+        @mcp.tool(annotations={**RO, "title": "Inspect PEM X.509 certificates for PQC"}, tags={"pki"})
+        def pqc_inspect_certificates(
+            pem: Annotated[str, Field(max_length=MAX_PEM, description="Offline PEM-encoded public X.509 certificate chain (never paste private keys).")],
+        ) -> dict[str, Any]:
+            """Inspect PEM-encoded X.509 certificates offline for PQC signature and key OIDs.
+
+            When to use vs. sibling tools: Use this for PEM certificate chains; use
+            `pqc_lint_configuration` for service configs or `pqc_audit_codebase` for code/IaC.
+            Stateless, zero network, zero disk writes.
+            """
+            return handlers["pqc_inspect_certs"](pem=pem)
+
+        @mcp.tool(annotations={**RO, "title": "Audit inline codebase and IaC for crypto"}, tags={"code", "inventory"})
+        def pqc_audit_codebase(
+            files: Annotated[list[dict[str, str]], Field(max_length=200, description="Inline list of {path, content} files to audit (never include secrets).")],
+            profile: PROFILE = "S",
+            include_docs: Annotated[bool, Field(description="Audit fenced snippets in Markdown and Jupyter (.ipynb) notebooks.")] = True,
+            include_tests: Annotated[bool, Field(description="Include test files and fixtures in findings.")] = True,
+            include_pqc_ready: Annotated[bool, Field(description="Include informational PQC-ready findings.")] = True,
+        ) -> dict[str, Any]:
+            """Audit inline source code, IaC, YAML, Dockerfiles, Terraform, Nginx, PEM, and notebooks.
+
+            When to use vs. sibling tools: Use this for multi-file inline SAST/IaC discovery;
+            use `pqc_score_readiness` for 5-pillar CNSA 2.0 scoring/exports or `pqc_analyze_sbom` for SBOMs.
+            Stateless, zero network, zero disk writes.
+            """
+            return handlers["pqc_scan_code"](
+                files=files,
+                include_pqc_ready=include_pqc_ready,
+                profile=profile,
+                include_docs=include_docs,
+                include_tests=include_tests,
+            )
+
+        @mcp.tool(annotations={**RO, "title": "Lint service configuration for PQC"}, tags={"lint"})
+        def pqc_lint_configuration(
+            kind: Annotated[Literal["openssl", "traefik", "postgres", "sshd", "swanctl", "wireguard"], Field(description="Service configuration format to evaluate.")],
+            text: Annotated[str, Field(max_length=65536, description="Raw configuration text with all keys/secrets REDACTED first.")],
+            profile: PROFILE = "S",
+            role: Annotated[Literal["server", "client"], Field(description="Service role (default server).")] = "server",
+        ) -> dict[str, Any]:
+            """Lint a service configuration offline against CNSA 2.0 (Profile S) or Transition (Profile T).
+
+            When to use vs. sibling tools: Use this to grade a single service config; use
+            `pqc_generate_remediation` for a read-only unified diff fix.
+            """
+            return handlers["pqc_lint_config"](kind=kind, text=text, profile=profile, role=role)
+
+        @mcp.tool(annotations={**RO, "title": "Score CNSA 2.0 readiness and export"}, tags={"report", "standards"})
+        def pqc_score_readiness(
+            findings: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Findings list from pqc_audit_codebase (max 500).")] = None,
+            secrets_found: Annotated[list[dict[str, Any]] | None, Field(max_length=200, description="Optional redacted secret hits list (max 200).")] = None,
+            profile: PROFILE = "S",
+            system_name: Annotated[str, Field(max_length=120, description="System or repository label for exports.")] = "target-system",
+            export_format: Annotated[Literal["summary", "sarif", "oscal", "html", "badge"], Field(description="Export format: summary, sarif, oscal, html, or badge.")] = "summary",
+        ) -> dict[str, Any]:
+            """Compute a deterministic 0-100 CNSA 2.0 readiness score (A+..F) and compliance exports.
+
+            When to use vs. sibling tools: Use this after `pqc_audit_codebase` for 5-pillar CNSA 2.0
+            scores and SARIF/OSCAL/HTML/SVG outputs; use `pqc_generate_report` for narrative Markdown gap reports.
+            """
+            return handlers["pqc_cnsa_score"](
+                findings=findings,
+                secrets_found=secrets_found,
+                profile=profile,
+                system_name=system_name,
+                export_format=export_format,
+            )
+
+        @mcp.tool(annotations={**RO, "title": "Analyze SBOM for PQC version blockers"}, tags={"inventory", "standards"})
+        def pqc_analyze_sbom(
+            sbom_json: Annotated[str, Field(max_length=2_000_000, description="CycloneDX or SPDX SBOM JSON document string (max 2 MB).")],
+            profile: PROFILE = "S",
+        ) -> dict[str, Any]:
+            """Analyze a CycloneDX or SPDX SBOM offline for version-level PQC and CNSA 2.0 blockers.
+
+            When to use vs. sibling tools: Use this for software bills of materials; use
+            `pqc_audit_codebase` for inline source code and IaC scanning.
+            """
+            return handlers["pqc_ingest_sbom"](sbom_json=sbom_json, profile=profile)
+
+        @mcp.tool(annotations={**RO, "title": "Generate read-only remediation diff"}, tags={"lint", "code"})
+        def pqc_generate_remediation(
+            kind: Annotated[Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"], Field(description="Target configuration or source code kind.")],
+            text: Annotated[str, Field(max_length=65536, description="Current configuration or snippet (redact secrets first; inputs with secrets are refused).")],
+            profile: PROFILE = "S",
+        ) -> dict[str, Any]:
+            """Generate a read-only CNSA 2.0 unified diff, verification command, and rollback steps.
+
+            When to use vs. sibling tools: Use this after `pqc_lint_configuration` or `pqc_audit_codebase`
+            to propose minimal, reviewable fixes without modifying files.
+            """
+            return handlers["pqc_generate_fix"](kind=kind, text=text, profile=profile)
+
+        @mcp.tool(annotations={**RO, "title": "Verify offline standards, CMVP, and KMS agility"}, tags={"standards", "cmvp", "kms"})
+        def pqc_verify_compliance(
+            check: Annotated[Literal["cmvp", "kms_agility", "profile", "facts_search", "facts_freshness", "exceptions"], Field(description="Offline lookup: cmvp, kms_agility, profile, facts_search, facts_freshness, or exceptions.")],
+            query: Annotated[str | None, Field(max_length=200, description="Certificate number (cmvp), search keywords (facts_search), or exception ID like E-04 (exceptions).")] = None,
+            profile: PROFILE = "S",
+            keys: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For check='kms_agility': KMS/HSM key metadata list (never paste key material).")] = None,
+            max_age_days: Annotated[int, Field(ge=1, le=365, description="Staleness/rotation threshold in days (default 60).")] = 60,
+        ) -> dict[str, Any]:
+            """Look up primary-verified PQC standards, offline FIPS 140-3 CMVP modules, exceptions, and KMS agility.
+
+            When to use vs. sibling tools: Use this for authoritative standards facts and offline CMVP/KMS
+            checks; use `pqc_generate_report` to assemble an inline Markdown gap report.
+            """
+            if check == "cmvp":
+                raw_cert = (query or "").strip().lstrip("#")
+                cert_num = int(raw_cert) if raw_cert.isdigit() else 0
+                return handlers["pqc_cmvp_lookup"](certificate=cert_num)
+            if check == "kms_agility":
+                if not keys:
+                    raise ToolError("keys metadata list is required when check='kms_agility'")
+                return handlers["pqc_check_kms_agility"](keys=keys, max_age_days=max_age_days)
+            if check == "profile":
+                return handlers["pqc_get_profile"](profile=profile)
+            if check == "facts_search":
+                return handlers["pqc_search_facts"](query=query or "")
+            if check == "facts_freshness":
+                return handlers["pqc_facts_freshness"](max_age_days=max_age_days)
+            if query:
+                return handlers["pqc_get_exception"](exception_id=query)
+            return handlers["pqc_list_exceptions"]()
+
+        @mcp.tool(annotations={**RO, "title": "Generate inline PQC Markdown gap report"}, tags={"report"})
+        def pqc_generate_report(
+            results: Annotated[list[dict[str, Any]], Field(max_length=200, description="Inline probe/audit results list (max 200).")],
+            profile: PROFILE = "S",
+            title: Annotated[str, Field(max_length=120, description="Report title / system name.")] = "PQC Readiness Gap Report",
+        ) -> dict[str, Any]:
+            """Render an 11-section Markdown PQC gap report from inline results (stateless, zero disk).
+
+            When to use vs. sibling tools: Use this for narrative Markdown reports; use
+            `pqc_score_readiness` for quantitative CNSA 2.0 scoring, SARIF, OSCAL, or HTML exports.
+            """
+            return handlers["pqc_gap_report"](results=results, profile=profile, title=title)
+
+        @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, or firewall"}, tags={"zero-trust", "math"})
+        def pqc_verify_zero_trust(
+            mode: Annotated[Literal["topology", "segmentation", "firewall"], Field(description="Verification mode: topology (semiring), segmentation (Gomory-Hu min-cut), or firewall (exact 4D interval algebra).")],
+            flows: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For mode='topology' or 'segmentation': flow/edge dicts (max 500).")] = None,
+            nodes: Annotated[list[dict[str, Any]] | None, Field(max_length=200, description="Optional zone/node dicts (max 200).")] = None,
+            untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=50, description="Untrusted source node IDs (max 50).")] = None,
+            sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=50, description="Sensitive target node IDs (max 50).")] = None,
+            rules: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For mode='firewall': ordered firewall rules (max 500).")] = None,
+            authorized_flows: Annotated[list[dict[str, Any]] | None, Field(max_length=200, description="For mode='firewall': optional Flow Register authorized flows (max 200).")] = None,
+        ) -> dict[str, Any]:
+            """Run deterministic Zero-Trust mathematical verifiers (semiring routing, Gomory-Hu min-cut, 4D firewall).
+
+            When to use vs. sibling tools: Use this for formal architecture and firewall policy
+            verification; use `pqc_analyze_posture` for migration scheduling, drift detection, or CBOM diversity.
+            """
+            if mode == "firewall":
+                if not rules:
+                    raise ToolError("rules list is required when mode='firewall'")
+                return handlers["zt_verify_firewall_rules"](rules=rules, authorized_flows=authorized_flows)
+            if not flows:
+                raise ToolError(f"flows list is required when mode='{mode}'")
+            if mode == "segmentation":
+                return handlers["zt_optimize_segmentation"](
+                    flows=flows, nodes=nodes, untrusted_sources=untrusted_sources, sensitive_targets=sensitive_targets
+                )
+            return handlers["zt_analyze_topology"](
+                flows=flows, nodes=nodes, untrusted_sources=untrusted_sources, sensitive_targets=sensitive_targets
+            )
+
+        @mcp.tool(annotations={**RO, "title": "Analyze PQC migration, drift, diversity, or lattice"}, tags={"pqc", "math"})
+        def pqc_analyze_posture(
+            mode: Annotated[Literal["migration", "drift", "diversity", "compare"], Field(description="Math mode: migration (Mosca/Weibull DAG planner), drift (anytime-valid Page/CUSUM E-detector), diversity (Shannon/HHI assumption monoculture), or compare (6-axis product lattice).")],
+            assets: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For mode='migration' or 'diversity': asset list (max 500).")] = None,
+            budget_hours: Annotated[float, Field(gt=0, le=1_000_000, description="For mode='migration': engineering budget in hours.")] = 100.0,
+            deadline_year: Annotated[int, Field(ge=2026, le=2040, description="For mode='migration': target compliance year.")] = 2030,
+            observations: Annotated[list[dict[str, Any]] | None, Field(max_length=1000, description="For mode='drift': chronological probe observations (max 1000).")] = None,
+            min_grade: Annotated[str, Field(max_length=16, description="For mode='drift': minimum compliant grade.")] = "H768",
+            alpha: Annotated[float, Field(gt=0.0001, lt=0.5, description="For mode='drift': false-alarm bound alpha.")] = 0.01,
+            previous_grade: Annotated[str | None, Field(max_length=16, description="For mode='compare': previous PQC grade.")] = None,
+            current_grade: Annotated[str | None, Field(max_length=16, description="For mode='compare': current PQC grade.")] = None,
+        ) -> dict[str, Any]:
+            """Run formal PQC mathematical analyses: Mosca migration, E-detector drift, HHI diversity, or lattice comparison.
+
+            When to use vs. sibling tools: Use this for quantitative PQC migration/drift/diversity/posture
+            math; use `pqc_verify_zero_trust` for network topology, segmentation, or firewall proofs.
+            """
+            if mode == "migration":
+                if not assets:
+                    raise ToolError("assets list is required when mode='migration'")
+                return handlers["pqc_plan_migration"](assets=assets, budget_hours=budget_hours, deadline_year=deadline_year)
+            if mode == "drift":
+                if not observations:
+                    raise ToolError("observations list is required when mode='drift'")
+                return handlers["pqc_drift_watch"](observations=observations, min_grade=min_grade, alpha=alpha)
+            if mode == "diversity":
+                if not assets:
+                    raise ToolError("assets list is required when mode='diversity'")
+                return handlers["pqc_cbom_diversity"](assets=assets)
+            if not previous_grade or not current_grade:
+                raise ToolError("previous_grade and current_grade are required when mode='compare'")
+            return handlers["pqc_compare_posture"](previous_grade=previous_grade, current_grade=current_grade)
+
+    # Mount the 4 unified read-only assessment skills tools without unannotated compat wrappers.
+    mcp.mount(create_skills(auth, include_tool_surface=False, include_compat_transforms=False, surface=surface))
     return mcp
 
 

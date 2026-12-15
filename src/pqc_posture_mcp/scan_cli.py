@@ -27,6 +27,7 @@ import os
 import sys
 from pathlib import Path
 
+from pqc_mcp_common import brand as brand_mod
 from pqc_posture_mcp import cbom, cnsa_score, codescan, exporters, sbom_bridge
 
 
@@ -250,6 +251,11 @@ def _render_table(summary: dict, score_data: dict, res: codescan.ScanResult) -> 
                 f"  [{f['severity'].upper():6s}] {f['file']}:{f['line']}  {f['rule']}  "
                 f"({f['algorithm']} | {f['context']} | {threat['attack']})"
             )
+    org = brand_mod.brand()
+    if org and org.lower() != "none":
+        lines.append("")
+        lines.append("-" * 64)
+        lines.append(f"{brand_mod.LEGAL_NAME} | {brand_mod.CONTACT_EMAIL} | {brand_mod.AUTHOR_URL} | Apache-2.0")
     return "\n".join(lines) + "\n"
 
 
@@ -299,6 +305,10 @@ def _render_markdown(
                 f"| `{f['severity'].upper()}` | `{loc}:{f['line']}` | `{f['rule']}` | "
                 f"{str(f['algorithm']).replace('|', '/')} | `{threat['attack']}` | `{f.get('context', 'code')}` |"
             )
+    org = brand_mod.brand()
+    if org and org.lower() != "none":
+        lines.append("")
+        lines.append(f"*{brand_mod.LEGAL_NAME} | {brand_mod.CONTACT_EMAIL} | {brand_mod.AUTHOR_URL} | Apache-2.0*")
     lines.append("")
     return "\n".join(lines)
 
@@ -314,7 +324,8 @@ def main(argv: list[str] | None = None) -> int:
                     help="Output format (default: table)")
     ap.add_argument("--output", "-o", default="", help="Optional output file path (prints to stdout if omitted)")
     ap.add_argument("--system-name", default="repository", help="System label for CBOM/OSCAL/HTML exports")
-    ap.add_argument("--sbom", default="", help="Optional CycloneDX/SPDX SBOM JSON path to include version blockers")
+    ap.add_argument("--sbom", default="", help="Optional CycloneDX/SPDX SBOM JSON (.json or .json.gz) path to include version blockers")
+    ap.add_argument("--sbom-dir", default="", help="Optional directory of CycloneDX/SPDX SBOMs (.json / .json.gz) for fleet-wide analysis")
     ap.add_argument("--baseline", default="", help="Optional prior pqc-scan JSON/SARIF baseline file to report/gate only new regressions")
     ap.add_argument("--fail-on", default="none", help="CI gate: none | high | medium | any | score:<0-100> (default: none)")
     ap.add_argument("--only", choices=("all", "code", "iac", "docs", "secrets", "sbom"), default="all",
@@ -331,8 +342,8 @@ def main(argv: list[str] | None = None) -> int:
         sys.stdout.write(_EXAMPLES_TEXT)
         return 0
 
-    if args.only == "sbom" and not args.sbom:
-        print("pqc-scan error: --only sbom requires --sbom <path>", file=sys.stderr)
+    if args.only == "sbom" and not (args.sbom or args.sbom_dir):
+        print("pqc-scan error: --only sbom requires --sbom <path> or --sbom-dir <dir>", file=sys.stderr)
         return 2
 
     target = Path(args.path)
@@ -371,13 +382,52 @@ def main(argv: list[str] | None = None) -> int:
         res.findings, baseline_matched = _filter_against_baseline(res.findings, bkeys)
 
     sbom_summary = None
+    sbom_files: list[Path] = []
     if args.sbom:
-        try:
-            sbom_res = sbom_bridge.analyze_sbom(Path(args.sbom).read_text(encoding="utf-8"), profile=args.profile)
-            sbom_summary = sbom_res["summary"]
-        except (OSError, sbom_bridge.SbomError) as exc:
-            print(f"pqc-scan SBOM error: {exc}", file=sys.stderr)
+        sbom_files.append(Path(args.sbom))
+    if args.sbom_dir:
+        sdir = Path(args.sbom_dir)
+        if not sdir.is_dir():
+            print(f"pqc-scan SBOM error: not a directory: {sdir}", file=sys.stderr)
             return 2
+        sbom_files.extend(
+            sorted(p for p in sdir.rglob("*") if p.is_file() and (p.name.endswith(".json") or p.name.endswith(".json.gz")))
+        )
+    if sbom_files:
+        total_comps = 0
+        crypto_comps = 0
+        blocker_cnt = 0
+        pqc_ready_cnt = 0
+        for sf in sbom_files:
+            try:
+                sbom_res = sbom_bridge.analyze_sbom_file(sf, profile=args.profile)
+            except (OSError, sbom_bridge.SbomError) as exc:
+                print(f"pqc-scan SBOM error ({sf.name}): {exc}", file=sys.stderr)
+                return 2
+            s = sbom_res["summary"]
+            total_comps += s["total_components"]
+            crypto_comps += s["crypto_components"]
+            blocker_cnt += s["blocker_count"]
+            pqc_ready_cnt += s["pqc_ready_count"]
+            for blk in sbom_res.get("blockers", []):
+                res.findings.append({
+                    "file": sf.name,
+                    "line": 1,
+                    "rule": f"sbom-{blk['library'].lower().replace(' ', '-')}",
+                    "category": "cnsa-gap" if blk["status"] == "BLOCKER" else "quantum-vulnerable",
+                    "algorithm": f"{blk['library']} {blk['version']}",
+                    "severity": blk["severity"],
+                    "advice": blk["upgrade_hint"],
+                    "context": "sbom",
+                    "fact_id": blk.get("fact_id", ""),
+                })
+        sbom_summary = {
+            "total_components": total_comps,
+            "crypto_components": crypto_comps,
+            "blocker_count": blocker_cnt,
+            "pqc_ready_count": pqc_ready_cnt,
+            "verdict": "BLOCKED" if blocker_cnt else ("READY" if pqc_ready_cnt else "NO_CRYPTO_COMPONENTS_FOUND"),
+        }
 
     summary = codescan.summarize(res)
     score_data = cnsa_score.score_posture(

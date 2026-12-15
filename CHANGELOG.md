@@ -2,6 +2,52 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## 2.0.0 (2026-12-15) — Unified `pqc_<verb>_<noun>` Tool Surface, Fleet SBOM Auditing & OpenSSF Silver Governance
+
+### Breaking Changes — Unified v2.0.0 MCP Tool Surface
+To eliminate LLM tool-selection ambiguity, shrink prompt context overhead, and align with Glama `5.0/5.0` TDQS best practices, `v2.0.0` consolidates the `v1.x` tool catalogue into a consistent `pqc_<verb>_<noun>` surface:
+- **`pqc-posture-mcp`:** **15** unified tools (opt-in `pqc_acknowledge_backslide` when `PQC_ENABLE_ACK_BACKSLIDE=1`).
+- **`pqc-skills-mcp`:** **4** core `pqc_skills_*` tools (`8` with FastMCP resource/prompt compatibility wrappers).
+- **`pqc-all-mcp`:** **19** core unified tools (`23` with compat wrappers).
+- **`pqc-remote-mcp`:** **14** strictly read-only, zero-network Streamable HTTP tools (`10` stateless posture tools + `4` `pqc_skills_*` tools).
+
+| Legacy `v1.x` Tool(s) | New `v2.0.0` Unified Tool |
+|---|---|
+| `pqc_probe_tls`, `pqc_probe_tls_versions`, `pqc_probe_ssh`, `pqc_probe_ike`, `pqc_probe_many` | `pqc_probe_network(protocol='tls' \| 'tls_versions' \| 'ssh' \| 'ike' \| 'many')` |
+| `pqc_inspect_certs` | `pqc_inspect_certificates` |
+| `pqc_scan_code` | `pqc_audit_codebase(mode='files' \| 'repo')` |
+| `pqc_lint_config` | `pqc_lint_configuration` |
+| `pqc_cnsa_score` | `pqc_score_readiness` |
+| `pqc_ingest_sbom` | `pqc_analyze_sbom` |
+| `pqc_generate_fix` | `pqc_generate_remediation` |
+| `pqc_cbom_export`, `pqc_cbom_history`, `pqc_cbom_diversity`, `pqc_compare_posture` | `pqc_read_cbom(action='export' \| 'history' \| 'diversity' \| 'compare')` |
+| `pqc_cbom_record`, `pqc_cbom_add_asset` | `pqc_write_cbom` |
+| `pqc_cmvp_lookup`, `pqc_check_kms_agility`, `pqc_get_profile`, `pqc_search_facts`, `pqc_facts_freshness`, `pqc_list_exceptions`, `pqc_get_exception`, `pqc_zt_touchpoints` | `pqc_verify_compliance(check='cmvp' \| 'kms_agility' \| 'profile' \| 'facts_search' \| 'facts_freshness' \| 'exceptions' \| 'zt_touchpoints')` |
+| `pqc_gap_report`, `pqc_evidence_pack` | `pqc_generate_report(kind='gap_report' \| 'evidence_pack')` |
+| `zt_analyze_topology`, `zt_optimize_segmentation`, `zt_verify_firewall_rules` | `pqc_verify_zero_trust(mode='topology' \| 'segmentation' \| 'firewall')` |
+| `pqc_plan_migration` | `pqc_plan_migration` *(unchanged)* |
+| `pqc_drift_watch` | `pqc_watch_drift` |
+| `pqc_health_check`, `pqc_local_checks` | `pqc_check_health` |
+| `skills_list`, `skills_list_docs`, `skills_list_checks`, `skills_list_templates` | `pqc_skills_list` |
+| `skills_get_section`, `skills_get_doc_section`, `skills_get_check`, `skills_get_exception` | `pqc_skills_read` |
+| `skills_search` | `pqc_skills_search` |
+| `skills_render_template` | `pqc_skills_render_template` |
+
+### Fleet Dogfood Upgrades (`sbom_bridge.py` & `scan_cli.py`)
+- **Debian/RPM Epoch Version Stripping:** Strips numeric package epochs (`^\d+:`, e.g., `1:10.0p1` -> `10.0p1`) before semantic version comparison, eliminating false-positive OpenSSH/OpenSSL findings on Debian/Ubuntu/RHEL SBOMs.
+- **Compressed & Large Fleet SBOM Support:** Added `analyze_sbom_file()` supporting `.json` and gzipped `.json.gz` / `.cdx.json.gz` files with bounded 25 MB CLI / 50 MB decompressed safety caps.
+- **PURL-Aware Ecosystem Guards & Deduplication:** Prevents Rust crate bindings (`pkg:cargo/openssl`), non-stdlib Go third-party modules, and Node.js wrapper packages from triggering base-runtime version alerts, and deduplicates findings per `(library, version)`.
+- **Multi-SBOM Fleet Directory Mode (`--sbom-dir <DIR>`):** `pqc-scan --only sbom --sbom-dir <DIR>` aggregates an entire multi-host Linux/container fleet's CycloneDX/SPDX SBOMs into a single CNSA 2.0 scorecard, HTML report, CBOM, SARIF, or OSCAL bundle.
+- **Tyrvant Attribution Footer:** `pqc-scan` `table` and `markdown` outputs now include the Tyrvant Technologies LLC attribution, contact, and Apache-2.0 footer (respecting `PQC_BRAND=none`).
+
+### OpenSSF Silver Governance & MCP Registry Metadata
+- Added [`GOVERNANCE.md`](GOVERNANCE.md) (maintainer model, DCO 1.1, bus-factor roadmap) and [`ROADMAP.md`](ROADMAP.md) (public CNSA 2.0 & OpenSSF Gold milestones).
+- Updated [`CONTRIBUTING.md`](CONTRIBUTING.md) with explicit coding standards (`ruff` / `mypy` / PEP 8) and mandatory unit-test policy; updated [`SECURITY.md`](SECURITY.md) with explicit 72-hour acknowledgment and 14–30 day remediation SLAs.
+- Added `remotes` Streamable HTTP endpoint (`https://mcp.tyrvant.com/pqc/mcp`) to `server.json` for Official MCP Registry discovery.
+- Closed Threat Model item `T-26` (`tests/test_v2_surface_and_remediation.py` + `docs/THREAT-MODEL.md`).
+
+---
+
 ## 1.3.0 (2026-12-15) — Multi-Format CNSA 2.0 Auditor Platform, Zero-LLM `pqc-scan` CLI, Scholarly Citations, Unix Man Pages & OpenSSF/Glama SDLC Gates ([#24](https://github.com/davejroy/pqc-posture-mcp/pull/24))
 
 - **CLI Module Selector, `.pqcignore` & Man Pages:** Added `--only <all|code|iac|docs|secrets|sbom>`, repeatable `--exclude <GLOB>`, automatic `.pqcignore`, `--examples`, complete CLI/env manual (`docs/CLI-REFERENCE.md`), and bundled Unix/POSIX man pages (`man/pqc-posture-mcp.1`, `man/pqc-scan.1`).

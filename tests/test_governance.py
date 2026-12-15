@@ -89,7 +89,7 @@ async def test_real_servers_expose_surface():
     from pqc_posture_mcp.server import create_server
     async with Client(create_server()) as c:
         d = json.loads((await c.read_resource("governance://tool-surface"))[0].text)
-    assert d["tool_count"] >= 20 and all(t["read_only"] is not None for t in d["tools"])
+    assert d["tool_count"] == 15 and all(t["read_only"] is not None for t in d["tools"])
 
 
 async def test_audit_omits_target_values_by_default(tmp_path, monkeypatch):
