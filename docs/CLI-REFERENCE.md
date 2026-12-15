@@ -37,6 +37,9 @@ pqc-scan [PATH] [OPTIONS]
 | `--sbom` | path | Optional CycloneDX or SPDX SBOM JSON path to include version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`). |
 | `--baseline` | path | Optional prior `pqc-scan --format json` or `sarif` file. Filters findings using line-resilient SHA-512 fingerprints so only **new regressions** are reported and gated in CI. |
 | `--fail-on` | `none` (default) \| `high` \| `medium` \| `any` \| `score:<0-100>` | CI/CD exit gate. Exits with code `1` if findings meet the threshold, any committed secret is detected, or the CNSA 2.0 score falls below `score:<N>`. |
+| `--only` | `all` (default) \| `code` \| `iac` \| `docs` \| `secrets` \| `sbom` | Run a single auditing module independently or `all` modules together under one command. |
+| `--exclude` | `GLOB` (repeatable) | Exclude matching file or directory globs (e.g., `--exclude "examples/**"`). Automatically loads patterns from `.pqcignore` if present in the target directory. |
+| `--examples` | flag | Print copy-paste CLI usage recipes right in the terminal and exit `0`. |
 | `--no-docs` | flag | Skip Markdown (`.md`/`.rst`) fenced snippets and Jupyter (`.ipynb`) notebooks. |
 | `--no-tests` | flag | Exclude test files and test fixtures. |
 | `--no-pqc-ready` | flag | Omit informational (`info`) PQC-ready hits from output. |

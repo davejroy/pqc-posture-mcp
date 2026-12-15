@@ -62,6 +62,15 @@ and report/gate only new regressions.
 .BI \-\-fail\-on " RULE"
 CI/CD gate: \fBnone\fR (default), \fBhigh\fR, \fBmedium\fR, \fBany\fR, or \fBscore:<0-100>\fR.
 .TP
+.BI \-\-only " MODULE"
+Run a single module (\fBcode\fR, \fBiac\fR, \fBdocs\fR, \fBsecrets\fR, \fBsbom\fR) or \fBall\fR (default).
+.TP
+.BI \-\-exclude " GLOB"
+Exclude matching paths (repeatable). Also auto-loads globs from \fB.pqcignore\fR.
+.TP
+.B \-\-examples
+Print copy-paste CLI recipes and exit 0.
+.TP
 .B \-\-no\-docs
 Skip Markdown and Jupyter notebook auditing.
 .TP

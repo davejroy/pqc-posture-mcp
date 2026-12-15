@@ -201,3 +201,41 @@ async def test_new_mcp_tools_work_in_local_and_remote_servers():
 
             sc = await c.call_tool("pqc_cnsa_score", {"profile": "S", "export_format": "badge"})
             assert sc.data["score"] == 100 and "<svg " in sc.data["badge_svg"]
+
+
+def test_pqc_scan_cli_only_exclude_pqcignore_and_examples(tmp_path, capsys):
+    # --examples prints recipes and exits 0
+    assert scan_cli.main(["--examples"]) == 0
+    assert "pqc-scan" in capsys.readouterr().out
+
+    (tmp_path / "app.py").write_text("import hashlib\nhashlib.md5(b'x')\n", encoding="utf-8")
+    (tmp_path / "nginx.conf").write_text("ssl_protocols TLSv1.2;\n", encoding="utf-8")
+    demo = tmp_path / "examples" / "vuln"
+    demo.mkdir(parents=True)
+    (demo / "bad.py").write_text("import hashlib\nhashlib.sha1(b'y')\n", encoding="utf-8")
+
+    # --only iac scans nginx.conf only (not app.py)
+    out_iac = tmp_path / "iac.json"
+    assert scan_cli.main([str(tmp_path), "--only", "iac", "--format", "json", "--output", str(out_iac)]) == 0
+    iac_data = json.loads(out_iac.read_text(encoding="utf-8"))
+    assert all(f["file"].endswith("nginx.conf") for f in iac_data["findings"])
+
+    # --only code + --exclude examples/** scans app.py only
+    out_code = tmp_path / "code.json"
+    assert scan_cli.main([
+        str(tmp_path), "--only", "code", "--exclude", "examples/**",
+        "--format", "json", "--output", str(out_code),
+    ]) == 0
+    code_data = json.loads(out_code.read_text(encoding="utf-8"))
+    assert {f["file"] for f in code_data["findings"]} == {"app.py"}
+
+    # .pqcignore auto-excludes examples/**
+    (tmp_path / ".pqcignore").write_text("# Ignore demo fixtures\nexamples/**\n", encoding="utf-8")
+    out_ign = tmp_path / "ign.json"
+    assert scan_cli.main([str(tmp_path), "--format", "json", "--output", str(out_ign)]) == 0
+    ign_data = json.loads(out_ign.read_text(encoding="utf-8"))
+    assert all("examples/" not in f["file"] for f in ign_data["findings"])
+
+    # --only sbom without --sbom exits 2
+    assert scan_cli.main([str(tmp_path), "--only", "sbom"]) == 2
+

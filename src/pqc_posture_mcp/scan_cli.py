@@ -20,6 +20,7 @@ References:
 from __future__ import annotations
 
 import argparse
+import fnmatch
 import hashlib
 import json
 import os
@@ -79,13 +80,92 @@ def _filter_against_baseline(findings: list[dict], baseline_keys: set[str]) -> t
     return new_hits, matched
 
 
-def _collect_local(target: Path, *, exclude: set[Path] | None = None) -> list[dict]:
+_ONLY_KINDS: dict[str, set[str]] = {
+    "code": {"python", "source", "manifest"},
+    "iac": {"yaml", "json", "toml", "hcl", "dockerfile", "config", "dotenv", "pem"},
+    "docs": {"markdown", "notebook"},
+}
+
+_EXAMPLES_TEXT = """pqc-scan — Copy-Paste Recipes (Tyrvant Technologies LLC)
+========================================================
+1. Full CNSA 2.0 terminal scorecard:
+   pqc-scan . --profile S --format table
+
+2. Run a single module only (code | iac | docs | secrets | sbom | all):
+   pqc-scan . --only iac --profile S --format table
+   pqc-scan . --only sbom --sbom sbom.cdx.json --format json
+
+3. Exclude demo/fixture folders (or add globs to .pqcignore):
+   pqc-scan . --exclude "examples/**" --exclude "vendor/**" --format table
+
+4. CI/CD PR gate + GitHub Code Scanning SARIF:
+   pqc-scan . --profile S --format sarif --output pqc-results.sarif --fail-on high
+
+5. Baseline diff mode (fail ONLY on new regressions):
+   pqc-scan . --baseline baseline.json --format markdown --fail-on high
+
+6. Executive HTML + NIST OSCAL 1.1.2 + CycloneDX 1.6 CBOM + SVG badge:
+   pqc-scan . --profile S --system-name "my-app" --format html  --output report.html
+   pqc-scan . --profile S --system-name "my-app" --format oscal --output oscal-results.json
+   pqc-scan . --profile S --system-name "my-app" --format cbom  --output cbom.json
+   pqc-scan . --profile S --format badge --output cnsa2-badge.svg
+"""
+
+
+def _load_pqcignore(root: Path) -> list[str]:
+    """Read optional .pqcignore glob patterns from the scanned directory."""
+    ignore_file = root / ".pqcignore"
+    if not ignore_file.is_file() or ignore_file.is_symlink():
+        return []
+    try:
+        patterns: list[str] = []
+        for raw in ignore_file.read_text(encoding="utf-8", errors="replace").splitlines():
+            line = raw.strip()
+            if line and not line.startswith("#"):
+                patterns.append(line.replace("\\", "/"))
+        return patterns
+    except OSError:
+        return []
+
+
+def _matches_exclude(rel: str, patterns: list[str]) -> bool:
+    norm = rel.replace("\\", "/").lstrip("/")
+    name = norm.rsplit("/", 1)[-1]
+    for pat in patterns:
+        p = pat.replace("\\", "/").lstrip("/")
+        if p.endswith("/**") and (norm == p[:-3] or norm.startswith(p[:-2])):
+            return True
+        if p.endswith("/") and norm.startswith(p):
+            return True
+        if fnmatch.fnmatch(norm, p) or fnmatch.fnmatch(name, p):
+            return True
+    return False
+
+
+def _collect_local(
+    target: Path,
+    *,
+    exclude: set[Path] | None = None,
+    exclude_globs: list[str] | None = None,
+    only: str = "all",
+) -> list[dict]:
     """Safely collect files from a local file or directory without following symlinks."""
     excluded = exclude or set()
     resolved = target.resolve()
+    patterns = list(exclude_globs or [])
+    if resolved.is_dir():
+        patterns.extend(_load_pqcignore(resolved))
+    allowed_kinds = _ONLY_KINDS.get(only)
+
     if resolved.is_file():
         if resolved.is_symlink() or resolved in excluded or codescan.is_private_key_filename(resolved.name):
             return []
+        if patterns and _matches_exclude(resolved.name, patterns):
+            return []
+        if allowed_kinds is not None:
+            classified = codescan.classify_file(resolved.name)
+            if classified is None or classified[0] not in allowed_kinds:
+                return []
         return [{"path": resolved.name, "content": resolved.read_text(encoding="utf-8", errors="replace")}]
     if not resolved.is_dir():
         raise codescan.CodeScanError(f"Path not found: {target}")
@@ -98,12 +178,19 @@ def _collect_local(target: Path, *, exclude: set[Path] | None = None) -> list[di
             p = Path(dirpath) / fn
             if p.is_symlink() or p.resolve() in excluded or codescan.is_private_key_filename(fn) or not codescan.is_scannable_file(fn):
                 continue
+            rel = p.relative_to(resolved).as_posix()
+            if patterns and _matches_exclude(rel, patterns):
+                continue
+            if allowed_kinds is not None:
+                classified = codescan.classify_file(rel)
+                if classified is None or classified[0] not in allowed_kinds:
+                    continue
             try:
                 size = p.stat().st_size
                 if size > 512_000 or total + size > codescan.MAX_TOTAL_BYTES:
                     continue
                 files.append({
-                    "path": p.relative_to(resolved).as_posix(),
+                    "path": rel,
                     "content": p.read_text(encoding="utf-8", errors="replace"),
                 })
                 total += size
@@ -230,10 +317,23 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--sbom", default="", help="Optional CycloneDX/SPDX SBOM JSON path to include version blockers")
     ap.add_argument("--baseline", default="", help="Optional prior pqc-scan JSON/SARIF baseline file to report/gate only new regressions")
     ap.add_argument("--fail-on", default="none", help="CI gate: none | high | medium | any | score:<0-100> (default: none)")
+    ap.add_argument("--only", choices=("all", "code", "iac", "docs", "secrets", "sbom"), default="all",
+                    help="Run a single module or all modules together (default: all)")
+    ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
+                    help="Glob pattern to exclude (repeatable; also auto-loads .pqcignore)")
+    ap.add_argument("--examples", action="store_true", help="Print copy-paste CLI recipes and exit")
     ap.add_argument("--no-docs", action="store_true", help="Skip Markdown and Jupyter notebook auditing")
     ap.add_argument("--no-tests", action="store_true", help="Exclude test files and fixtures")
     ap.add_argument("--no-pqc-ready", action="store_true", help="Omit informational PQC-ready hits")
     args = ap.parse_args(argv)
+
+    if args.examples:
+        sys.stdout.write(_EXAMPLES_TEXT)
+        return 0
+
+    if args.only == "sbom" and not args.sbom:
+        print("pqc-scan error: --only sbom requires --sbom <path>", file=sys.stderr)
+        return 2
 
     target = Path(args.path)
     exclude_paths: set[Path] = set()
@@ -241,17 +341,22 @@ def main(argv: list[str] | None = None) -> int:
         if opt_path:
             exclude_paths.add(Path(opt_path).resolve())
     try:
-        batch = _collect_local(target, exclude=exclude_paths)
-        if not batch:
+        if args.only == "sbom":
             res = codescan.ScanResult(profile=args.profile)
         else:
-            res = codescan.scan_files(
-                batch,
-                include_info=not args.no_pqc_ready,
-                profile=args.profile,
-                include_docs=not args.no_docs,
-                include_tests=not args.no_tests,
-            )
+            batch = _collect_local(target, exclude=exclude_paths, exclude_globs=args.exclude, only=args.only)
+            if not batch:
+                res = codescan.ScanResult(profile=args.profile)
+            else:
+                res = codescan.scan_files(
+                    batch,
+                    include_info=not args.no_pqc_ready,
+                    profile=args.profile,
+                    include_docs=(not args.no_docs) or args.only == "docs",
+                    include_tests=not args.no_tests,
+                )
+                if args.only == "secrets":
+                    res.findings = []
     except codescan.CodeScanError as exc:
         print(f"pqc-scan error: {exc}", file=sys.stderr)
         return 2
