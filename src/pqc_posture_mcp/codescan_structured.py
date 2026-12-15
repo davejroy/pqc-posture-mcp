@@ -4,6 +4,13 @@
 
 Uses Python stdlib (`json`, `tomllib`, `re`) plus guarded `yaml.safe_load_all` and `certs.inspect_pem`
 with strict document/node/alias bounds to prevent DoS/YAML bombs on untrusted inputs.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 0 & 9):
+  - Deterministic structured-tree traversal over YAML/JSON/TOML/HCL/Docker/proxy/PEM configs
+    aligns with OMB M-26-15 App. A Sec. 5 (externalized crypto configuration) & Sec. 6 (SAST/CBOM).
+  - TLS/IKE/SSH/X.509 checks enforce NIST SP 800-52r2 (DOI:10.6028/NIST.SP.800-52r2),
+    RFC 10024 (hybrid TLS), RFC 10042 (hybrid SSH), RFC 9370 (IKEv2 ADDKE), RFC 9881/9909/9935,
+    and NSA CNSA 2.0.
 """
 
 from __future__ import annotations

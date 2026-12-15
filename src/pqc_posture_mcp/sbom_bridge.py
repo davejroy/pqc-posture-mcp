@@ -4,6 +4,11 @@
 
 Maps OMB M-26-15 Appendix A Sec. 6 ("SCA on SBOMs ... feeding a central CBOM").
 Pure stdlib, bounded component counts (OWASP LLM10), and sanitized untrusted fields (OWASP LLM01).
+
+Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
+  - CycloneDX 1.6 CBOM & SPDX 2.x/3.x SBOM specifications, OMB M-26-15 App. A Sec. 6,
+    NIST FIPS 203 (ML-KEM, DOI:10.6028/NIST.FIPS.203), FIPS 204 (ML-DSA, DOI:10.6028/NIST.FIPS.204),
+    and NSA CNSA 2.0 minimum library capability thresholds.
 """
 
 from __future__ import annotations

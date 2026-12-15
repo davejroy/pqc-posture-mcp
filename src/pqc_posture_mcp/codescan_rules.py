@@ -4,6 +4,15 @@
 
 Pure stdlib + pqc_mcp_common.secrets so both runtime scans and ClusterFuzzLite fuzzers
 can import this module without third-party dependencies.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
+  - Shor (1997), DOI:10.1137/S0097539795293172; Grover (1996), DOI:10.1145/237814.237866
+  - Regev (2009), J. ACM 56(6), DOI:10.1145/1568318.1568324 (LWE foundation for ML-KEM / ML-DSA)
+  - Bos et al. (2018), IEEE EuroS&P, DOI:10.1109/EuroSP.2018.00032 (CRYSTALS-Kyber / ML-KEM)
+  - Ducas et al. (2018), IACR TCHES 2018(1), DOI:10.13154/tches.v2018.i1.238-268 (CRYSTALS-Dilithium / ML-DSA)
+  - Bernstein et al. (2019), ACM CCS, DOI:10.1145/3319535.3363229 (SPHINCS+ / SLH-DSA)
+  - Giacon, Heuer & Poettering (2018), PKC 2018, DOI:10.1007/978-3-319-76578-5_7 (KEM combiners; detects naive XOR/concat)
+  - NIST FIPS 203/204/205, SP 800-227 (KEMs), SP 800-52r2 (TLS), IR 8547, NSA CNSA 2.0.
 """
 
 from __future__ import annotations

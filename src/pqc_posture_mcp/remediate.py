@@ -4,6 +4,11 @@
 
 Proposes minimal, reviewable unified diffs alongside rollback steps and verification commands.
 Never modifies files on disk, never executes shell commands, and refuses inputs containing secrets.
+
+Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
+  - NSA CNSA 2.0 (ML-KEM-1024, ML-DSA-87, AES-256, SHA-384/512), NIST FIPS 203/204,
+    NIST SP 800-52r2 (DOI:10.6028/NIST.SP.800-52r2), RFC 10024 (TLS hybrid groups),
+    RFC 10042 (SSH hybrid KEX), and RFC 9370 (IKEv2 ADDKE1).
 """
 
 from __future__ import annotations

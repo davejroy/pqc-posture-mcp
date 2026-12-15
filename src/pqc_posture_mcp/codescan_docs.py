@@ -4,6 +4,11 @@
 
 Suppresses prose false positives in documentation while auditing fenced code/config
 snippets and scanning all prose/cells/outputs for accidentally committed secrets or PEM keys.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 9):
+  - Grammar-aware fenced-block extraction isolates executable snippets from prose before
+    dispatching to AST (`codescan_ast.py`) and structured (`codescan_structured.py`) auditors.
+  - Bounded cell counts (`MAX_NOTEBOOK_CELLS`) mitigate OWASP LLM10 / algorithmic DoS.
 """
 
 from __future__ import annotations

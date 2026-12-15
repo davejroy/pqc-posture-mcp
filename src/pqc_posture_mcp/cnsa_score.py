@@ -5,6 +5,12 @@
 Pure stdlib: computes a 0-100 readiness score and letter grade (A+..F) across the 5 CNSA 2.0
 pillars (Key Establishment, Signatures, Symmetric/Hash, Protocol Floor, Agility/CMVP) from
 code/IaC scan results, CBOM assets, or SBOM analyses, plus embeddable Shields.io JSON/SVG badges.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 0 & 9):
+  - Weighted bounded pillar aggregation aligned to NSA CNSA 2.0 / CNSSP 15 milestones
+    (Jan 1, 2027; Dec 31, 2030; Dec 31, 2031), EO 14412, EO 14306 (Jan 2, 2030 TLS 1.3),
+    NIST FIPS 203/204/205, NIST IR 8547 (DOI:10.6028/NIST.IR.8547), and Mosca (2018,
+    IEEE Security & Privacy 16(5):38-41, DOI:10.1109/msp.2018.3761723).
 """
 
 from __future__ import annotations

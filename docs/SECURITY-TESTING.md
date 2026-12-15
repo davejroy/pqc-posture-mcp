@@ -9,9 +9,10 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 
 - **Pull requests, pushes, and manual runs**: `ci.yml` on fresh ephemeral GitHub-hosted runners
   (`ubuntu-latest`, `windows-latest`, `macos-latest`) plus an OpenSSL 3.5+ live ML-KEM container job.
-- **Weekly and on demand**: `oss-security-scan.yml` (Trivy vulnerability/secret/misconfig scan and
-  Semgrep CE static analysis) on GitHub-hosted `ubuntu-latest`, uploading SARIF results to GitHub
-  Code Scanning.
+- **Weekly and on demand**: `oss-security-scan.yml` (Trivy vulnerability/secret/misconfig scan,
+  Semgrep CE static analysis, zizmor workflow auditing, and Gitleaks) plus `pqc-dogfood.yml`
+  (running this repository's own `action.yml` to upload SARIF 2.1.0 and CycloneDX 1.6 CBOM) and
+  `cflite.yml` (ClusterFuzzLite continuous Atheris fuzzing of parsers and math solvers).
 - **Facts freshness**: `facts-freshness.yml` checks that the verified PQC facts register stays
   current on a monthly schedule.
 - **Releases**: `release.yml` builds reproducible wheels/sdists, SHA-512 checksums, CycloneDX SBOMs,
@@ -24,7 +25,7 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 | Unit and integration | pytest across Ubuntu, Windows, and macOS (Python 3.12-3.14) | Must pass | SSDF PW.8; ISO 27001 A.8.29; CIS 16.1 |
 | Adversarial probe hardening | `tests/test_adversarial.py`, `tests/test_cert_backslide.py`, `tests/test_grade_identity.py` | Must pass | OWASP LLM01, LLM09, ASI06, ASI08 |
 | Mathematical ZT/PQC engine | `tests/test_math_engine.py` (GCRA/CMS/E-detector, lattice, ML-DSA-87, tropical routing, min-cut, 4D firewall, Mosca/knapsack, drift) | Must pass | NIST SP 800-207; OMB M-26-15; CNSA 2.0 |
-| Property-based fuzzing | Hypothesis (`tests/test_fuzz.py`), 300 examples on PRs, 20,000 deep profile | Must pass | SSDF PW.8; CIS 16.12; OWASP LLM05, LLM10 |
+| Property-based fuzzing | Hypothesis (`tests/test_fuzz.py`), 300 examples on PRs, 20,000 deep profile + ClusterFuzzLite Atheris (`.clusterfuzzlite/fuzz_parsers.py`) covering scope, lint, firewall, topology, and multi-format `codescan` parsers | Must pass | SSDF PW.8; CIS 16.12; OWASP LLM05, LLM10 |
 | MCP surface tests | hidden text, namespacing, annotations, input bounds, SHA-512 rug-pull snapshot | Must pass | OWASP MCP03, MCP09, LLM06, LLM10; ASI02, ASI04 |
 | Crypto and code policy | AST scan: CNSA 2.0 hashes only, no eval, pickle, yaml.load or shell=True; TLS 1.3 floor | Must pass | CNSA 2.0; ISO 27001 A.8.24, A.8.28; CIS 16.10 |
 | Runtime guards | SHA-512 hash-chained audit log, no tracebacks, GCRA/CMS rate limits, Host/Origin/CSP headers | Must pass | OWASP MCP07, MCP08; NIST AU-9; CIS 8.2, 8.5 |
@@ -49,7 +50,8 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 ## Standards this maps to
 
 - OWASP Top 10:2025, OWASP Top 10 for LLM Applications 2025, Top 10 for Agentic Applications 2026,
-  MCP Top 10 2025, Top 10 CI/CD Security Risks, and MITRE ATLAS.
+  MCP Top 10 2025, Top 10 CI/CD Security Risks, MITRE ATT&CK, and MITRE ATLAS.
+- Scholarly & mathematical foundations verified with DOIs in [MATHEMATICAL-FOUNDATIONS.md](MATHEMATICAL-FOUNDATIONS.md).
 - NIST SP 800-53 Rev 5, NIST SP 800-171 Rev 3 / CMMC 2.0, FedRAMP Rev 5 / 20x readiness.
 - NIST SP 800-218 SSDF v1.1 / v1.2 draft, NIST SP 800-207 (Zero Trust Architecture), NIST CSF 2.0,
   and NIST AI 600-1 (Generative AI RMF).

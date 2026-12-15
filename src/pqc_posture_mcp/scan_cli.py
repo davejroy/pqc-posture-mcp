@@ -9,6 +9,12 @@ Usage:
     pqc-scan . --format cbom --output cbom.json
     pqc-scan . --format oscal --output oscal-results.json
     pqc-scan . --format badge --output cnsa2-badge.svg
+    pqc-scan . --format markdown --baseline baseline.json
+
+References:
+  - Uses SHA-512 finding fingerprints (CNSA 2.0 hash policy; Grover 1996,
+    DOI:10.1145/237814.237866) for deterministic baseline diffing.
+  - Full cryptographic & mathematical references: docs/MATHEMATICAL-FOUNDATIONS.md.
 """
 
 from __future__ import annotations

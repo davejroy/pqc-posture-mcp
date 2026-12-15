@@ -16,10 +16,17 @@ Mathematical foundations:
    OpenSSL 3.5 runtime) protects ALL downstream flows it covers, so total retired risk
    F(S) = sum_{f covered by S} Risk_f is monotone submodular. Under an engineering effort
    budget B and upgrade dependency DAG (u must precede v), cost-benefit greedy selection
-   with dependency closure maximizes risk retired per engineering hour with provable
-   approximation guarantees.
+   with dependency closure ranks upgrades by risk retired per engineering hour (matching
+   the Khuller-Moss-Naor 1999 greedy ratio in the unconstrained knapsack special case;
+   on general precedence DAGs it is a deterministic heuristic).
 
 Pure Python, deterministic, zero external dependencies.
+
+Scholarly References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 4):
+  - Mosca (2018), IEEE Security & Privacy 16(5):38-41, DOI:10.1109/msp.2018.3761723
+  - Khuller, Moss & Naor (1999), Inf. Process. Lett. 70(1):39-45, DOI:10.1016/S0020-0190(99)00031-9
+  - Sviridenko (2004), Oper. Res. Lett. 32(1):41-43, DOI:10.1016/S0167-6377(03)00062-2
+  - Gidney (2025), arXiv:2505.15917; Babbush, Gidney et al. (2026), arXiv:2603.28846.
 """
 
 from __future__ import annotations

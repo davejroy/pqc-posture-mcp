@@ -19,6 +19,12 @@ Maintains TWO distinct, mathematically exact processes side-by-side:
    Stopping at ``tau = inf{t : D_t >= 1/alpha}`` guarantees Average Run Length:
        E_{H_0}[tau] >= 1 / alpha
    even when an endpoint was compliant for months before silently regressing.
+
+Scholarly References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 5):
+  - Ramdas, Grunwald, Vovk & Shafer (2023), Statistical Science 38(4):576-601,
+    DOI:10.1214/23-STS894 (Game-Theoretic Statistics and Safe Anytime-Valid Inference)
+  - Shin, Ramdas & Rinaldo (2024), New England Journal of Statistics in Data Science
+    2(2):215-228, DOI:10.51387/23-NEJSDS51 (E-detectors: sequential changepoint detection).
 """
 
 from __future__ import annotations

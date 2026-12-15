@@ -13,6 +13,12 @@ combines:
 
 Input is inline file content or a directory under operator-configured `PQC_CODE_SCAN_ROOTS`.
 Lines containing private keys or secrets are never echoed.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
+  - Shor (1997), SIAM J. Comput. 26(5):1484-1509, DOI:10.1137/S0097539795293172 (RSA/ECDSA/DH vulnerability)
+  - Grover (1996), STOC '96, DOI:10.1145/237814.237866 (quadratic symmetric/hash speedup -> 256-bit floor)
+  - NIST FIPS 203 (ML-KEM, DOI:10.6028/NIST.FIPS.203), FIPS 204 (ML-DSA, DOI:10.6028/NIST.FIPS.204),
+    FIPS 205 (SLH-DSA, DOI:10.6028/NIST.FIPS.205), SP 800-52r2, IR 8547, OMB M-26-15, NSA CNSA 2.0.
 """
 
 from __future__ import annotations

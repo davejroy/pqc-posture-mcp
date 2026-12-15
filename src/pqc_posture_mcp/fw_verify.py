@@ -14,6 +14,11 @@ Deterministically proves (in pure Python, zero external SMT solver required):
   final default-deny (NIST SP 800-53 SC-7(5), SP 800-41r1, zt-network-assessor B2/B5).
 - **Flow Register verification:** Checks whether every authorized flow is allowed and
   identifies unauthorized exposure (ID.AM-03 / AC-4 / check A3).
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 3):
+  - Kazemian, Varghese & McKeown (2012), "Header Space Analysis: Static Checking for
+    Networks", USENIX NSDI 2012, pp. 113-126.
+  - NIST SP 800-53 Rev. 5 (SC-7(5), AC-4), NIST SP 800-41 Rev. 1.
 """
 
 from __future__ import annotations

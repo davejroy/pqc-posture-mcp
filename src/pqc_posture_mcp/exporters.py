@@ -7,6 +7,10 @@ Security invariants:
   - 100% `html.escape(..., quote=True)` on all untrusted fields (OWASP A05 / LLM05 XSS defense).
   - Never echoes private keys or secret values (OWASP LLM02).
   - Uses SHA-512 exclusively for fingerprints and integrity digests (CNSA 2.0 policy).
+
+Standards References:
+  - OASIS SARIF v2.1.0, NIST OSCAL v1.1.2 Assessment Results, OWASP Top 10:2025 / LLM Top 10 (2025),
+    and NSA CNSA 2.0 SHA-384/SHA-512 hash policy (Grover 1996, DOI:10.1145/237814.237866).
 """
 
 from __future__ import annotations

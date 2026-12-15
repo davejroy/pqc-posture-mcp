@@ -22,9 +22,10 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 ### Stage 1: Discover Where Cryptography & Trust Boundaries Live
 *Goal: Find every application library, TLS/SSH/IPsec endpoint, certificate, KMS key, and FIPS 140-3 module.*
 
-1. **Applications & Dependencies (OMB M-26-15 App. A Sec. 6):**
-   - Run `pqc_scan_code` on source repos and dependency manifests (`requirements.txt`, `pyproject.toml`, `go.mod`, `package.json`, `pom.xml`, `Cargo.toml`).
-   - Flags quantum-vulnerable RSA/ECDH/ECDSA/X25519 calls, hard-coded algorithms blocking crypto-agility, weak primitives (MD5/SHA-1/3DES/ECB), naive non-SP-800-227 hybrid KEM combiners, and `X25519MLKEM768` FIPS IG D.S caveats.
+1. **Applications, IaC, Configs, Notebooks & SBOMs (OMB M-26-15 App. A Sec. 6):**
+   - Run `pqc_scan_code` (or zero-LLM `pqc-scan . --profile S`) across source repos (Python AST + Go/JS/TS/Java/C/Rust/C#/Shell), YAML/K8s/GitHub Actions/Helm/Compose/OpenAPI, JSON/TOML, Terraform/HCL, Dockerfiles, Nginx/HAProxy, dotenv templates, X.509 PEMs, Markdown snippets, and Jupyter `.ipynb` notebooks.
+   - Run `pqc_ingest_sbom` on CycloneDX or SPDX SBOMs to flag version-level PQC/CNSA 2.0 blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`).
+   - Flags quantum-vulnerable RSA/ECDH/ECDSA/X25519 calls (Shor 1997), hard-coded algorithms blocking crypto-agility, weak primitives (MD5/SHA-1/3DES/RC4/ECB/CBC), naive non-SP-800-227 hybrid KEM combiners (Giacon–Heuer–Poettering 2018), and `X25519MLKEM768` FIPS IG D.S caveats. See [`docs/MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the complete scholarly bibliography.
 2. **Live Network Services (TLS, SSH, Postgres, IPsec/IKEv2):**
    - Run `pqc_probe_many` across allowlisted internal subnets (up to 32 endpoints per batch, Gittins/SRPT scheduled so dead/firewalled hosts never stall the sweep).
    - Run `pqc_probe_tls_versions` to detect prohibited SSL 3.0 / TLS 1.0 / TLS 1.1 and non-SP-800-52r2 TLS 1.2 ciphers.
@@ -65,8 +66,8 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 ### Stage 4: Implement Safely (One Change at a Time)
 *Goal: Upgrade applications, proxies, SSH, VPNs, and firewalls without breaking production or compliance.*
 
-1. **Test Config Changes Offline First (`pqc_lint_config`):**
-   - Lint redacted `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` snippets against **Profile S (CNSA 2.0)** or **Profile T (Transition)** before deploying.
+1. **Test Config Changes & Generate Reviewable Diffs Offline (`pqc_lint_config`, `pqc_generate_fix`):**
+   - Lint redacted `openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, and `wireguard` snippets against **Profile S (CNSA 2.0)** or **Profile T (Transition)** before deploying, and generate read-only unified remediation diffs with rollback checklists via `pqc_generate_fix`.
 2. **Check Operational Wire-Size & MTU Impact (`pqc_compare_posture`):**
    - Verify whether moving to `ML-KEM-1024` + `ML-DSA-87` exceeds 1,500 B Ethernet MTU or TCP IW10 (~14.6 KB) and check whether legacy DPI firewalls or UDP 500/4500 IPsec gateways require RFC 7383 fragmentation.
 3. **Avoid the Hybrid Combiner & FIPS 140-3 IG D.S Traps:**
@@ -80,7 +81,8 @@ Every organization — from a county IT team to a federal cabinet agency — fol
 ### Stage 5: Prove Compliance & Continuously Monitor Drift
 *Goal: Deliver auditor-ready artifacts and detect silent downgrades before an audit or breach.*
 
-1. **Executive & 3PAO Reports:**
+1. **Executive, CI/CD & 3PAO Reports:**
+   - `pqc_cnsa_score` / `pqc-scan`: deterministic 0–100 5-pillar CNSA 2.0 scorecard (`A+`–`F`), MITRE ATT&CK / OWASP Top 10:2025 mappings, **SARIF 2.1.0** (GitHub Code Scanning), **NIST OSCAL 1.1.2 Assessment Results JSON**, offline CSP-locked executive HTML reports, and SVG readiness badges.
    - `pqc_gap_report`: 11-section plain-English & technical gap report with exact fix order and cited primary sources.
    - `pqc_evidence_pack`: OMB M-26-15, EO 14412, EO 14306, and OMB M-22-09 compliance evidence pack with SHA-512 digest.
    - Optional **FIPS 204 ML-DSA-87** or **Hybrid Ed25519+ML-DSA-87** signed probe attestations (`PQC_RESULT_PQ_SIGNING_KEY`).

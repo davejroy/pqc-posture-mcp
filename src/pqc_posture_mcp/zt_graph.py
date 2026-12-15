@@ -20,6 +20,12 @@ Mathematical foundations:
      paths between untrusted/user sources and sensitive destinations (OMB M-26-15 ZTPQ-NW-2).
 
 Pure Python, deterministic, zero external dependencies.
+
+Scholarly References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 1-2):
+  - Dijkstra (1959), Numerische Mathematik 1:269-271, DOI:10.1007/BF01386390
+  - Gomory & Hu (1961), J. SIAM 9(4):551-570, DOI:10.1137/0109047
+  - Gusfield (1990), SIAM J. Comput. 19(1):143-155, DOI:10.1137/0219009
+  - Dinic (1970), Soviet Math. Dokl. 11:1277-1280; NIST SP 800-207 (DOI:10.6028/NIST.SP.800-207).
 """
 
 from __future__ import annotations

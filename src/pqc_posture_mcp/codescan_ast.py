@@ -5,6 +5,13 @@
 Avoids brittle line-regex false positives on comments, docstrings, and regex/rule
 definitions while accurately resolving multi-line calls, key sizes, curves, TLS
 floors, JWT options, weak KDFs/ciphers/modes/PRNGs, and PQC/CNSA 2.0 usage.
+
+Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 9):
+  - Single-pass intra-scope constant propagation over Python's abstract syntax tree (AST)
+    suppresses lexical false positives in comments/docstrings while resolving bound constants.
+  - Cryptographic classifications follow Shor (1997, DOI:10.1137/S0097539795293172),
+    Grover (1996, DOI:10.1145/237814.237866), Giacon-Heuer-Poettering (2018,
+    DOI:10.1007/978-3-319-76578-5_7), NIST FIPS 203/204/205, SP 800-52r2, and NSA CNSA 2.0.
 """
 
 from __future__ import annotations
