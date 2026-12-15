@@ -135,7 +135,8 @@ async def test_batch_isolates_malformed_and_oversized(fake_ssh, store):
     good = fake_ssh(["mlkem768x25519-sha256"])
     try:
         async with Client(create_server(store=store)) as c:
-            d = (await c.call_tool("pqc_probe_many", {
+            d = (await c.call_tool("pqc_probe_network", {
+                "protocol": "many",
                 "authorized_to_scan": True,
                 "timeout_s": 1.5,
                 "targets": [
@@ -1794,7 +1795,7 @@ def test_truncation_marker_fully_visible_at_short_max_len(max_len, marker):
 async def test_authorized_to_scan_required(store):
     async with Client(create_server(store=store)) as c:
         with pytest.raises(ToolError, match="authorized_to_scan"):
-            await c.call_tool("pqc_probe_tls", {"host": "127.0.0.1", "port": 1})
+            await c.call_tool("pqc_probe_network", {"protocol": "tls", "host": "127.0.0.1", "port": 1})
 
 
 def test_malformed_cert_does_not_crash():

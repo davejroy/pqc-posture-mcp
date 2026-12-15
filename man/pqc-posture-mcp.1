@@ -1,4 +1,4 @@
-.TH PQC-POSTURE-MCP 1 "December 2026" "pqc-posture-mcp 1.3.0" "Tyrvant Technologies Manual"
+.TH PQC-POSTURE-MCP 1 "December 2026" "pqc-posture-mcp 2.0.0" "Tyrvant Technologies Manual"
 .SH NAME
 pqc-posture-mcp \- Post-Quantum Cryptography (CNSA 2.0 / FIPS 203-205) and Zero-Trust Architecture MCP server suite
 .SH SYNOPSIS
@@ -32,16 +32,16 @@ RFC 1918 and loopback ranges and require explicit authorization (\fBauthorized_t
 .SH COMMANDS
 .TP
 .B pqc-all-mcp
-Single-process combined MCP server exposing all 50 tools (posture, auditor, math solvers, and skills). Recommended default for Claude, Codex, Gemini, and Cursor.
+Single-process combined MCP server exposing 19 core unified \fBpqc_*\fR tools (23 with compatibility transforms). Recommended default for Claude, Codex, Gemini, and Cursor.
 .TP
 .B pqc-posture-mcp
-Posture, live probing, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM, CMVP, KMS agility, and 7 math solvers (35 tools).
+Unified 15-tool \fBpqc_<verb>_<noun>\fR server for live probes, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM, CMVP, KMS agility, and 7 math solvers.
 .TP
 .B pqc-skills-mcp
-Zero-network offline Zero-Trust and PQC assessment skills, 79 compliance checks, exception registers, templates, and BM25+PPR+RRF graph search (15 tools).
+Zero-network offline Zero-Trust and PQC assessment skills (\fBpqc_skills_*\fR, 4 core / 8 compat tools), 79 compliance checks, exception registers, templates, and BM25+PPR+RRF graph search.
 .TP
 .B pqc-remote-mcp
-Stateless, zero-network read-only Streamable HTTP MCP server (32 tools) for hosted/remote deployments.
+Stateless, zero-network read-only Streamable HTTP MCP server (14 unified \fBpqc_*\fR tools) for hosted/remote deployments.
 .TP
 .B pqc-setup
 Installer and diagnostic CLI (\fBinstall\fR, \fBuninstall\fR, \fBstatus\fR, \fBdoctor [--fips] [--json]\fR).

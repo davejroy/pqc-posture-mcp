@@ -272,12 +272,13 @@ async def test_all_new_math_mcp_tools_and_graph_skills_search(tmp_path: Path):
     async with Client(srv) as c:
         names = {t.name for t in await c.list_tools()}
         expected = {
-            "zt_analyze_topology", "zt_optimize_segmentation", "zt_verify_firewall_rules",
-            "pqc_plan_migration", "pqc_drift_watch", "pqc_cbom_diversity", "pqc_compare_posture",
-            "pqc_probe_ike", "pqc_inspect_certs", "pqc_cmvp_lookup", "pqc_evidence_pack",
+            "pqc_verify_zero_trust", "pqc_plan_migration", "pqc_watch_drift",
+            "pqc_read_cbom", "pqc_probe_network", "pqc_inspect_certificates",
+            "pqc_verify_compliance", "pqc_generate_report",
         }
         assert expected <= names
-        r = await c.call_tool("pqc_compare_posture", {
+        r = await c.call_tool("pqc_read_cbom", {
+            "action": "compare",
             "previous_grade": "S", "current_grade": "S",
             "previous_cert": "mldsa-87", "current_cert": "slh-dsa",
         })
@@ -286,7 +287,7 @@ async def test_all_new_math_mcp_tools_and_graph_skills_search(tmp_path: Path):
 
     skills = create_skills()
     async with Client(skills) as sc:
-        r = await sc.call_tool("skills_search", {"query": "egress firewall agent SC-7"})
+        r = await sc.call_tool("pqc_skills_search", {"query": "egress firewall agent SC-7"})
         assert r.data["retrieval"] == "bm25+ppr+rrf"
         assert r.data["count"] > 0
         assert "graph_links" in r.data["results"][0]

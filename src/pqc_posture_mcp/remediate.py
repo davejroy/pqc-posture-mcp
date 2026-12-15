@@ -78,7 +78,7 @@ def _fix_nginx(text: str, profile: str) -> tuple[str, list[str], str]:
     else:
         out = out.rstrip("\n") + f"\nssl_conf_command Groups {groups};\n"
     changes.append(f"Set ssl_conf_command Groups {groups}")
-    return out, changes, "nginx -t && pqc_probe_tls(host='<host>', port=443, authorized_to_scan=True)"
+    return out, changes, "nginx -t && pqc_probe_network(target='<host>', protocol='tls', port=443, authorized_to_scan=True)"
 
 
 def _fix_traefik(text: str, profile: str) -> tuple[str, list[str], str]:
@@ -100,7 +100,7 @@ def _fix_traefik(text: str, profile: str) -> tuple[str, list[str], str]:
     else:
         out = out.rstrip("\n") + f"\n      curvePreferences:\n{curves}\n"
     changes.append("Set PQC curvePreferences (note: Traefik v3.7 ceiling is H1024 under exception E-15)")
-    return out, changes, "pqc_lint_config(kind='traefik', text=<redacted>, profile='S')"
+    return out, changes, "pqc_lint_configuration(kind='traefik', text=<redacted>, profile='S')"
 
 
 def _fix_postgres(text: str, profile: str) -> tuple[str, list[str], str]:
@@ -113,7 +113,7 @@ def _fix_postgres(text: str, profile: str) -> tuple[str, list[str], str]:
         else:
             out = out.rstrip("\n") + f"\n{key} = {val}\n"
         changes.append(f"Set {key} = {val}")
-    return out, changes, "pqc_probe_tls(host='<host>', port=5432, starttls='postgres', authorized_to_scan=True)"
+    return out, changes, "pqc_probe_network(target='<host>', protocol='tls', port=5432, starttls='postgres', authorized_to_scan=True)"
 
 
 def _fix_sshd(text: str, profile: str) -> tuple[str, list[str], str]:
@@ -201,7 +201,7 @@ def _fix_python(text: str, profile: str) -> tuple[str, list[str], str]:
     if re.search(r"""['"]verify_signature['"]\s*:\s*False\b""", out):
         out = re.sub(r"""(['"]verify_signature['"]\s*:\s*)False\b""", r"\1True", out)
         changes.append("Re-enable JWT signature verification")
-    return out, changes, "pytest && pqc_scan_code(files=[...], profile='S')"
+    return out, changes, "pytest && pqc_audit_codebase(mode='files', files=[...], profile='S')"
 
 
 _FIXERS = {
@@ -244,7 +244,7 @@ def generate_fix(kind: str, text: str, *, profile: str = "S") -> dict[str, Any]:
         "rollback_steps": [
             f"Back up the original {k} file before applying this patch.",
             "Apply in a staging/canary environment first with a verified break-glass path.",
-            "If clients fail to negotiate TLS 1.3 / ML-KEM, restore the backup and record a dated exception (pqc_list_exceptions).",
+            "If clients fail to negotiate TLS 1.3 / ML-KEM, restore the backup and record a dated exception (pqc_verify_compliance(check='exceptions')).",
         ],
         "fact_ids": ["cnsa2-algorithms", "cnsa2-profiles", "omb-m2615"],
     }

@@ -535,16 +535,21 @@ def test_guard_truncation_is_idempotent():
 
 
 async def test_new_tools_registered_and_read_only(store):
+    expected_ro = {
+        "pqc_probe_network", "pqc_inspect_certificates", "pqc_audit_codebase",
+        "pqc_verify_compliance", "pqc_generate_report", "pqc_score_readiness",
+        "pqc_analyze_sbom", "pqc_generate_remediation",
+    }
     async with Client(create_server(store=store)) as c:
         tools = {t.name: t for t in await c.list_tools()}
-        assert NEW_TOOLS <= set(tools)
-        for name in NEW_TOOLS:
+        assert expected_ro <= set(tools)
+        for name in expected_ro:
             assert tools[name].annotations.read_only_hint is True, name
-        r = await c.call_tool("pqc_cmvp_lookup", {"certificate": 5586})
+        r = await c.call_tool("pqc_verify_compliance", {"check": "cmvp", "query": "5586"})
         assert r.data["verdict"] in ("COVERS_ALL", "PARTIAL")
-        r = await c.call_tool("pqc_facts_freshness", {})
+        r = await c.call_tool("pqc_verify_compliance", {"check": "facts_freshness"})
         assert "stale_count" in r.data
-        r = await c.call_tool("pqc_evidence_pack", {"system_name": "empty"})
+        r = await c.call_tool("pqc_generate_report", {"kind": "evidence_pack", "system_name": "empty"})
         assert r.data["json"]["summary"]["assets"] == 0
 
 
@@ -553,18 +558,18 @@ async def test_scope_applies_to_new_probes(store, monkeypatch):
     async with Client(create_server(store=store)) as c:
         # 1. Missing authorized_to_scan must be refused even for loopback/private hosts
         for tool, args in (
-            ("pqc_probe_ike", {"host": "127.0.0.1"}),
-            ("pqc_probe_tls_versions", {"host": "127.0.0.1"}),
-            ("pqc_inspect_certs", {"host": "127.0.0.1"}),
+            ("pqc_probe_network", {"protocol": "ike", "host": "127.0.0.1"}),
+            ("pqc_probe_network", {"protocol": "tls_versions", "host": "127.0.0.1"}),
+            ("pqc_inspect_certificates", {"host": "127.0.0.1"}),
         ):
             r = await c.call_tool(tool, args, raise_on_error=False)
             assert r.is_error and "authorized_to_scan" in r.content[0].text, tool
         # 2. Even with authorized_to_scan=True, out-of-scope and metadata hosts are refused
         for tool, args in (
-            ("pqc_probe_ike", {"host": "8.8.8.8", "authorized_to_scan": True}),
-            ("pqc_probe_tls_versions", {"host": "8.8.8.8", "authorized_to_scan": True}),
-            ("pqc_inspect_certs", {"host": "8.8.8.8", "authorized_to_scan": True}),
-            ("pqc_probe_ike", {"host": "169.254.169.254", "authorized_to_scan": True}),
+            ("pqc_probe_network", {"protocol": "ike", "host": "8.8.8.8", "authorized_to_scan": True}),
+            ("pqc_probe_network", {"protocol": "tls_versions", "host": "8.8.8.8", "authorized_to_scan": True}),
+            ("pqc_inspect_certificates", {"host": "8.8.8.8", "authorized_to_scan": True}),
+            ("pqc_probe_network", {"protocol": "ike", "host": "169.254.169.254", "authorized_to_scan": True}),
         ):
             r = await c.call_tool(tool, args, raise_on_error=False)
             assert r.is_error, tool
@@ -574,11 +579,11 @@ async def test_skills_zt_touchpoints_tool():
     from fastmcp import Client
     from pqc_skills_mcp.server import create_server
     async with Client(create_server()) as c:
-        r = await c.call_tool("skills_pqc_zt_touchpoints", {"pillar": "Data", "statuses": {"ZTPQ-DA-1": "met"}})
+        r = await c.call_tool("pqc_skills_read", {"kind": "touchpoints", "target": "Data", "statuses": {"ZTPQ-DA-1": "met"}})
         d = r.structured_content
         assert all(t["pillar"] == "Data" for t in d["touchpoints"])
         assert d["score"]["score_percent"] == 100
-        bad = await c.call_tool("skills_pqc_zt_touchpoints", {"statuses": {"NOPE": "met"}}, raise_on_error=False)
+        bad = await c.call_tool("pqc_skills_read", {"kind": "touchpoints", "statuses": {"NOPE": "met"}}, raise_on_error=False)
         assert bad.is_error
 
 
@@ -615,12 +620,12 @@ async def test_gap_probes_attach_integrity_and_offline_pem_stays_frictionless(st
     pem = _pem(_cert(k, k, "offline-leaf", "offline-leaf", ca=True, alg=hashes.SHA384()))
     async with Client(create_server(store=store)) as c:
         # Offline PEM inspection works without authorized_to_scan and still attaches verifiable integrity
-        r_pem = await c.call_tool("pqc_inspect_certs", {"pem": pem})
+        r_pem = await c.call_tool("pqc_inspect_certificates", {"pem": pem})
         assert r_pem.data["integrity"]["alg"] == "SHA-512" and verify_integrity(r_pem.data)
         # Live TLS version probe requires authorized_to_scan=True and attaches verifiable integrity
-        r_ver = await c.call_tool("pqc_probe_tls_versions", {
-            "host": "127.0.0.1", "port": tls12_13_server, "authorized_to_scan": True,
-            "enumerate_suites": False, "timeout": 3.0,
+        r_ver = await c.call_tool("pqc_probe_network", {
+            "protocol": "tls_versions", "host": "127.0.0.1", "port": tls12_13_server,
+            "authorized_to_scan": True, "enumerate_suites": False, "timeout_s": 3.0,
         })
         assert r_ver.data["integrity"]["alg"] == "SHA-512" and verify_integrity(r_ver.data)
 

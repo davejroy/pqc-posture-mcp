@@ -356,9 +356,9 @@ async def test_mcp_scan_code_parity_local_and_remote():
         "include_tests": False,
     }
     async with Client(create_posture()) as cp:
-        r_local = await cp.call_tool("pqc_scan_code", payload)
+        r_local = await cp.call_tool("pqc_audit_codebase", payload)
     async with Client(create_remote()) as cr:
-        r_remote = await cr.call_tool("pqc_scan_code", payload)
+        r_remote = await cr.call_tool("pqc_audit_codebase", payload)
 
     for data in (r_local.data, r_remote.data):
         assert data["files_scanned"] == 2

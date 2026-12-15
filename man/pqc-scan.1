@@ -1,4 +1,4 @@
-.TH PQC-SCAN 1 "December 2026" "pqc-posture-mcp 1.3.0" "Tyrvant Technologies Manual"
+.TH PQC-SCAN 1 "December 2026" "pqc-posture-mcp 2.0.0" "Tyrvant Technologies Manual"
 .SH NAME
 pqc-scan \- Zero-LLM multi-format CNSA 2.0 and post-quantum cryptographic auditor
 .SH SYNOPSIS
@@ -53,7 +53,10 @@ Write output to \fIFILE\fR instead of stdout. Output path is excluded from scann
 System or repository name embedded in CBOM, OSCAL, and HTML reports (default: \fBtarget-repo\fR).
 .TP
 .BI \-\-sbom " FILE"
-Ingest a CycloneDX or SPDX SBOM JSON file to report version-level PQC/CNSA 2.0 library blockers.
+Ingest a CycloneDX or SPDX SBOM file (\fB.json\fR or \fB.json.gz\fR, up to 25 MB) to report version-level PQC/CNSA 2.0 library blockers.
+.TP
+.BI \-\-sbom\-dir " DIR"
+Ingest an entire directory of CycloneDX/SPDX SBOMs (\fB.json\fR / \fB.json.gz\fR) for unified multi-host fleet CNSA 2.0 reporting.
 .TP
 .BI \-\-baseline " FILE"
 Compare against a prior \fBpqc-scan\fR JSON or SARIF report using SHA-512 finding fingerprints

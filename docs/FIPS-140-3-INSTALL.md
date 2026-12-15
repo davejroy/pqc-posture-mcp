@@ -141,7 +141,7 @@ docker run --rm pqc-posture-mcp:1.0.0-fips pqc-setup doctor --fips
 
 ## Key 2026 FIPS 140-3 Compliance Rules (3PAO & FedRAMP Essentials)
 
-1. **FIPS 140-2 Sunset (September 21, 2026):** All remaining FIPS 140-2 certificates moved to the CMVP Historical List on September 21, 2026. Existing systems may continue temporarily under documented risk/POA&M tracking, but **new FedRAMP, CMMC, and federal deployments require Active FIPS 140-3 modules**. `pqc_cmvp_lookup` flags `HISTORICAL_FIPS_140_2` vs `ACTIVE_FIPS_140_3` automatically.
+1. **FIPS 140-2 Sunset (September 21, 2026):** All remaining FIPS 140-2 certificates moved to the CMVP Historical List on September 21, 2026. Existing systems may continue temporarily under documented risk/POA&M tracking, but **new FedRAMP, CMMC, and federal deployments require Active FIPS 140-3 modules**. `pqc_verify_compliance(check="cmvp")` flags `HISTORICAL_FIPS_140_2` vs `ACTIVE_FIPS_140_3` automatically.
 2. **Mandatory SP 800-90B Entropy Source Validation (ESV):** Unlike FIPS 140-2, FIPS 140-3 requires a separate **ESV certificate** for the entropy source (e.g., Linux `jitterentropy` / hardware TRNG conditioned per SP 800-90B). Confirm your OS vendor's CMVP security policy includes its ESV certificate number.
 3. **FIPS 140-3 IG D.S & NIST SP 800-227 Hybrid KEMs:**
    - Pure ML-KEM (`MLKEM1024`) follows IG D.S Scenario 1 (FIPS 203 + SP 800-227 + CASTs).
@@ -157,7 +157,7 @@ When you spin up your FIPS 140-3 VM to validate after release, run:
 2. `openssl list -providers` -> confirms `fips` active
 3. `pqc-setup doctor --fips` -> confirms all 3 servers load, SHA-512 manifest passes, and FIPS checks pass
 4. `PQC_FIPS_STRICT=1 uv run --python-preference only-system --with-editable ".[test]" pytest -q` -> verifies the entire test suite runs cleanly under strict FIPS 140-3 (confirming zero accidental MD5/SHA-1/non-FIPS calls at runtime)
-5. `pqc_cmvp_lookup` inside your AI client -> verifies CMVP certificate lookup against your VM's OpenSSL version.
+5. `pqc_verify_compliance(check="cmvp", query="5586")` inside your AI client -> verifies CMVP certificate lookup against your VM's OpenSSL version.
 
 ---
 
