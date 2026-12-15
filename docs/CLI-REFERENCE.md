@@ -152,4 +152,10 @@ man pqc-scan
 
 ---
 
+## 6. Authorized Use & Limitation of Liability
+
+`pqc-posture-mcp` and `pqc-scan` are defensive assessment tools intended **strictly for official, sanctioned, and authorized use** on systems, repositories, and networks that you own or have **prior written authorization** from the owner to scan. They are **not** intended for unauthorized scanning, reconnaissance, exploitation, or unlawful use. Users must comply with all applicable **federal, state, local, and international laws** (including 18 U.S.C. § 1030 / CFAA). Provided **"AS IS"** under **Apache-2.0 Sections 7–8**; **Tyrvant Technologies LLC** assumes no legal liability for misuse or unauthorized operation.
+
+---
+
 *Copyright © 2026 **Tyrvant Technologies LLC** (Veteran-Owned Small Business · Certified Texas VetHUB) · Apache-2.0 · Trademarks reserved per Apache-2.0 Sec. 6 (`NOTICE`).*

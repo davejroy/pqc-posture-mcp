@@ -242,7 +242,9 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 | **Glama MCP Directory** | Approved MCP directory listing & container inspection | [glama.ai/mcp/servers/@davejroy/pqc-posture-mcp](https://glama.ai/mcp/servers/@davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | Community MCP server catalog listing | [mcp.so/servers/pqc-posture-mcp](https://mcp.so/servers/pqc-posture-mcp) |
 
-## License & Enterprise Support
+## Authorized Use, License & Enterprise Support
+
+> **Authorized & Lawful Use Only (Disclaimer & Limitation of Liability):** `pqc-posture-mcp` and `pqc-scan` are defensive cryptographic-readiness tools intended **solely for official, sanctioned, and authorized use** on systems, codebases, and networks you own or have **prior written permission** from the owner to assess. This toolkit is **not** intended for unauthorized scanning, reconnaissance, or malicious activity. You are solely responsible for complying with all applicable **federal, state, local, and international laws** (including the CFAA, 18 U.S.C. § 1030). Per **Apache-2.0 Sections 7–8**, this software is provided **"AS IS"** without warranty, and **Tyrvant Technologies LLC** assumes no legal liability for misuse or unauthorized use (see [`SECURITY.md`](SECURITY.md)).
 
 `pqc-posture-mcp` is **Copyright © 2026 Tyrvant Technologies LLC** and is **100% free and open source under the [Apache-2.0 License](LICENSE)** (see [`NOTICE`](NOTICE)) — free for commercial, enterprise, federal, state, and local government use with zero per-seat or commercial-use licensing fees. Built on [FastMCP](https://github.com/PrefectHQ/fastmcp).
 

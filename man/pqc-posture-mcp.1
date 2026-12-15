@@ -97,6 +97,13 @@ Run self-diagnostics (including FIPS 140-3 posture):
 .TP
 Run a zero-LLM CNSA 2.0 audit on the current repository:
 .B pqc-scan . --profile S --format table
+.SH AUTHORIZED USE & DISCLAIMER
+This software is intended strictly for official, sanctioned, and defensive use on systems
+and networks you own or for which you hold prior written authorization from the network
+owner. It must not be used for unauthorized scanning, reconnaissance, or unlawful activity.
+Users must comply with all applicable federal, state, local, and international laws
+(including 18 U.S.C. 1030 / CFAA). Provided "AS IS" under Apache-2.0 Sections 7-8;
+Tyrvant Technologies LLC assumes no legal liability for misuse or unauthorized use.
 .SH SECURITY
 Never paste private keys, PSKs, passwords, or tokens into prompts or config linters.
 All untrusted target strings are fenced with a linear-time NFA sanitizer before reaching
