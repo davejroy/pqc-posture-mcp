@@ -1,6 +1,6 @@
 # Mathematical Foundations of `pqc-posture-mcp`
 
-Unlike heuristic security scanners and static checklists, `pqc-posture-mcp` implements **eight deterministic, peer-reviewed mathematical formulations** in pure Python (zero external solver dependencies) to deliver provable guarantees across Post-Quantum Cryptography (PQC) migration, Zero-Trust architecture, continuous monitoring, and MCP server security.
+Unlike heuristic security scanners and static checklists, `pqc-posture-mcp` implements **eight deterministic mathematical methods drawn from published research** in pure Python (no external solver dependencies). They give formally checked results across Post-Quantum Cryptography (PQC) migration, Zero-Trust architecture, continuous monitoring, and MCP server security.
 
 ---
 
