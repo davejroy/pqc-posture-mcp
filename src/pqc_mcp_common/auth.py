@@ -219,5 +219,5 @@ class HashedTokenVerifier(TokenVerifier):
             scopes=list(match.scopes),
             expires_at=int(match.expires) if match.expires else None,
             subject=match.client_id,
-            claims={"sub": match.client_id, "auth": "sha512-hashed-bearer"},
+            claims={"sub": match.client_id, "auth": "sha512-hashed-bearer"},  # NOSONAR - auth method metadata label, not a secret
         )
