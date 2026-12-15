@@ -205,7 +205,8 @@ def _audit_kv_tree(
 
                 # GitHub Actions unpinned `uses:` check
                 if kl == "uses" and isinstance(v, str) and "@" in v and not v.startswith("./"):
-                    if not _GHA_PIN_RE.search(v.strip()):
+                    ref = v.strip().rsplit("@", 1)[-1]
+                    if not _GHA_PIN_RE.search(v.strip()) and not is_placeholder_value(ref):
                         ln = _find_line(lines, v.strip())
                         emit(ln, "gha-unpinned-action", "agility", "Mutable GitHub Action tag", "medium",
                              "GitHub Action is pinned to a mutable tag/branch instead of a 40-char commit SHA (OpenSSF Pinned-Dependencies).",

@@ -183,9 +183,14 @@ def safe_excerpt(line: str) -> str:
     return s[:160] + ("..." if len(s) > 160 else "")
 
 
+_SECRET_RULE_DEF_RE = re.compile(
+    r"(?:re\.compile\(|_RE\s*=|regexes\s*=|\(\?:|\[A-Z|in\s+line\b|startswith\(|endswith\(|'''\s*-----BEG)"
+)
+
+
 def detect_line_secret(line: str) -> str | None:
     """Return a secret kind label if `line` contains private key material or hardcoded key literals."""
-    if _PRIVKEY_RE.search(line) or "PRIVATE KEY-----" in line:
+    if _PRIVKEY_RE.search(line) and not _SECRET_RULE_DEF_RE.search(line):
         return "private key block"
     m = _HARDCODED_KEY_RE.search(line)
     if m and not is_placeholder_value(m.group(1)):
