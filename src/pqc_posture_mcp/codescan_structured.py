@@ -232,7 +232,7 @@ def _audit_kv_tree(
 
                 # Secret key with literal non-placeholder value
                 if kl in _SECRET_KEYS and isinstance(v, str) and not is_placeholder_value(v) and len(v.strip()) >= 8:
-                    if not v.strip().startswith(("os.environ/", "/run/secrets/", "/etc/", "vault:", "arn:")):
+                    if not v.strip().startswith(("os.environ/", "/run/secrets/", "/etc/", "vault:", "arn:", "${{", "${", "{{")):
                         ln = _find_line(lines, ks)
                         secrets_found.append({"file": path, "line": ln, "kind": f"hardcoded {ks}"})
                         continue
