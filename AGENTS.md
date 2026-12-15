@@ -17,7 +17,10 @@ This repository provides **Tyrvant Technologies `pqc-posture-mcp`** (`pqc-postur
 
 ## Quick Commands (Contributors & Maintainers)
 
-- Run tests: `uv run --with-editable ".[test]" pytest -q`
+- Run tests, lint & type-check (OpenSSF + Glama + NIST SSDF pre-PR gate):
+  - `uv run ruff check src/`
+  - `uv run pytest -q tests/test_privacy_hygiene.py tests/test_cnsa_policy.py tests/test_mcp_security.py tests/test_diagnostics.py`
+  - `uv run --with-editable ".[test]" pytest -q`
 - Verify client install & FIPS posture: `pqc-setup doctor` (or `pqc-setup doctor --fips`)
 - Regenerate synced docs & manifests after editing `standards.py` or skills:
   - `python scripts/gen_docs.py`

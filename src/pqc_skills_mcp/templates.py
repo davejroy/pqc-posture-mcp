@@ -122,7 +122,8 @@ def render(tpl: Template, given: dict[str, str]) -> str:
     tpl = Template(tpl.name, tpl.skill, tpl.style, tpl.description, body)
     fields = tpl.fields()
     vals = _match(fields, given)
-    cell = lambda s: s.replace("|", "\\|").replace("\n", " ")
+    def cell(s: str) -> str:
+        return s.replace("|", "\\|").replace("\n", " ")
     if tpl.style == "row":
         header = tpl.body.strip()
         sep = "|" + "|".join("---" for _ in fields) + "|"

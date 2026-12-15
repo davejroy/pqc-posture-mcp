@@ -1,0 +1,8 @@
+# Security-critical & supply-chain ownership (OpenSSF Scorecard / NIST SSDF PO.1)
+* @davejroy
+/.github/workflows/ @davejroy
+/src/pqc_mcp_common/ @davejroy
+/tests/snapshots/ @davejroy
+/SECURITY.md @davejroy
+/MANIFEST.sha512 @davejroy
+/glama.json @davejroy

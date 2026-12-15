@@ -43,8 +43,18 @@ jobs:
         run: uv run python -c "from pathlib import Path; from pqc_skills_mcp.content import verify_manifest; ok, probs = verify_manifest(Path('src/pqc_skills_mcp/content')); assert ok, probs; print('MANIFEST OK')"
       - name: Verify plugin copy in sync
         run: uv run python scripts/build_plugin.py --check
-      - name: Run pytest
-        run: uv run pytest -q -rs
+      - name: Lint (ruff) and type-check new/auditor modules (mypy)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: |
+          uv run ruff check src/
+          uv run mypy src/pqc_posture_mcp/codescan.py src/pqc_posture_mcp/codescan_rules.py src/pqc_posture_mcp/codescan_ast.py src/pqc_posture_mcp/codescan_structured.py src/pqc_posture_mcp/codescan_docs.py src/pqc_posture_mcp/cnsa_score.py src/pqc_posture_mcp/exporters.py src/pqc_posture_mcp/sbom_bridge.py src/pqc_posture_mcp/remediate.py src/pqc_posture_mcp/scan_cli.py
+      - name: Run pytest (with coverage on Linux/3.13)
+        run: |
+          if [ "${{ matrix.os }}" = "ubuntu-latest" ] && [ "${{ matrix.python }}" = "3.13" ]; then
+            uv run pytest -q -rs --cov=pqc_posture_mcp --cov-report=term-missing:skip-covered
+          else
+            uv run pytest -q -rs
+          fi
 
   manifest:
     name: SHA-512 manifest in sync

@@ -386,7 +386,7 @@ def summarize(res: ScanResult) -> dict:
     candidates = []
     for (alg, name), hits in sorted(groups.items(), key=lambda kv: (kv[0][0], kv[0][1] or "")):
         files = sorted({h["file"] for h in hits})[:20]
-        cand = {
+        cand: dict[str, object] = {
             "name": f"code: {alg}" + (f" ({name})" if name else ""),
             "asset_type": "algorithm",
             "algorithms": [name] if name else [],
@@ -395,8 +395,8 @@ def summarize(res: ScanResult) -> dict:
         }
         if not name:
             cand["parameter_set"] = "unknown"
-            cand["note"] += (
-                "; the code/config does not state the parameter set, so confirm it before"
+            cand["note"] = (
+                f"{cand['note']}; the code/config does not state the parameter set, so confirm it before"
                 " pqc_cbom_add_asset"
             )
         candidates.append(cand)
