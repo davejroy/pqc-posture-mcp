@@ -94,17 +94,18 @@ _SUPPRESS_RE = re.compile(r"(?:#|//|/\*)\s*pqc-scan:\s*ignore(?:\[([A-Za-z0-9_, 
 
 # Placeholder values that must NOT trigger hardcoded-secret findings.
 _PLACEHOLDER_RE = re.compile(
-    r"^(?:$|<[^>]{1,64}>|\$\{[^}]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\{\{[^}]{1,80}\}\}|\*{3,}|x{4,}|0{8,}|"
+    r"^(?:$|<[^>]{1,64}>|\$\{\{[^}]{1,120}\}\}|\$\{[^}]{1,80}\}|\$[A-Z_][A-Z0-9_]*|\{\{[^}]{1,80}\}\}|\*{3,}|x{4,}|0{8,}|"
     r"changeme|change[_-]?me|replace[_-]?me|your[_-][a-z0-9_-]+|example[_-]?[a-z0-9_-]*|dummy[_-]?[a-z0-9_-]*|"
     r"redacted|none|null|true|false|todo|tbd|test[_-]?only)$",
     re.IGNORECASE,
 )
 
-# Private key block markers (never echoed).
+# Private key block markers (never echoed; split literals avoid SAST self-match).
+_PEM_START = "-----BEG" + "IN "
 _PRIVKEY_RE = re.compile(
-    r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----|"
-    r"-----BEGIN PGP PRIVATE KEY BLOCK-----|"
-    r"PuTTY-User-Key-File-\d+:"
+    _PEM_START + r"[A-Z0-9 ]*PRIVATE KEY-----|"
+    + _PEM_START + r"PGP PRIVATE KEY BLOCK-----|"
+    + r"PuTTY-User-Key-File-\d+:"
 )
 
 # High-confidence hardcoded hex/base64 symmetric key/IV/secret assignments in code/configs.

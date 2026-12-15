@@ -69,7 +69,7 @@ def main() -> int:
     body = "\n".join(lines) + "\n"
     target = root / NAME
     if not check:
-        target.write_text(body, encoding="utf-8")
+        target.write_text(body, encoding="utf-8", newline="\n")
         print(f"wrote {target} ({len(lines)} files)")
         return 0
     current = target.read_text(encoding="utf-8") if target.is_file() else ""
