@@ -2,7 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
-## Unreleased
+## 1.3.0 (2026-12-15) — Multi-Format CNSA 2.0 Auditor Platform, Zero-LLM `pqc-scan` CLI, Scholarly Citations, Unix Man Pages & OpenSSF/Glama SDLC Gates ([#24](https://github.com/davejroy/pqc-posture-mcp/pull/24))
+
+- **CLI Module Selector, `.pqcignore` & Man Pages:** Added `--only <all|code|iac|docs|secrets|sbom>`, repeatable `--exclude <GLOB>`, automatic `.pqcignore`, `--examples`, complete CLI/env manual (`docs/CLI-REFERENCE.md`), and bundled Unix/POSIX man pages (`man/pqc-posture-mcp.1`, `man/pqc-scan.1`).
+- **Scholarly Citations, Legal Ownership & OpenSSF/Glama SDLC Gates:** Added triple-verified DOIs across `docs/MATHEMATICAL-FOUNDATIONS.md`, `ARCHITECTURE.md`, and 14 source module docstrings; added Tyrvant Technologies LLC Trademark Reservation (Apache-2.0 Sec. 6), DCO 1.1, and Authorized Use & Limitation of Liability notices; added lockfile-pinned `ruff`, `mypy`, `pytest-cov`, `.github/CODEOWNERS`, and `.pre-commit-config.yaml`.
 
 - **Multi-Language & Multi-Format Cryptographic Auditor (`codescan` upgrade):** Expanded `pqc_scan_code` beyond Python line-regex matching into a modular AST + structured-parser cryptographic auditor with zero new third-party dependencies:
   - **Python AST + Constant Propagation (`codescan_ast.py`):** Pure-stdlib `ast` analyzer resolving multi-line calls, key sizes (`RSA-1024`/`2048`/`3072`/`4096`), elliptic curves, weak hashes (`MD5`/`SHA-1`/`hashlib.new`/`hmac`, respecting `usedforsecurity=False`), weak ciphers/modes/padding (`ECB`, `CBC`, `3DES`, `RC4`, `Blowfish`, `PKCS1v15`), low-iteration/weak-hash KDFs, non-CSPRNG `random.*` in crypto contexts, `ssl` legacy TLS floors/`CERT_NONE`/`verify=False`/weak ciphers, JWT `alg="none"` / disabled signature checks / hardcoded `HS*` secrets / classical `RS*`/`ES*` / PQC `ML-DSA`, and NIST SP 800-227 naive hybrid KEM combiners, while suppressing docstrings, comments, and regex/rule definitions.
