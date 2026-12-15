@@ -48,12 +48,11 @@ jobs:
         run: |
           uv run ruff check src/
           uv run mypy src/pqc_posture_mcp/codescan.py src/pqc_posture_mcp/codescan_rules.py src/pqc_posture_mcp/codescan_ast.py src/pqc_posture_mcp/codescan_structured.py src/pqc_posture_mcp/codescan_docs.py src/pqc_posture_mcp/cnsa_score.py src/pqc_posture_mcp/exporters.py src/pqc_posture_mcp/sbom_bridge.py src/pqc_posture_mcp/remediate.py src/pqc_posture_mcp/scan_cli.py
-      - name: Run pytest (with coverage on Linux/3.13)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        run: uv run pytest -q -rs --cov=pqc_posture_mcp --cov-report=term-missing:skip-covered
       - name: Run pytest
-        if: "!(matrix.os == 'ubuntu-latest' && matrix.python == '3.13')"
         run: uv run pytest -q -rs
+      - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov-report=term-missing:skip-covered tests/test_codescan_audit.py tests/test_cnsa_platform.py tests/test_math_engine.py
 
   manifest:
     name: SHA-512 manifest in sync
