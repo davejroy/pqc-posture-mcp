@@ -479,7 +479,7 @@ def sclient_connect_arg(host: str, port: int) -> str:
     """Host:port for openssl s_client; IPv6 literals must be [addr]:port."""
     text = (host or "").strip()
     if text.startswith("["):
-        return f"{text}:{port}" if not text.endswith("]") else f"{text}:{port}"
+        return f"{text}:{port}"
     bare = text.split("%")[0]
     if ":" in bare:
         return f"[{text}]:{port}"
@@ -502,7 +502,7 @@ _SCLIENT_PEM_CERT = re.compile(
     r"-----BEGIN CERTIFICATE-----.*?-----END CERTIFICATE-----", re.DOTALL,
 )
 _SCLIENT_DN_LINE = re.compile(
-    r"(?m)^(?:depth=\d+|[ \t]*\d+[ \t]+s:|[ \t]*i:|subject=|issuer=).*$"
+    r"(?m)^(?:depth=\d+|[ \t]*\d+[ \t]+s:|[ \t]*i:|subject=|issuer=)[^\n]*"
 )
 _SCLIENT_NONE_CIPHER = re.compile(r"Cipher is \(NONE\)|^Cipher\s*:\s*\(NONE\)", re.IGNORECASE | re.MULTILINE)
 _SCLIENT_NULL_GROUPS = frozenset({"", "<null>", "none", "(none)", "(null)"})

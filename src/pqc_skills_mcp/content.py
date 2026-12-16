@@ -28,7 +28,7 @@ import yaml
 PACKAGE_CONTENT = Path(__file__).parent / "content"
 MANIFEST_NAME = "MANIFEST.sha512"
 log = logging.getLogger("pqc_skills_mcp.content")
-_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*#*\s*$")
+_HEADING = re.compile(r"^(#{1,4})[ \t]+([^\n]+)$")
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9_.\-]*[a-z0-9]|[a-z0-9]")
 _CHECK_ID = re.compile(r"^(?:[A-K]\d{1,2}|PQS?-\d{2}|E-\d{2})$")

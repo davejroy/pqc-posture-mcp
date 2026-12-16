@@ -183,13 +183,14 @@ async def run_scheduled_batch_async(
     jobs = plan_probe_order(targets, history=history, timeout_s=timeout_s)
     gov = AimdConcurrencyGovernor(initial=min(4, per_subnet_max), minimum=1, maximum=per_subnet_max)
     sem = asyncio.Semaphore(max(1, min(max_workers, max(1, len(targets)))))
+    slot_ready = asyncio.Condition()
     results: list[dict[str, Any] | None] = [None] * len(targets)
 
     async def _run_one(job: ScheduledJob) -> None:
-        while not gov.can_admit(job.subnet):
-            await asyncio.sleep(0.01)
-        async with sem:
+        async with slot_ready:
+            await slot_ready.wait_for(lambda: gov.can_admit(job.subnet))
             gov.acquire(job.subnet)
+        async with sem:
             timed_out = False
             try:
                 res = await asyncio.to_thread(worker, targets[job.index])
@@ -197,7 +198,9 @@ async def run_scheduled_batch_async(
                 timed_out = res.get("grade") == "FAIL" and ("timeout" in errs or "timed out" in errs)
                 results[job.index] = res
             finally:
-                gov.release(job.subnet, timed_out=timed_out)
+                async with slot_ready:
+                    gov.release(job.subnet, timed_out=timed_out)
+                    slot_ready.notify_all()
 
     await asyncio.gather(*(_run_one(j) for j in jobs))
     elapsed_ms = int((time.monotonic() - t0) * 1000)

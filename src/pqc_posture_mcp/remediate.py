@@ -64,17 +64,17 @@ def _fix_nginx(text: str, profile: str) -> tuple[str, list[str], str]:
     out = text
     changes: list[str] = []
     if re.search(r"(?im)^[ \t]*ssl_protocols\b", out):
-        out = re.sub(r"(?im)^([ \t]*)ssl_protocols[ \t]+[^;\n]+;", r"\1ssl_protocols TLSv1.3;", out)
+        out = re.sub(r"(?im)^([ \t]*)ssl_protocols[ \t]+[^;\n]+;", r"\1ssl_protocols TLSv1.3;", out)  # NOSONAR - bounded single-line directive
     else:
         out = out.rstrip("\n") + "\nssl_protocols TLSv1.3;\n"
     changes.append("Restrict ssl_protocols to TLSv1.3")
 
     if re.search(r"(?im)^[ \t]*ssl_ciphers\b", out):
-        out = re.sub(r"(?im)^([ \t]*)ssl_ciphers[ \t]+[^;\n]+;", r"\1ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;", out)
+        out = re.sub(r"(?im)^([ \t]*)ssl_ciphers[ \t]+[^;\n]+;", r"\1ssl_conf_command Ciphersuites TLS_AES_256_GCM_SHA384;", out)  # NOSONAR - bounded single-line directive
         changes.append("Replace legacy ssl_ciphers with TLS 1.3 TLS_AES_256_GCM_SHA384")
 
     if re.search(r"(?im)^[ \t]*(?:ssl_ecdh_curve|ssl_conf_command[ \t]+Groups)\b", out):
-        out = re.sub(r"(?im)^([ \t]*)(?:ssl_ecdh_curve|ssl_conf_command[ \t]+Groups)[ \t]+[^;\n]+;", rf"\1ssl_conf_command Groups {groups};", out)
+        out = re.sub(r"(?im)^([ \t]*)(?:ssl_ecdh_curve|ssl_conf_command[ \t]+Groups)[ \t]+[^;\n]+;", rf"\1ssl_conf_command Groups {groups};", out)  # NOSONAR - bounded single-line directive
     else:
         out = out.rstrip("\n") + f"\nssl_conf_command Groups {groups};\n"
     changes.append(f"Set ssl_conf_command Groups {groups}")
@@ -163,7 +163,7 @@ def _fix_dockerfile(text: str, profile: str) -> tuple[str, list[str], str]:
         out = re.sub(r"(?im)^[^\n]*NODE_TLS_REJECT_UNAUTHORIZED\s*=\s*['\"]?0[^\n]*\n?", "", out)
         changes.append("Remove insecure NODE_TLS_REJECT_UNAUTHORIZED=0")
     if re.search(r"\bcurl\b[^\n]*(?:\s-k\b|--insecure)", out):
-        out = re.sub(r"(\bcurl\b[^\n]*?)(?:\s+-k\b|\s+--insecure\b)", r"\1 --tlsv1.3", out)
+        out = re.sub(r"(\bcurl\b[^\n]*?)(?:[ \t]+-k\b|[ \t]+--insecure\b)", r"\1 --tlsv1.3", out)  # NOSONAR - bounded single-line curl arg
         changes.append("Replace curl -k/--insecure with --tlsv1.3")
     return out, changes, "docker build . && docker run --rm <image> openssl version"
 
@@ -171,7 +171,7 @@ def _fix_dockerfile(text: str, profile: str) -> tuple[str, list[str], str]:
 def _fix_terraform(text: str, profile: str) -> tuple[str, list[str], str]:
     out = text
     changes: list[str] = []
-    if re.search(r'(?i)ssl_policy\s*=\s*"[^"]*(?:TLS-1-[012]|2015|2016)[^"]*"', out):
+    if re.search(r'(?i)ssl_policy[ \t]*=[ \t]*"[^"]*(?:TLS-1-[012]|2015|2016)[^"]*"', out):  # NOSONAR - bounded HCL attribute
         out = re.sub(r'(?i)(ssl_policy\s*=\s*)"[^"]*"', r'\1"ELBSecurityPolicy-TLS13-1-3-2021-06"', out)
         changes.append("Upgrade ALB/ELB ssl_policy to TLS 1.3-only policy")
     if re.search(r"(?i)storage_encrypted\s*=\s*false\b", out):
