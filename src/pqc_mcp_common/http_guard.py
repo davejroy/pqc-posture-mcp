@@ -32,7 +32,7 @@ _TOKEN_KEYS = frozenset({
     "authorization", "auth", "bearer", "secret", "password", "passwd",
 })
 _TOKEN_IN_TEXT = re.compile(
-    r"(?i)([?&](?:access_token|token|api[_-]?key|apikey|id_token|key|authorization|auth|bearer|secret|password)=)[^&\s\"]+"
+    r"(?i)([?&](?:access_token|token|api[_-]?key|id_token|key|authorization|auth|bearer|secret|password)=)[^&\s\"]+"
 )
 _QUERY = re.compile(r"\?[^ \"]*")
 

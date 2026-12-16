@@ -432,10 +432,10 @@ def _ptr_hostnames(host: str, timeout: float) -> list[tuple[str, str]]:
 
 def _cert_hostnames_without_sni(host: str, port: int, timeout: float) -> list[tuple[str, str]]:
     """Extract valid DNS SANs / CN from a default server certificate presented without SNI."""
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3  # project policy: TLS 1.3 floor (CNSA 2.0, NIST SP 800-52r2)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx.check_hostname = False  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
+    ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
     der: bytes | None = None
     try:
         with socket.create_connection((host, port), timeout=min(timeout, 2.0)) as raw:

@@ -76,7 +76,7 @@ def _tls_groups(groups: list[str], role: str, profile: str, where: str,
 
 def lint_openssl(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
-    m = re.search(r"(?im)^\s*Groups\s*=\s*(.+)$", text)
+    m = re.search(r"(?im)^[ \t]*Groups[ \t]*=[ \t]*([^\n]+)", text)
     raw = m.group(1) if m else text.strip()
     groups = re.split(r"[:/,\s]+", raw)
     grade = _tls_groups(groups, role, profile, "openssl Groups", f)
@@ -166,7 +166,7 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     return grade, f
 
 
-_PROPOSAL = re.compile(r"(?im)^\s*(proposals|esp_proposals)\s*=\s*(.+)$")
+_PROPOSAL = re.compile(r"(?im)^[ \t]*(proposals|esp_proposals)[ \t]*=[ \t]*([^\n]+)")
 
 
 def lint_swanctl(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:

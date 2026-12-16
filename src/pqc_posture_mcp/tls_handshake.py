@@ -207,9 +207,9 @@ def handshake_ssl(host: str, port: int, group: str, *, sni: str | None,
                   openssl_name: str | None = None,
                   ciphersuites: list[str] | None = None) -> HandshakeEvidence:
     """In-process handshake via this interpreter's OpenSSL. Verifies Finished."""
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR - intentional unverified TLS probe for PQC KEX inspection
+    ctx.check_hostname = False  # NOSONAR - intentional unverified TLS probe for PQC KEX inspection
+    ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe for PQC KEX inspection
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.maximum_version = ssl.TLSVersion.TLSv1_3
     cipher_err = _restrict_tls13_ciphers(ctx, ciphersuites)
