@@ -150,7 +150,7 @@ def analyze_sbom_file(path: Path, *, profile: str = "S", max_bytes: int = LOCAL_
     else:
         if path.stat().st_size > max_bytes:
             raise SbomError(f"SBOM file exceeds {max_bytes // 1_000_000} MB limit")
-        raw = path.read_text(encoding="utf-8", errors="replace")
+        raw = path.read_text(encoding="utf-8", errors="replace")  # NOSONAR - local operator CLI path argument (symlink-checked above)
     return analyze_sbom(raw, profile=profile, max_bytes=max_bytes)
 
 

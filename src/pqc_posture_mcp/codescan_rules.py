@@ -85,7 +85,7 @@ SKIP_DIRS: frozenset[str] = frozenset({
 
 # Test path markers used to tag findings with context="test".
 _TEST_PATH_RE = re.compile(
-    r"(?:^|/)(?:tests?|__tests__|spec|specs|fixtures?)/|(?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[a-z]+)$",
+    r"((?:^|/)(?:tests?|__tests__|spec|specs|fixtures?)/)|((?:^|/)(?:test_[^/]+\.py|[^/]+_test\.(?:py|go)|[^/]+\.(?:test|spec)\.[a-z]+)$)",
     re.IGNORECASE,
 )
 

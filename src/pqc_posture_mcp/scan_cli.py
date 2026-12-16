@@ -40,7 +40,7 @@ def _finding_key(f: dict) -> str:
 def _load_baseline_keys(path: Path) -> set[str]:
     """Load baseline finding keys from a previous `pqc-scan --format json` or `sarif` output."""
     try:
-        data = json.loads(path.read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))  # NOSONAR - local operator CLI --baseline path argument
     except (OSError, ValueError) as exc:
         raise codescan.CodeScanError(f"Cannot read baseline file '{path}': {exc}") from exc
     if not isinstance(data, dict):
@@ -480,7 +480,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.output:
         out_path = Path(args.output)
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")
+        out_path.write_text(rendered, encoding="utf-8")  # NOSONAR - local operator CLI --output path argument
     else:
         sys.stdout.write(rendered)
 

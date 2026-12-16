@@ -507,7 +507,7 @@ def scan_dockerfile(
                     emit(lineno, "docker-mutable-latest", "agility", "Unpinned :latest image", "low",
                          "Pin container base images by immutable @sha256 digest.", inst, cwe="CWE-829")
         elif cmd in ("ENV", "ARG"):
-            if re.search(r"(?i)NODE_TLS_REJECT_UNAUTHORIZED\s*[=\s]\s*['\"]?0", rest):
+            if re.search(r"(?i)NODE_TLS_REJECT_UNAUTHORIZED(?:[ \t]*=[ \t]*|[ \t]+)['\"]?0", rest):
                 emit(lineno, "cfg-tls-noverify", "weak", "TLS verify disabled", "high", _TLS_NOVERIFY, inst, cwe="CWE-295")
             if contains_secret(rest):
                 secrets_found.append({"file": path, "line": lineno, "kind": f"Dockerfile {cmd} secret"})
@@ -547,7 +547,7 @@ def scan_hcl(
             )
         )
 
-    kv_re = re.compile(r"^\s*([A-Za-z_][A-Za-z0-9_-]*)\s*=\s*(.+?)\s*$")
+    kv_re = re.compile(r"^[ \t]*([A-Za-z_][A-Za-z0-9_-]*)[ \t]*=[ \t]*([^\n]+)")
     for lineno, code, raw in cleaned:
         m = kv_re.match(code)
         if not m:
@@ -857,7 +857,7 @@ def extract_dependencies(path: str, text: str) -> list[str]:
         return [f"{g}:{a}" for g, a in re.findall(r"['\"]([\w.\-]+):([\w.\-]+):", text)]
 
     if name.endswith(".csproj"):
-        return re.findall(r'<PackageReference\s+[^>]*Include="([^"]+)"', text)
+        return re.findall(r'<PackageReference[ \t]+[^>"]*Include="([^"]+)"', text)
 
     if name == "gemfile":
         return re.findall(r"^\s*gem\s+['\"]([^'\"]+)['\"]", text, re.M)

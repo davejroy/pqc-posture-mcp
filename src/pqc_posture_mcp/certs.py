@@ -58,7 +58,7 @@ CLASSICAL_OIDS: dict[str, tuple[str, str]] = {
 WEAK_SIG = {"sha1WithRSA", "ecdsa-with-SHA1", "dsa-with-SHA1"}
 
 MAX_CERTS = 10
-_PEM = re.compile(r"-----BEGIN CERTIFICATE-----\s*([A-Za-z0-9+/=\s]+?)\s*-----END CERTIFICATE-----")
+_PEM = re.compile(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\r\n \t]+?)-----END CERTIFICATE-----")
 
 
 class CertError(Exception):
@@ -178,10 +178,10 @@ def inspect_pem(text: str, today: dt.datetime | None = None) -> dict:
 
 def fetch_chain(addr: str, port: int, sni: str | None, timeout: float) -> list[bytes]:
     """Complete a TLS handshake without verification and return the DER chain the server sent."""
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR - intentional unverified TLS probe to inspect peer certs
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3  # project policy: TLS 1.3 floor (CNSA 2.0, NIST SP 800-52r2)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx.check_hostname = False  # NOSONAR - intentional unverified TLS probe to inspect peer certs
+    ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe to inspect peer certs
     try:
         with socket.create_connection((addr, port), timeout=timeout) as raw, \
                 ctx.wrap_socket(raw, server_hostname=sni) as tls:
