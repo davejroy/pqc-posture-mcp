@@ -43,14 +43,14 @@ from dataclasses import dataclass
 from urllib.parse import urlparse
 
 DEFAULT_ALLOWED = (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",  # NOSONAR - RFC 1918/6598 SSRF scope defaults
     "127.0.0.0/8", "::1/128", "fc00::/7",
 )
 DEFAULT_HOSTNAMES = frozenset({"localhost"})
 ALWAYS_DENIED = (
-    "0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+    "0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",  # NOSONAR - SSRF/link-local/multicast denylist
     "255.255.255.255/32", "::/128", "fe80::/10", "ff00::/8",
-    "100.100.100.200/32",
+    "100.100.100.200/32",  # NOSONAR - cloud metadata SSRF denylist
     "fd00:ec2::254/128",
 )
 MAX_TARGETS = 32
@@ -232,7 +232,7 @@ def is_denied(ip: IP, denied: tuple[Net, ...]) -> bool:
             return True
         # IPv4 identity vs IPv4-mapped deny of the same address
         if isinstance(ident, ipaddress.IPv4Address):
-            mapped = ipaddress.IPv6Address(int(ipaddress.IPv6Address("::ffff:0:0")) + int(ident))
+            mapped = ipaddress.IPv6Address(int(ipaddress.IPv6Address("::ffff:0:0")) + int(ident))  # NOSONAR - RFC 4291 IPv4-mapped prefix
             if any(mapped.version == n.version and mapped in n for n in denied):
                 return True
     return False

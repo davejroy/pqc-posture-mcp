@@ -47,16 +47,16 @@ ALGORITHMS: dict[str, dict] = {
     "mlkem768x25519-sha256": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["encapsulate", "decapsulate"]},
     "mlkem768nistp256-sha256": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["encapsulate", "decapsulate"]},
     "sntrup761x25519-sha512": {"primitive": "combiner", "classical": 128, "functions": ["encapsulate", "decapsulate"]},
-    "X25519": {"primitive": "key-agree", "curve": "Curve25519", "oid": "1.3.101.110", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},
-    "X448": {"primitive": "key-agree", "curve": "Curve448", "oid": "1.3.101.111", "nist": 0, "classical": 224, "functions": ["keygen", "keyderive"]},
+    "X25519": {"primitive": "key-agree", "curve": "Curve25519", "oid": "1.3.101.110", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},  # NOSONAR - X.509 OID, not IP
+    "X448": {"primitive": "key-agree", "curve": "Curve448", "oid": "1.3.101.111", "nist": 0, "classical": 224, "functions": ["keygen", "keyderive"]},  # NOSONAR - X.509 OID, not IP
     "ECDH-P521": {"primitive": "key-agree", "curve": "secp521r1", "oid": "1.3.132.0.35", "nist": 0, "classical": 256, "functions": ["keygen", "keyderive"]},
     "ECDH-P384": {"primitive": "key-agree", "curve": "secp384r1", "oid": "1.3.132.0.34", "nist": 0, "classical": 192, "functions": ["keygen", "keyderive"]},
     "ECDH-P256": {"primitive": "key-agree", "curve": "secp256r1", "oid": "1.2.840.10045.3.1.7", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},
     "ECDSA-P521-SHA512": {"primitive": "signature", "curve": "secp521r1", "oid": "1.2.840.10045.4.3.4", "nist": 0, "classical": 256, "functions": ["sign", "verify"]},
     "ECDSA-P384-SHA384": {"primitive": "signature", "curve": "secp384r1", "oid": "1.2.840.10045.4.3.3", "nist": 0, "classical": 192, "functions": ["sign", "verify"]},
     "ECDSA-P256-SHA256": {"primitive": "signature", "curve": "secp256r1", "oid": "1.2.840.10045.4.3.2", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},
-    "Ed25519": {"primitive": "signature", "curve": "Edwards25519", "oid": "1.3.101.112", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},
-    "Ed448": {"primitive": "signature", "curve": "Edwards448", "oid": "1.3.101.113", "nist": 0, "classical": 224, "functions": ["sign", "verify"]},
+    "Ed25519": {"primitive": "signature", "curve": "Edwards25519", "oid": "1.3.101.112", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},  # NOSONAR - X.509 OID, not IP
+    "Ed448": {"primitive": "signature", "curve": "Edwards448", "oid": "1.3.101.113", "nist": 0, "classical": 224, "functions": ["sign", "verify"]},  # NOSONAR - X.509 OID, not IP
     "DSA": {"primitive": "signature", "oid": "1.2.840.10040.4.1", "nist": 0, "classical": 0, "functions": ["sign", "verify"]},
     "RSA-1024": {"primitive": "signature", "parameterSetIdentifier": "1024", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 80, "functions": ["sign", "verify"]},
     "RSA-2048": {"primitive": "signature", "parameterSetIdentifier": "2048", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 112, "functions": ["sign", "verify"]},

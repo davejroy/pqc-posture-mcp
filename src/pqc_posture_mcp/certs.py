@@ -51,8 +51,8 @@ CLASSICAL_OIDS: dict[str, tuple[str, str]] = {
     "1.2.840.10045.2.1": ("EC", "ECDSA"), "1.2.840.10045.4.1": ("ecdsa-with-SHA1", "ECDSA"),
     "1.2.840.10045.4.3.2": ("ecdsa-with-SHA256", "ECDSA"), "1.2.840.10045.4.3.3": ("ecdsa-with-SHA384", "ECDSA"),
     "1.2.840.10045.4.3.4": ("ecdsa-with-SHA512", "ECDSA"),
-    "1.3.101.112": ("Ed25519", "EdDSA"), "1.3.101.113": ("Ed448", "EdDSA"),
-    "1.3.101.110": ("X25519", "ECDH"), "1.3.101.111": ("X448", "ECDH"),
+    "1.3.101.112": ("Ed25519", "EdDSA"), "1.3.101.113": ("Ed448", "EdDSA"),  # NOSONAR - X.509 OIDs, not IPs
+    "1.3.101.110": ("X25519", "ECDH"), "1.3.101.111": ("X448", "ECDH"),  # NOSONAR - X.509 OIDs, not IPs
     "1.2.840.10040.4.1": ("DSA", "DSA"), "1.2.840.10040.4.3": ("dsa-with-SHA1", "DSA"),
 }
 WEAK_SIG = {"sha1WithRSA", "ecdsa-with-SHA1", "dsa-with-SHA1"}

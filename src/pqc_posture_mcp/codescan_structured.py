@@ -857,7 +857,7 @@ def extract_dependencies(path: str, text: str) -> list[str]:
         return [f"{g}:{a}" for g, a in re.findall(r"['\"]([\w.\-]+):([\w.\-]+):", text)]
 
     if name.endswith(".csproj"):
-        return re.findall(r'<PackageReference[ \t]+[^>"]*Include="([^"]+)"', text)
+        return re.findall(r'<PackageReference[ \t]+[^>"]*Include="([^"]+)"', text)  # NOSONAR - single-tag non-overlapping match
 
     if name == "gemfile":
         return re.findall(r"^\s*gem\s+['\"]([^'\"]+)['\"]", text, re.M)

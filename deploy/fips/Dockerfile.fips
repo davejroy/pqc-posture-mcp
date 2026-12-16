@@ -43,7 +43,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 
 RUN mkdir -p /data && chown 1001:0 /data && chmod 0750 /data
 COPY --from=build /wheels /wheels
-RUN python3 -m pip install --no-cache-dir /wheels/*.whl && rm -rf /wheels
+RUN python3 -m pip install --no-cache-dir --only-binary :all: /wheels/*.whl && rm -rf /wheels
 
 # Verify zero non-FIPS hash usage and manifest integrity at image build time
 RUN python3 -c "from pqc_skills_mcp.content import Library; assert Library().manifest_status['verified'] is True"
