@@ -25,7 +25,7 @@
   <a href="https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp"><img src="https://api.scorecard.dev/projects/github.com/davejroy/pqc-posture-mcp/badge" alt="OpenSSF Scorecard"/></a>
   <a href="https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp"><img src="https://sonarcloud.io/api/project_badges/measure?project=davejroy_pqc-posture-mcp&metric=alert_status" alt="SonarQube Cloud Quality Gate"/></a>
   <a href="https://codecov.io/github/davejroy/pqc-posture-mcp"><img src="https://codecov.io/github/davejroy/pqc-posture-mcp/graph/badge.svg?token=XC6DC3TWIX" alt="codecov"/></a>
-  <a href="https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp"><img src="https://img.shields.io/badge/Glama_TDQS-Grade_A_(15%2F15_Tools)-0B1F3A?labelColor=C9A227&style=flat" alt="Glama TDQS Grade A"/></a>
+  <a href="https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp"><img src="https://img.shields.io/badge/Glama_TDQS-Grade_A_4.6%2F5.0_(92%25)-0B1F3A?labelColor=C9A227&style=flat" alt="Glama TDQS Grade A 4.6/5.0 (92%)"/></a>
   <a href="https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp"><img src="https://img.shields.io/badge/🤗_Live_Demo-Hugging_Face_Space-C9A227?labelColor=0B1F3A&style=flat" alt="Try Live Interactive Demo on Hugging Face"/></a>
   <a href="https://pypi.org/project/pqc-posture-mcp/"><img src="https://img.shields.io/pypi/v/pqc-posture-mcp?color=0B1F3A&labelColor=C9A227&style=flat" alt="PyPI"/></a>
   <a href="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml"><img src="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
@@ -38,10 +38,11 @@
 |---|---|---|
 | **OpenSSF Best Practices** | **Silver Badge — 100% (`55/55` criteria)** | [Project #18029](https://www.bestpractices.dev/projects/18029) |
 | **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · `0` Open Issues · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
-| **Codecov** | **`80%+` Statement Coverage** (Linux/macOS/Windows CI, `520+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
-| **Glama MCP Directory** | **Grade `A` License · Grade `A` Quality · `15/15` All-A Unified Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
-| **OpenSSF Scorecard** | **13/18 Checks at `10/10`** (SLSA v1, Cosign, Trivy, Semgrep, Gitleaks, zizmor, ClusterFuzzLite) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
-| **Supply Chain & Signing** | **Ed25519 SSH-Signed Tags (`git tag -v`), Immutable Releases, PyPI OIDC + PEP 740, GHCR SLSA + CycloneDX SBOM** | [SECURITY.md](SECURITY.md) |
+| **Codecov** | **`89%` (`88.56%`) Statement Coverage** (Linux/macOS/Windows CI, `545+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
+| **Glama MCP Directory** | **TDQS Grade `A` · `4.6 / 5.0` (`92%`) · `15/15` All-A Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness · License `A` · Quality `A` · Profile `100%`) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
+| **MCP.so Directory** | **`Verified` · `Featured` · Owner-Claimed** (`v2.0.1`, unified tool surface synced) | [MCP.so Listing](https://mcp.so/servers/pqc-posture-mcp) |
+| **OpenSSF Scorecard** | **13/18 Checks at `10/10`** (SLSA v1, Cosign, Trivy, digest-pinned Semgrep CE, Gitleaks, zizmor, ClusterFuzzLite) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
+| **Supply Chain & Signing** | **`0` Dependabot Alerts · Google `deps.dev` `0` Advisories + PEP 740 · Ed25519 SSH-Signed Tags (`git tag -v`), Immutable Releases, GHCR SLSA + CycloneDX SBOM** | [SECURITY.md](SECURITY.md) |
 
 # pqc-posture-mcp
 
@@ -51,11 +52,11 @@
 
 Run verified post-quantum cryptographic assessments, CycloneDX 1.6 CBOM inventories, OMB M-26-15 / EO 14412 evidence packs, and **formally checked Zero-Trust topology, firewall, and migration analyses** directly from **Claude Code, OpenAI Codex CLI, Google Gemini CLI / Antigravity, Claude Desktop, Cursor, VS Code, or local air-gapped LLMs**.
 
-- **`pqc-all-mcp`** *(recommended default, 50 tools)* — Single-install combined server exposing every posture, math, remediation, SBOM, diagnostics, and skills tool.
-- **`pqc-remote-mcp`** *(32 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing all 7 Zero-Trust/PQC math solvers, offline linting, PEM certificate inspection, multi-format inline code/IaC scanning, SBOM-to-CBOM blocker analysis, CNSA 2.0 readiness scoring & SARIF/OSCAL/HTML exports, read-only remediation diffs, offline FIPS 140-3 CMVP lookups, standards facts, and all 11 assessment skills with zero outbound network access or disk writes.
-- **`pqc-posture-mcp`** *(35 tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, multi-language AST + YAML/IaC/Docker/Terraform/Nginx/PEM/Markdown/Jupyter cryptographic auditing, SBOM-to-CBOM version blocker analysis, CNSA 2.0 readiness scorecard + SARIF/OSCAL/HTML/SVG exports, read-only remediation diffs, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **7 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_health_check` diagnostics.
-- **`pqc-scan` CLI & Reusable GitHub Action (`action.yml`)** *(zero LLM required)* — Drop-in local terminal scanner and CI/CD PR gate outputting SARIF 2.1.0 (GitHub Code Scanning), CycloneDX 1.6 CBOM, NIST OSCAL 1.1.2, offline executive HTML reports, and CNSA 2.0 SVG badges.
-- **`pqc-skills-mcp`** *(15 tools — 11 core + 4 compatibility views, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
+- **`pqc-all-mcp`** *(recommended default, 19 core / 23 combined tools)* — Single-install combined server exposing every unified `pqc_<verb>_<noun>` posture, math, remediation, SBOM, diagnostics, and skills tool (~60% lower LLM context overhead than v1).
+- **`pqc-remote-mcp`** *(14 tools, zero-network read-only Streamable HTTP)* — Stateless public remote MCP server (hosted at `https://mcp.tyrvant.com/pqc/mcp`) exposing offline linting, PEM certificate inspection, multi-format inline code/IaC scanning, SBOM-to-CBOM blocker analysis, CNSA 2.0 readiness scoring & SARIF/OSCAL/HTML exports, read-only remediation diffs, offline FIPS 140-3 CMVP lookups, standards facts, and assessment skills with zero outbound network access or disk writes.
+- **`pqc-posture-mcp`** *(15 unified `pqc_<verb>_<noun>` tools)* — Verified TLS 1.3 ML-KEM handshakes, SSH wire-level KEX/NEWKEYS probes, live UDP IKEv2 ML-KEM probes, X.509 PQC certificate inspection, multi-language AST + YAML/IaC/Docker/Terraform/Nginx/PEM/Markdown/Jupyter cryptographic auditing, SBOM-to-CBOM version blocker analysis, CNSA 2.0 readiness scorecard + SARIF/OSCAL/HTML/SVG exports, read-only remediation diffs, FIPS 140-3 CMVP verification, KMS crypto-agility checks, CycloneDX 1.6 CBOM with assumption-diversity scoring, **8 formal Zero-Trust & PQC mathematical solvers**, and read-only `pqc_check_health` diagnostics.
+- **`pqc-scan` CLI & Reusable GitHub Action (`action.yml`)** *(zero LLM required)* — Drop-in local terminal scanner (`--sbom-dir` fleet mode) and CI/CD PR gate outputting SARIF 2.1.0 (GitHub Code Scanning), CycloneDX 1.6 CBOM, NIST OSCAL 1.1.2, offline executive HTML reports, and CNSA 2.0 SVG badges.
+- **`pqc-skills-mcp`** *(4 core / 8 total tools, zero network)* — Four citation-verified assessment skills (`zt-network-architect`, `zt-network-assessor`, `pqc-readiness`, `quantum-safe-builder`), 79 compliance checks, exception registers, fill-in templates, and **graph-aware BM25 + Personalized PageRank + RRF search**.
 
 <!-- mcp-name: io.github.davejroy/pqc-posture-mcp -->
 
