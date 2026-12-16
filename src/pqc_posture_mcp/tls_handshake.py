@@ -277,7 +277,7 @@ def handshake_ssl(host: str, port: int, group: str, *, sni: str | None,
     except (DeadlineExceeded, TimeoutError, socket.timeout):
         return HandshakeEvidence(False, group, "python-ssl", "timeout")
     except ssl.SSLError as exc:
-        return HandshakeEvidence(False, group, "python-ssl", f"handshake failed: {exc.reason or exc}")
+        return HandshakeEvidence(False, group, "python-ssl", f"handshake failed: {getattr(exc, 'reason', None) or exc}")
     except OSError as exc:
         return HandshakeEvidence(False, group, "python-ssl", f"connect failed: {exc.strerror or exc}")
     finally:
