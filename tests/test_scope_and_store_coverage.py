@@ -151,3 +151,25 @@ def test_store_full_lifecycle_backslide_and_ack(tmp_path) -> None:
     assert any(a["id"] == aid for a in st.list_assets())
     assert st.remove_asset(aid) is True
     assert st.remove_asset("nonexistent-asset-id-99999") is False
+
+
+def test_scope_extra_helpers_for_80plus_coverage() -> None:
+    assert scope.normalize_hostname("API.Example.COM.") == "api.example.com"
+    assert scope.leading_hostname("edge.example:8443") == "edge.example"
+    assert scope.leading_hostname("192.0.2.10:443") is None
+    assert scope.format_endpoint("192.0.2.10", 443) == "192.0.2.10:443"
+    assert scope.format_endpoint("2001:db8::1", 443) == "[2001:db8::1]:443"
+    h, p = scope.parse_endpoint("[2001:db8::1]:8443")
+    assert h == "2001:db8::1" and p == 8443
+    h2, p2 = scope.parse_endpoint("edge.example:443")
+    assert h2 == "edge.example" and p2 == 443
+    expanded = scope.expand_locations("https://192.0.2.10:8443/path")
+    assert isinstance(expanded, (list, set, tuple)) and len(expanded) >= 1
+    locs = scope.locations_from_probe("127.0.0.1", ["127.0.0.1"], 443)
+    assert isinstance(locs, (list, set, tuple)) and len(locs) >= 1
+    assert scope.parse_ip_literal("192.0.2.10") is not None
+    assert scope.parse_ip_literal("not-an-ip") is None
+    assert scope.parse_ipv4_literal("192.0.2.10") is not None
+    assert scope.parse_ipv4_literal("2001:db8::1") is None
+    idents = scope.identities_of(ipaddress.IPv6Address("::ffff:192.0.2.10"))
+    assert len(idents) >= 2

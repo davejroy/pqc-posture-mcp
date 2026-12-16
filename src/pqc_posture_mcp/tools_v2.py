@@ -340,10 +340,19 @@ def register(
     ) -> dict:
         """Add, probe-and-record, or remove entries in the local CycloneDX 1.6 CBOM store.
 
-        When to use vs. sibling tools: Use this to persist verified probe results or manual assets
-        with monotonic high-water backslide protection; use `pqc_read_cbom` for read-only inspection.
+        Actions: `action='add_asset'` stores a manual cryptographic asset (requires `name`, optional
+        `location`/`address`/`grade`/`algorithms`/certificate/key metadata); `action='record_probe'`
+        executes a live TLS/SSH/Postgres probe (requires `host` and `authorized_to_scan=True`) and
+        persists the verified grade with monotonic high-water backslide protection; `action='remove_asset'`
+        deletes a single local SQLite inventory row by `asset_id` (non-destructive to external hosts
+        or infrastructure, consistent with `destructiveHint=False`).
 
-        Returns updated asset record and backslide status. Requires `pqc:write` scope on HTTP.
+        When to use vs. sibling tools: Use this to mutate the local CBOM inventory; use `pqc_read_cbom`
+        for read-only exports, history, diversity, or comparisons, and `pqc_probe_network` to run
+        ephemeral live probes without persisting them.
+
+        Returns the updated asset record and backslide status; raises ToolError on missing required
+        action fields or denied targets. Requires `pqc:write` scope on HTTP.
         """
         if action == "remove_asset":
             if not asset_id:
@@ -412,11 +421,20 @@ def register(
     ) -> dict:
         """Look up primary-verified PQC standards, FIPS 140-3 CMVP modules, exceptions, and KMS agility.
 
-        When to use vs. sibling tools: Use this for authoritative standards facts (`VP`/`VS`),
-        CMVP validation checks, and KMS metadata audits; use `pqc_generate_report` to assemble
-        a full compliance gap report or OMB M-26-15 evidence pack.
+        Checks: `check='cmvp'` inspects a FIPS 140-3 certificate number in `query` (offline register
+        first, optional `live=True` NIST lookup); `check='kms_agility'` audits KMS/HSM key metadata
+        in `keys` (refuses secret key material, uses `max_age_days`); `check='profile'` returns NSA
+        CNSA 2.0 `profile` (`S` or `T`) targets; `check='facts_search'` / `facts_freshness` query
+        dated primary-source facts; `check='exceptions'` lists or looks up exception IDs (e.g. `E-04`);
+        `check='zt_touchpoints'` returns OMB M-26-15 Zero-Trust policy touchpoints.
 
-        Returns dated primary-source facts, CMVP status, exception triggers, or KMS agility findings.
+        When to use vs. sibling tools: Use this for authoritative standards facts, CMVP lookups, and
+        OMB M-26-15 policy checklists; use `pqc_verify_zero_trust` for mathematical topology, min-cut,
+        and 4D firewall proofs; use `pqc_score_readiness` for quantitative 0-100 CNSA 2.0 scoring
+        and SARIF/OSCAL/HTML exports; use `pqc_generate_report` for executive Markdown narratives.
+
+        Returns dated primary-source facts, CMVP status, exception triggers, or KMS agility findings;
+        raises ToolError on invalid certificate numbers or missing `keys`.
         """
         if check == "cmvp":
             raw_cert = (query or "").strip().lstrip("#")
@@ -548,11 +566,18 @@ def register(
 
     @mcp.tool(annotations={**RO, "title": "Check local PQC tooling health"}, tags={"diagnostics"})
     async def pqc_check_health() -> dict:
-        """Run a zero-network read-only self-diagnostic of OpenSSL 3.5+, FIPS 140-3, CBOM dir, and scope.
+        """Run a zero-network read-only self-diagnostic of local OpenSSL 3.5+, FIPS 140-3, CBOM dir, and scope.
 
-        When to use vs. sibling tools: Use this first to troubleshoot local setup issues (`PQC-E401`,
-        `PQC-E104`) or verify FIPS 140-3 readiness; does not touch the network.
+        Inspects the local runtime environment only (never opens sockets or modifies files): verifies
+        whether OpenSSL 3.5+ ML-KEM groups are available (`PQC-E401`), whether the host/OpenSSL FIPS
+        140-3 provider is active, whether the local SQLite CBOM data directory is writable (`PQC-E104`),
+        and summarizes the active `PQC_ALLOWED_TARGETS` probe allowlist.
 
-        Returns structured readiness checks, error codes, and remediation hints.
+        When to use vs. sibling tools: Use this to diagnose local server/environment readiness before
+        running probes; use `pqc_probe_network` to test remote TLS/SSH/IKEv2 endpoints, `pqc_audit_codebase`
+        to scan source code and IaC, and `pqc_verify_compliance` for FIPS 140-3 CMVP certificate lookups.
+
+        Returns structured readiness checks, `PQC-E*` error codes, and concrete remediation hints;
+        idempotent and safe to call anytime.
         """
         return await _call(handlers["pqc_health_check"])
