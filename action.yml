@@ -96,6 +96,6 @@ runs:
         uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format table --fail-on "${SCAN_FAIL_ON}"
     - name: Upload SARIF to GitHub Code Scanning
       if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-file) != ''
-      uses: github/codeql-action/upload-sarif@2d92b76c45b91eb80fc44c74ce3fce0ee94e8f9d # v3
+      uses: github/codeql-action/upload-sarif@819595899d1cfe1cc8699600736abce75d59edb3 # v3
       with:
         sarif_file: ${{ inputs.sarif-file }}
