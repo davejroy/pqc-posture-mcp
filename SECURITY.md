@@ -27,3 +27,25 @@ Include the version or commit, steps to reproduce, and impact. Our vulnerability
 In scope: the code in `src/`, the scripts, the container image definition and the example deployment files.
 
 Out of scope: the accuracy of third-party standards or product facts (open a normal issue with a source), and deployments that ignore the guidance in `DEPLOY.md`.
+
+
+## Verifying Signed Tags, Releases & Provenance
+
+All release tags from `v2.0.1` onward are cryptographically signed with the maintainer's Ed25519 SSH signing key (registered on GitHub for `@davejroy`), and all release artifacts carry Sigstore Cosign keyless signatures, GitHub SLSA v1 provenance, and CycloneDX SBOM attestations:
+
+```bash
+# 1. Verify SSH-signed Git release tag (using maintainer's public signing key from GitHub)
+git tag -v v2.0.1
+
+# 2. Verify GitHub SLSA build provenance and SBOM attestation
+gh attestation verify dist/pqc_posture_mcp-2.0.1-py3-none-any.whl --owner davejroy
+
+# 3. Verify Sigstore Cosign keyless signature on SHA512SUMS
+cosign verify-blob --bundle SHA512SUMS.bundle \
+  --certificate-identity-regexp '^https://github\.com/davejroy/pqc-posture-mcp/' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  SHA512SUMS
+
+# 4. Verify repository file manifest integrity (SHA-512)
+python scripts/make_manifest.py --check .
+```
