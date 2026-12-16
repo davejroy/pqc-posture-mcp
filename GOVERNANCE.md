@@ -9,7 +9,8 @@ This document defines the governance model, roles, decision-making process, and 
 
 | Role | Current Holder | Responsibilities |
 |---|---|---|
-| **Lead Maintainer & Security Officer** | David J. Roy, CISSP (`@davejroy`, `info@tyrvant.com`) | Final merge authority, release signing (Sigstore Cosign + offline FIPS 204 ML-DSA-87), vulnerability triage, standards verification, and OpenSSF/Glama compliance. |
+| **Lead Maintainer & Security Officer** | David J. Roy, CISSP (`@davejroy`, `info@tyrvant.com`) | Final merge authority, release signing (Ed25519 SSH tags + Sigstore Cosign + offline FIPS 204 ML-DSA-87), vulnerability triage, standards verification, and OpenSSF/Glama compliance. |
+| **Designated Successor Maintainers** | David Roy & Richard Roy (`info@tyrvant.com`) | Backup repository administration, emergency access continuity, issue/PR triage, and release continuity if the Lead Maintainer is unavailable. |
 | **Reviewers & Contributors** | Community contributors (PR-based) | Submit DCO-signed pull requests (`git commit -s`), add regression tests, verify standards citations (`VP`/`VS`), and review security/cryptography changes. |
 
 ### Becoming a Co-Maintainer
@@ -23,4 +24,4 @@ Active contributors with a track record of reviewed, security-conscious pull req
 ## 4. Access Continuity Plan
 To ensure continuity of repository administration, PyPI/GHCR publishing, and vulnerability response if the Lead Maintainer is temporarily unavailable:
 - **Repository & Package Access:** Protected by hardware-backed 2FA; PyPI and GHCR releases publish via GitHub Actions OIDC Trusted Publishing rather than static personal tokens.
-- **Succession & Emergency Recovery:** Tyrvant Technologies LLC maintains an offline encrypted recovery procedure for repository administration and release-signing keys so a designated successor maintainer can resume issue triage, PR review, and security releases within 7 days.
+- **Succession & Emergency Recovery:** **David Roy** and **Richard Roy** are designated as Backup / Successor Maintainers for **Tyrvant Technologies LLC**, with access to the offline encrypted break-glass recovery procedure for GitHub repository administration, PyPI/GHCR OIDC release workflows, and release-signing keys so issue triage, PR merging, and security releases can continue within 7 days if the Lead Maintainer becomes unavailable.
