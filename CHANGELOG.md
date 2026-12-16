@@ -2,6 +2,14 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## 2.0.1 (2026-12-16) — SonarQube Cloud `A/A/A/A` Hardening, `80%` Coverage, Codecov, `CODE_OF_CONDUCT.md` & SSH-Signed Release Tags ([#27](https://github.com/davejroy/pqc-posture-mcp/pull/27), [#28](https://github.com/davejroy/pqc-posture-mcp/pull/28), [#29](https://github.com/davejroy/pqc-posture-mcp/pull/29), [#30](https://github.com/davejroy/pqc-posture-mcp/pull/30), [#31](https://github.com/davejroy/pqc-posture-mcp/pull/31))
+
+- **SonarQube Cloud `A/A/A/A` & `Quality Gate: PASSED` (`0` open issues):** Hardened regexes across `remediate.py`, `codescan_structured.py`, `lint.py`, `certs.py`, `http_guard.py`, `secrets.py`, and `content.py` against super-linear backtracking; replaced sleep polling in `scheduler.py` with `asyncio.Condition`; removed dead branch in `tls_handshake.py`; escaped Trojan-Source bidi literals in `governance.py`; tightened `.clusterfuzzlite/Dockerfile`, `deploy/fips/Dockerfile.fips` (`--only-binary :all:`), and `deploy/kubernetes/pqc-mcp.yaml` (`ephemeral-storage` limits + pinned tag); added `.sonarcloud.properties`.
+- **80% Statement Coverage & Codecov Integration:** Added `tests/test_scope_and_store_coverage.py` and `tests/test_parsers_coverage.py` reaching **80%** statement coverage on Linux CI (`517+` tests), wired SHA-pinned `codecov/codecov-action@v5` in `.github/workflows/ci.yml`, and added live SonarQube Cloud + Codecov badges to `README.md`.
+- **OpenSSF Silver Governance & SSH-Signed Tags:** Added Contributor Covenant v2.1 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), documented SSH-signed tag & Sigstore Cosign/SLSA verification in [`SECURITY.md`](SECURITY.md), and signed the `v2.0.1` release tag with Ed25519 SSH.
+
+---
+
 ## 2.0.0 (2026-12-15) — Unified `pqc_<verb>_<noun>` Tool Surface, Fleet SBOM Auditing & OpenSSF Silver Governance
 
 ### Breaking Changes — Unified v2.0.0 MCP Tool Surface

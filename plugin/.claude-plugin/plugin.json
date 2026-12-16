@@ -1,6 +1,6 @@
 {
   "name": "pqc-toolkit",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "Free open-source Post-Quantum Cryptography (CNSA 2.0) and Zero-Trust MCP toolkit by David J. Roy (daveroythecyberguy) at Tyrvant Technologies LLC.",
   "author": {
     "name": "David J. Roy (daveroythecyberguy) - Tyrvant Technologies LLC",
