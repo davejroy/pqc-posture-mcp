@@ -11,25 +11,37 @@
   &nbsp;&nbsp;&nbsp;
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/badges/isc2-cc.png" alt="ISC2 Certified in Cybersecurity (CC)" height="92"/></a>
   &nbsp;&nbsp;&nbsp;
-  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/badges/openssf-best-practices-trophy.png" alt="OpenSSF Best Practices Passing — Project #18029" height="92"/></a>
+  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/badges/openssf-best-practices-trophy.png" alt="OpenSSF Best Practices Silver (100%) — Project #18029" height="92"/></a>
 </p>
 
 <p align="center">
   <a href="https://daveroythecyberguy.com"><img src="docs/assets/cissp-credential-badge.svg" alt="David J. Roy, CISSP — daveroythecyberguy" height="92"/></a>
   &nbsp;&nbsp;&nbsp;
-  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/openssf-passing-badge.svg" alt="OpenSSF Best Practices Passing Badge — 100% (Project #18029)" height="92"/></a>
+  <a href="https://www.bestpractices.dev/projects/18029"><img src="docs/assets/openssf-passing-badge.svg" alt="OpenSSF Best Practices Silver Badge — 100% (Project #18029)" height="92"/></a>
 </p>
 
 <p align="center">
-  <a href="https://www.bestpractices.dev/projects/18029"><img src="https://www.bestpractices.dev/projects/18029/badge" alt="OpenSSF Best Practices"/></a>
+  <a href="https://www.bestpractices.dev/projects/18029"><img src="https://www.bestpractices.dev/projects/18029/badge" alt="OpenSSF Best Practices Silver"/></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp"><img src="https://api.scorecard.dev/projects/github.com/davejroy/pqc-posture-mcp/badge" alt="OpenSSF Scorecard"/></a>
   <a href="https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp"><img src="https://sonarcloud.io/api/project_badges/measure?project=davejroy_pqc-posture-mcp&metric=alert_status" alt="SonarQube Cloud Quality Gate"/></a>
   <a href="https://codecov.io/github/davejroy/pqc-posture-mcp"><img src="https://codecov.io/github/davejroy/pqc-posture-mcp/graph/badge.svg?token=XC6DC3TWIX" alt="codecov"/></a>
+  <a href="https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp"><img src="https://img.shields.io/badge/Glama_TDQS-Grade_A_(15%2F15_Tools)-0B1F3A?labelColor=C9A227&style=flat" alt="Glama TDQS Grade A"/></a>
   <a href="https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp"><img src="https://img.shields.io/badge/🤗_Live_Demo-Hugging_Face_Space-C9A227?labelColor=0B1F3A&style=flat" alt="Try Live Interactive Demo on Hugging Face"/></a>
   <a href="https://pypi.org/project/pqc-posture-mcp/"><img src="https://img.shields.io/pypi/v/pqc-posture-mcp?color=0B1F3A&labelColor=C9A227&style=flat" alt="PyPI"/></a>
   <a href="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml"><img src="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/License-Apache_2.0-2F6B4F.svg" alt="License: Apache-2.0"/></a>
 </p>
+
+## Independent Security, Quality & Trust Verification
+
+| Platform | Verified Score / Status | Link |
+|---|---|---|
+| **OpenSSF Best Practices** | **Silver Badge — 100% (`55/55` criteria)** | [Project #18029](https://www.bestpractices.dev/projects/18029) |
+| **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · `0` Open Issues · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
+| **Codecov** | **`80%+` Statement Coverage** (Linux/macOS/Windows CI, `520+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
+| **Glama MCP Directory** | **Grade `A` License · Grade `A` Quality · `15/15` All-A Unified Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
+| **OpenSSF Scorecard** | **13/18 Checks at `10/10`** (SLSA v1, Cosign, Trivy, Semgrep, Gitleaks, zizmor, ClusterFuzzLite) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
+| **Supply Chain & Signing** | **Ed25519 SSH-Signed Tags (`git tag -v`), Immutable Releases, PyPI OIDC + PEP 740, GHCR SLSA + CycloneDX SBOM** | [SECURITY.md](SECURITY.md) |
 
 # pqc-posture-mcp
 
