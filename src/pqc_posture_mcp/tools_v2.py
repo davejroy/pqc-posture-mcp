@@ -22,6 +22,7 @@ from pydantic import Field
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 RO_NET = {**RO, "openWorldHint": True}
 WRITE = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
+WRITE_CBOM = {"readOnlyHint": False, "destructiveHint": False, "idempotentHint": False, "openWorldHint": True}
 
 PROFILE = Annotated[Literal["S", "T"], Field(description="Target compliance profile: S (strict CNSA 2.0, default) or T (transition).")]
 HOST_OPT = Annotated[str | None, Field(description="Authorized target hostname or IP literal (e.g. 192.0.2.10 or proxy.example.internal).", max_length=253)]
@@ -150,10 +151,16 @@ def register(
     ) -> dict:
         """Inspect X.509 certificate chains (offline PEM or live TLS) for PQC signature and key OIDs.
 
-        When to use vs. sibling tools: Use this to classify leaf/chain algorithms (ML-DSA, SLH-DSA,
-        LMS/XMSS, RSA, ECDSA); use `pqc_probe_network` to test key-exchange groups.
+        Provide either `pem` for zero-network offline inspection (never paste private keys; inputs
+        with private key headers are refused) or `host` with `authorized_to_scan=True` (and optional
+        `port`/`sni`/`timeout_s`) to fetch a live TLS peer chain without modifying the remote host.
 
-        Returns per-certificate key/signature classifications, quantum safety flags, and expiry dates.
+        When to use vs. sibling tools: Use this to classify leaf/chain algorithms (ML-DSA, SLH-DSA,
+        LMS/XMSS, RSA, ECDSA) and expiry risk; use `pqc_probe_network` to test TLS/SSH/IKEv2 key
+        exchange, or `pqc_audit_codebase` to scan PEM files inside a repository.
+
+        Returns per-certificate key/signature OID classifications, quantum-safety flags, validity
+        dates, and SHA-512 fingerprints; raises ToolError on refused private keys or denied hosts.
         """
         return await _call(
             handlers["pqc_inspect_certs"],
@@ -220,11 +227,18 @@ def register(
     ) -> dict:
         """Compute a deterministic 0-100 CNSA 2.0 readiness score (A+..F) and compliance exports.
 
-        When to use vs. sibling tools: Use this after `pqc_audit_codebase` or `pqc_analyze_sbom`
-        to compute 5-pillar CNSA 2.0 scores, MITRE ATT&CK / OWASP 2025 mappings, and SARIF/OSCAL/HTML/SVG
-        artifacts; use `pqc_generate_report` for narrative Markdown gap reports or OMB M-26-15 packs.
+        Runs offline and read-only (never writes files or probes networks): accepts `findings` and
+        optional `secrets_found`, optionally merges stored local CBOM assets (`include_stored_cbom`),
+        scores against `profile` (`S` or `T`), and renders `export_format` (`summary`, `sarif`,
+        `oscal`, `html`, or `badge`) labeled with `system_name`.
 
-        Returns score, letter grade, 5-pillar breakdown, deadline risk matrix, and requested export.
+        When to use vs. sibling tools: Use this after `pqc_audit_codebase` or `pqc_analyze_sbom`
+        to compute 5-pillar CNSA 2.0 scores, MITRE ATT&CK / OWASP 2025 mappings, and machine-readable
+        SARIF/OSCAL/HTML/SVG exports; use `pqc_generate_report` for narrative Markdown gap reports
+        or OMB M-26-15 compliance packs.
+
+        Returns numeric score (0-100), letter grade (`A+`..`F`), 5-pillar breakdown, CNSA 2.0
+        deadline risk matrix, and requested export payload; idempotent and safe to call repeatedly.
         """
         return await _call(
             handlers["pqc_cnsa_score"],
@@ -284,10 +298,19 @@ def register(
     ) -> dict:
         """Read the CycloneDX 1.6 CBOM inventory, probe history, assumption diversity, or posture lattice.
 
-        When to use vs. sibling tools: Use this for all read-only CBOM queries and mathematical
-        posture comparisons; use `pqc_write_cbom` to add, record, or remove CBOM entries.
+        Runs offline and read-only against the local SQLite CBOM store: `action='list'` lists assets
+        and backslide flags (optional `grade` filter); `action='export'` renders a validated
+        CycloneDX 1.6 JSON CBOM with SHA-512 digest (`system_name`); `action='diversity'` computes
+        Shannon entropy and HHI monoculture risk; `action='compare'` evaluates a 6-axis product
+        lattice between `previous_grade`/`current_grade` (plus optional cert/AES-256/CMVP fields);
+        `action='history'` returns stored probe records filtered by `target` and `limit`.
 
-        Returns structured CBOM rows, validated CycloneDX 1.6 JSON + SHA-512, diversity metrics, or lattice verdict.
+        When to use vs. sibling tools: Use this for all read-only CBOM queries and mathematical
+        posture comparisons; use `pqc_write_cbom` to add, probe-and-record, or unregister entries,
+        and `pqc_watch_drift` for statistical E-detector downgrade alerts over probe history.
+
+        Returns structured CBOM rows, validated CycloneDX 1.6 JSON + SHA-512, diversity metrics, or
+        lattice comparison verdict; raises ToolError if `action='compare'` omits required grades.
         """
         if action == "list":
             return await _call(handlers["pqc_cbom_list"], grade=grade)
@@ -311,10 +334,10 @@ def register(
             )
         return await _call(handlers["pqc_probe_history"], limit=limit, target=target)
 
-    @mcp.tool(annotations={**WRITE, "title": "Write CBOM inventory entries"}, tags={"cbom"}, auth=write_auth)
+    @mcp.tool(annotations={**WRITE_CBOM, "title": "Write CBOM inventory entries"}, tags={"cbom"}, auth=write_auth)
     async def pqc_write_cbom(
-        action: Annotated[Literal["add_asset", "record_probe", "remove_asset"], Field(description="Write action: add_asset (manual entry), record_probe (probe and store verified result), or remove_asset (delete by asset_id). Requires pqc:write scope on HTTP.")],
-        asset_id: Annotated[str | None, Field(description="For action='remove_asset': asset identifier to remove.", max_length=120)] = None,
+        action: Annotated[Literal["add_asset", "record_probe", "remove_asset"], Field(description="Write action: add_asset (manual catalog entry), record_probe (live probe + persist verified grade), or remove_asset (unregister reversible local catalog entry by asset_id). Requires pqc:write scope on HTTP.")],
+        asset_id: Annotated[str | None, Field(description="For action='remove_asset': asset identifier to unregister from the local CBOM catalog.", max_length=120)] = None,
         name: Annotated[str | None, Field(description="For action='add_asset' or 'record_probe': short asset name.", max_length=160)] = None,
         asset_type: Annotated[Literal["protocol", "algorithm", "certificate", "related-crypto-material", "key", "service"], Field(description="For action='add_asset': CycloneDX crypto asset type.")] = "protocol",
         location: Annotated[str | None, Field(description="For action='add_asset': host:port, URL, or file location.", max_length=253)] = None,
@@ -338,21 +361,22 @@ def register(
         storage: Annotated[str | None, Field(description="For related-crypto-material: storage location (e.g. HSM, secrets manager).", max_length=120)] = None,
         timeout_s: TIMEOUT = 5.0,
     ) -> dict:
-        """Add, probe-and-record, or remove entries in the local CycloneDX 1.6 CBOM store.
+        """Add, probe-and-record, or unregister entries in the local CycloneDX 1.6 CBOM catalog.
 
         Actions: `action='add_asset'` stores a manual cryptographic asset (requires `name`, optional
         `location`/`address`/`grade`/`algorithms`/certificate/key metadata); `action='record_probe'`
-        executes a live TLS/SSH/Postgres probe (requires `host` and `authorized_to_scan=True`) and
-        persists the verified grade with monotonic high-water backslide protection; `action='remove_asset'`
-        deletes a single local SQLite inventory row by `asset_id` (non-destructive to external hosts
-        or infrastructure, consistent with `destructiveHint=False`).
+        executes an allowlisted live TLS/SSH/Postgres handshake (requires `host` and
+        `authorized_to_scan=True`, `openWorldHint=True`) and appends a timestamped observation
+        (`idempotentHint=False`) with monotonic high-water backslide protection; `action='remove_asset'`
+        unregisters a single reversible local catalog entry by `asset_id` without modifying external
+        infrastructure or audit history (`destructiveHint=False`).
 
-        When to use vs. sibling tools: Use this to mutate the local CBOM inventory; use `pqc_read_cbom`
+        When to use vs. sibling tools: Use this to update the local CBOM catalog; use `pqc_read_cbom`
         for read-only exports, history, diversity, or comparisons, and `pqc_probe_network` to run
         ephemeral live probes without persisting them.
 
-        Returns the updated asset record and backslide status; raises ToolError on missing required
-        action fields or denied targets. Requires `pqc:write` scope on HTTP.
+        Returns the updated asset record, grade, and backslide status; raises ToolError on missing
+        required action fields, unauthorized targets, or invalid metadata. Requires `pqc:write` on HTTP.
         """
         if action == "remove_asset":
             if not asset_id:
@@ -467,11 +491,18 @@ def register(
     ) -> dict:
         """Render an 11-section PQC Markdown gap report or OMB M-26-15 / EO 14412 evidence pack.
 
+        Runs offline and read-only (never probes networks or writes files): `kind='gap_report'`
+        builds an 11-section Markdown assessment from `source` (`last_run`, `history`, `cbom`, or
+        inline `results`) graded against `profile` (`S` or `T`); `kind='evidence_pack'` assembles
+        an OMB M-26-15 / EO 14412 / M-22-09 executive compliance pack incorporating optional
+        `zt_statuses` pillar overrides and `system_name` branding.
+
         When to use vs. sibling tools: Use this for executive narrative compliance reports;
         use `pqc_score_readiness` for quantitative 0-100 CNSA 2.0 scoring, SARIF 2.1.0,
-        NIST OSCAL 1.1.2, or HTML/SVG exports.
+        NIST OSCAL 1.1.2, or HTML/SVG exports, and `pqc_verify_compliance` for raw standards facts.
 
-        Returns formatted Markdown report with Tyrvant branding (overridable via PQC_BRAND) and SHA-512 digest.
+        Returns formatted Markdown report text, executive summary counts, Tyrvant branding
+        (overridable via `PQC_BRAND`), and SHA-512 integrity digest; idempotent and read-only.
         """
         if kind == "evidence_pack":
             return await _call(handlers["pqc_evidence_pack"], system_name=system_name, zt_statuses=zt_statuses)
@@ -531,11 +562,17 @@ def register(
     ) -> dict:
         """Compute a priority-ranked, dependency-ordered CNSA 2.0 migration plan under an effort budget.
 
-        When to use vs. sibling tools: Use this after discovery to prioritize which systems to
-        migrate first using stochastic Mosca HNDL risk (X + Y > Z) and precedence DAG scheduling;
-        use `pqc_verify_zero_trust` for network architecture/firewall analysis.
+        Runs offline and read-only: evaluates `assets` (each with `id`, `grade`, `shelf_life_years`,
+        `effort_hours`, `value`, optional `depends_on`) against `budget_hours` and `deadline_year`
+        using stochastic Mosca Harvest-Now-Decrypt-Later (X + Y > Z) risk and precedence DAG
+        scheduling.
 
-        Returns ordered schedule, HNDL risk retired %, deferred assets, and deadline exposure.
+        When to use vs. sibling tools: Use this after discovery (`pqc_probe_network`, `pqc_audit_codebase`,
+        or `pqc_read_cbom`) to sequence which systems to migrate first; use `pqc_verify_zero_trust`
+        for network topology/firewall proofs and `pqc_generate_remediation` for config/code diffs.
+
+        Returns ordered migration schedule, HNDL risk retired percentage, deferred assets, and
+        deadline exposure; raises ToolError on cyclic dependencies or invalid budgets.
         """
         return await _call(handlers["pqc_plan_migration"], assets=assets, budget_hours=budget_hours, deadline_year=deadline_year)
 
@@ -549,11 +586,17 @@ def register(
     ) -> dict:
         """Detect silent PQC downgrades over continuous probe streams using anytime-valid E-detectors.
 
-        When to use vs. sibling tools: Use this to monitor probe history for statistically rigorous
-        compliance drift (Ville's inequality + Page/CUSUM E-detector); use `pqc_read_cbom(action='history')`
-        for raw probe records.
+        Runs offline and read-only: analyzes chronological `observations` (or stored local probe
+        history filtered by `target` when `observations` is omitted) against `min_grade` (default
+        `H768`, or `S` for strict CNSA 2.0) under false-alarm bound `alpha` and null flake rate `p0`
+        using Ville's inequality and a Page/CUSUM E-detector.
 
-        Returns mixture e-value, anytime-valid p-value, Page E-detector score, and alert status.
+        When to use vs. sibling tools: Use this for statistically rigorous compliance drift alerting
+        over time; use `pqc_read_cbom(action='history')` for raw probe rows and `pqc_probe_network`
+        to collect fresh live handshakes.
+
+        Returns mixture e-value, anytime-valid p-value, Page E-detector statistic, alert flag, and
+        observation count; idempotent and safe to call anytime.
         """
         return await _call(
             handlers["pqc_drift_watch"],

@@ -12,7 +12,7 @@ import pytest
 import yaml
 from fastmcp import Client
 
-from pqc_posture_mcp import cnsa_score, codescan, exporters, remediate, sbom_bridge, scan_cli
+from pqc_posture_mcp import cnsa_score, exporters, remediate, sbom_bridge, scan_cli
 from pqc_posture_mcp.server import create_server as create_posture
 from pqc_remote_mcp.server import create_server as create_remote
 
