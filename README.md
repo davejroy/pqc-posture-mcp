@@ -23,6 +23,8 @@
 <p align="center">
   <a href="https://www.bestpractices.dev/projects/18029"><img src="https://www.bestpractices.dev/projects/18029/badge" alt="OpenSSF Best Practices"/></a>
   <a href="https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp"><img src="https://api.scorecard.dev/projects/github.com/davejroy/pqc-posture-mcp/badge" alt="OpenSSF Scorecard"/></a>
+  <a href="https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp"><img src="https://sonarcloud.io/api/project_badges/measure?project=davejroy_pqc-posture-mcp&metric=alert_status" alt="SonarQube Cloud Quality Gate"/></a>
+  <a href="https://codecov.io/github/davejroy/pqc-posture-mcp"><img src="https://codecov.io/github/davejroy/pqc-posture-mcp/graph/badge.svg?token=XC6DC3TWIX" alt="codecov"/></a>
   <a href="https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp"><img src="https://img.shields.io/badge/🤗_Live_Demo-Hugging_Face_Space-C9A227?labelColor=0B1F3A&style=flat" alt="Try Live Interactive Demo on Hugging Face"/></a>
   <a href="https://pypi.org/project/pqc-posture-mcp/"><img src="https://img.shields.io/pypi/v/pqc-posture-mcp?color=0B1F3A&labelColor=C9A227&style=flat" alt="PyPI"/></a>
   <a href="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml"><img src="https://github.com/davejroy/pqc-posture-mcp/actions/workflows/ci.yml/badge.svg" alt="CI"/></a>

@@ -52,7 +52,13 @@ jobs:
         run: uv run pytest -q -rs
       - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov-report=term-missing:skip-covered tests/test_codescan_audit.py tests/test_cnsa_platform.py tests/test_math_engine.py
+        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+      - name: Upload coverage to Codecov (pinned SHA)
+        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        with:
+          files: ./coverage.xml
+          fail_ci_if_error: false
 
   manifest:
     name: SHA-512 manifest in sync
