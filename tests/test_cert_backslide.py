@@ -166,7 +166,7 @@ def _write_cert(d: Path, key, hash_alg, curve_or_rsa: str) -> tuple[str, str]:
     import datetime as dt
 
     from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives import serialization
     from cryptography.x509.oid import NameOID
 
     name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "pqc-test.local")])

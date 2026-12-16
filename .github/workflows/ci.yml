@@ -46,7 +46,7 @@ jobs:
       - name: Lint (ruff) and type-check new/auditor modules (mypy)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: |
-          uv run ruff check src/
+          uv run ruff check src/ tests/
           uv run mypy src/pqc_posture_mcp/codescan.py src/pqc_posture_mcp/codescan_rules.py src/pqc_posture_mcp/codescan_ast.py src/pqc_posture_mcp/codescan_structured.py src/pqc_posture_mcp/codescan_docs.py src/pqc_posture_mcp/cnsa_score.py src/pqc_posture_mcp/exporters.py src/pqc_posture_mcp/sbom_bridge.py src/pqc_posture_mcp/remediate.py src/pqc_posture_mcp/scan_cli.py
       - name: Run pytest
         run: uv run pytest -q -rs

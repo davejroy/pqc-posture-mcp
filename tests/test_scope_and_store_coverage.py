@@ -9,7 +9,7 @@ import ipaddress
 import pytest
 
 from pqc_posture_mcp import scope
-from pqc_posture_mcp.store import Store, StoreError
+from pqc_posture_mcp.store import Store
 
 
 # --------------------------------------------------------------------------- scope.py
