@@ -218,7 +218,10 @@ async def test_connect_errors_collapse_to_unreachable(store, monkeypatch):
         monkeypatch.setenv("PQC_DEBUG_PROBE_ERRORS", "1")
         with pytest.raises(ToolError) as e2:
             await c.call_tool("pqc_probe_network", args)
-        assert "refused" in str(e2.value).lower()
+        # Debug mode shows the raw cause. Windows reports a closed loopback port as a
+        # timeout (SYN retries) instead of "connection refused", so accept either.
+        raw = str(e2.value).lower()
+        assert "unreachable" not in raw and ("refused" in raw or "timeout" in raw or "timed out" in raw)
     assert scope.generic_probe_error("classical offer refused: NO_PROPOSAL_CHOSEN").startswith("classical")
 
 

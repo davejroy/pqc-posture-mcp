@@ -390,8 +390,8 @@ def _openssl35_python(deadline: Deadline | None = None) -> str | None:
                 return c
             continue
         try:
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args (fixed probe script, no shell, operator-only Python path)
-            ok = subprocess.run([c, "-c", probe], capture_output=True,
+            # Fixed probe script, no shell; c is an operator-set absolute interpreter path (isfile-checked above).
+            ok = subprocess.run([c, "-c", probe], capture_output=True,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
                                 timeout=_capability_timeout(deadline)).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             continue
