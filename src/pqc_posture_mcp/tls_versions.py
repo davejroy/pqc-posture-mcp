@@ -175,7 +175,18 @@ def _suite_row(code: int) -> dict:
             "ephemeral": ephemeral, "aead": aead, "quantum_vulnerable_kex": True}
 
 
+AUDIENCE_ALIASES = {"government": "government", "gov_only": "government", "gov": "government",
+                    "general": "general", "citizen": "general", "public": "general"}
+
+
+def normalize_audience(audience: str | None) -> str:
+    """v1 says government/general, the v2 surface says gov_only/citizen: both reach the same profile.
+    Unknown values fall back to the strict government profile."""
+    return AUDIENCE_ALIASES.get(str(audience or "").strip().lower(), "government")
+
+
 def assess(versions: dict[str, bool], suites: list[dict], audience: str) -> tuple[list[dict], str]:
+    audience = normalize_audience(audience)
     f: list[dict] = []
 
     def add(sev, rule, msg, fix):

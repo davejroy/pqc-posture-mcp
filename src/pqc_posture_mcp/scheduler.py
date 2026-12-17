@@ -223,7 +223,11 @@ def run_scheduled_batch(
     per_subnet_max: int = 6,
     timeout_s: float = 4.0,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Synchronous wrapper around ``run_scheduled_batch_async`` safe inside or outside an event loop."""
+    """Synchronous wrapper around ``run_scheduled_batch_async`` for code with no running event loop.
+
+    Async code (MCP tool handlers) must ``await run_scheduled_batch_async(...)`` instead: calling this
+    wrapper from inside a running loop would block that loop for the whole batch, so it raises.
+    """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -237,19 +241,5 @@ def run_scheduled_batch(
                 timeout_s=timeout_s,
             )
         )
-    # Already inside an event loop (e.g. FastMCP async tool handler calling sync helper):
-    # run the async scheduler on a dedicated worker thread so we never block the server loop.
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(
-            asyncio.run,
-            run_scheduled_batch_async(
-                targets,
-                worker,
-                history=history,
-                max_workers=max_workers,
-                per_subnet_max=per_subnet_max,
-                timeout_s=timeout_s,
-            ),
-        ).result()
+    raise RuntimeError("run_scheduled_batch() called from a running event loop; "
+                       "await run_scheduled_batch_async() instead so the loop is not blocked")

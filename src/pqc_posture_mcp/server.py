@@ -32,9 +32,9 @@ from pqc_posture_mcp import __version__, cbom, gap, lint, scheduler, standards, 
 from pqc_posture_mcp.cert_strength import cert_strength_from_chain, groups_are_pq_only
 from pqc_posture_mcp.integrity import attach_integrity
 from pqc_posture_mcp.scope import (
-    ScopeError, canonical_address, check_batch, check_location_syntax,
-    format_endpoint, iter_embedded_ips, leading_hostname, locations_from_probe,
-    normalize_hostname, parse_ip_literal, parse_location, resolve_target, validate_port,
+    ScopeError, authorize_probe, canonical_address, check_batch, check_location_syntax,
+    check_probe_port, format_endpoint, generic_probe_error, iter_embedded_ips, leading_hostname,
+    locations_from_probe, normalize_hostname, parse_ip_literal, parse_location,
 )
 from pqc_posture_mcp.ssh_probe import SshProbeError, _is_kex_ext, probe_ssh
 from pqc_posture_mcp.store import Store
@@ -107,7 +107,7 @@ def _parse_batch_target(t: object) -> dict:
     port = t.get("port", default)
     if isinstance(port, bool) or not isinstance(port, int):
         raise ScopeError("port must be an integer 1-65535")
-    validate_port(port)
+    check_probe_port(port)
     sni = t.get("sni")
     if sni is not None and (not isinstance(sni, str) or len(sni) > 253):
         raise ScopeError("sni must be a string of at most 253 characters")
@@ -116,17 +116,16 @@ def _parse_batch_target(t: object) -> dict:
 
 def _tls(host: str, port: int, sni: str | None, starttls: str, groups: list[str] | None,
          timeout: float) -> dict:
-    validate_port(port)
-    addr, addrs = resolve_target(host)
     bad = [g for g in (groups or []) if g not in GROUPS]
     if bad:
-        raise ToolError(f"unknown group(s) {bad}; valid: {', '.join(GROUPS)}")
+        raise ToolError(f"unknown group(s): {len(bad)} not recognised; valid: {', '.join(GROUPS)}")
+    addr, addrs = authorize_probe(host, port)
     sni = sni or (None if _is_ip(host) else host)
     try:
         res = probe_tls(addr, port, sni=sni, starttls=None if starttls == "none" else starttls,
                         groups=groups, timeout=timeout)
     except ProbeError as exc:
-        raise ToolError(sanitize_text(str(exc), max_len=200)) from exc
+        raise ToolError(sanitize_text(generic_probe_error(str(exc)), max_len=200)) from exc
     out = asdict(res)
     service = "postgres" if starttls == "postgres" else "tls"
     out.update(host=host, address=addr, all_addresses=addrs, sni=sni, protocol="tls", service=service,
@@ -135,7 +134,7 @@ def _tls(host: str, port: int, sni: str | None, starttls: str, groups: list[str]
                action=standards.action_for(res.grade, "tls"),
                legend=standards.legend_for([res.grade]))
     if out.get("errors"):
-        out["errors"] = [sanitize_text(str(e), max_len=200) for e in out["errors"]]
+        out["errors"] = [sanitize_text(generic_probe_error(str(e)), max_len=200) for e in out["errors"]]
     rank, label, compact = cert_strength_from_chain(res.certificates)
     out["cert_rank"] = rank
     out["cert_label"] = label
@@ -177,15 +176,14 @@ def _display_names(names: list[str] | None, *, kind: str,
 
 
 def _ssh(host: str, port: int, timeout: float) -> dict:
-    validate_port(port)
-    addr, addrs = resolve_target(host)
+    addr, addrs = authorize_probe(host, port)
     try:
         res = probe_ssh(addr, port, timeout=timeout)
     except SshProbeError as exc:
         msg = str(exc)
         if msg == "timeout":
             msg = f"timeout: no SSH identification string from {host}:{port} (is it SSH?)"
-        raise ToolError(sanitize_text(msg, max_len=200)) from exc
+        raise ToolError(sanitize_text(generic_probe_error(msg), max_len=200)) from exc
     unknown = res.unknown_by_list or {}
     kex_disp, kex_st = _display_names(
         res.kex_algorithms, kind="ssh-kex", unrecognized=unknown.get("kex_algorithms"))
@@ -260,7 +258,8 @@ def _summary(r: dict) -> dict:
     keep = ("host", "port", "protocol", "service", "server_id", "grade", "accepted_groups", "pq_kex",
             "advertised_groups", "kex_verification", "advertised_grade",
             "aes256_gcm_sha384", "aes256_gcm", "errors", "notes", "algorithm_ids",
-            "cert_downgrade_notes", "cert_rank", "cert_label", "leaf_cert", "pq_only")
+            "cert_downgrade_notes", "cert_rank", "cert_label", "leaf_cert", "pq_only",
+            "grade_status", "pq_testable", "classical_grade", "legacy_versions", "findings")
     out = {k: r[k] for k in keep if k in r}
     if r.get("grade") in standards.GRADE_LEGEND:
         out["plain"] = standards.GRADE_LEGEND[r["grade"]]["plain"]
@@ -453,7 +452,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         return out
 
     @reg.tool(annotations={**RO_NET, "title": "Probe many endpoints"}, tags={"probe"}, timeout=240)
-    def pqc_probe_many(
+    async def pqc_probe_many(
         targets: Annotated[list[dict], Field(max_length=32, description='Up to 32 items: {"host": "192.0.2.10", "port": 443, "protocol": "tls"|"ssh"|"postgres", "sni": optional}')],
         authorized_to_scan: AUTHORIZED = False,
         timeout_s: TIMEOUT = 4.0,
@@ -497,11 +496,12 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
                 db.add_history({"target": f"{host}:{r['port']}", **_summary(r)})
                 return _summary(r)
             except (ScopeError, ToolError, ValueError, TypeError) as exc:
-                return fail(str(exc))
+                return fail(generic_probe_error(str(exc)))
             except Exception as exc:
                 return fail(f"target error ({type(exc).__name__})")
 
-        results, sched_telemetry = scheduler.run_scheduled_batch(
+        # Async scheduler: each probe runs in a worker thread, so the server event loop stays free.
+        results, sched_telemetry = await scheduler.run_scheduled_batch_async(
             targets, one, history=db.history(200), max_workers=12, timeout_s=timeout_s
         )
         for i, r in enumerate(results):
@@ -950,6 +950,40 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             allowlist_mode = "invalid"
             _add("allowlist", "fail", sanitize_text(str(exc), max_len=160), code="PQC-E202")
 
+        # SSH negotiation (the only way an SSH probe earns a post-quantum grade) needs an ssh client.
+        from pqc_posture_mcp import ssh_probe as _sshp
+        ssh_bin = shutil.which("ssh")
+        ssh_kex = _sshp._ssh_supported_kex(ssh_bin) if ssh_bin else None
+        ssh_pq_kex = sorted(n for n in (ssh_kex or ()) if n in dict(_sshp.KEX_GRADES))
+        negotiate_requested = _sshp._ssh_negotiate_enabled()
+        negotiate_ready = bool(ssh_bin) and _sshp._ssh_negotiate_supported()
+        if negotiate_requested and not negotiate_ready:
+            why = "no ssh client on PATH" if not ssh_bin else "this platform has no SO_PEERCRED"
+            _add("ssh_negotiate", "warn",
+                 f"PQC_SSH_NEGOTIATE=1 is set but negotiation cannot run ({why}); SSH probes will report "
+                 "post-quantum key exchange as unverified (grade FAIL)")
+        elif negotiate_requested:
+            _add("ssh_negotiate", "ok",
+                 f"SSH negotiation ready (ssh client offers PQ KEX: {', '.join(ssh_pq_kex) or 'none'})")
+        else:
+            _add("ssh_negotiate", "ok",
+                 "PQC_SSH_NEGOTIATE is off: SSH servers that advertise PQ key exchange are reported as "
+                 f"unverified (grade FAIL); ssh client {'found' if ssh_bin else 'not found'}")
+        if not pq_ready:
+            _add("pq_tls_testable", "warn",
+                 "TLS post-quantum groups cannot be tested from this host: TLS probes of servers that may "
+                 "support ML-KEM report grade FAIL with grade_status 'unverified' instead of C",
+                 code="PQC-E401")
+
+        from pqc_posture_mcp.scope import PROBE_BUDGET, allowed_ports
+        try:
+            ports = allowed_ports()
+            port_mode = "all ports (PQC_ALLOWED_PORTS='*')" if ports is None else f"{len(ports)} allowed ports"
+            _add("port_allowlist", "ok", port_mode)
+        except ScopeError as exc:
+            ports = frozenset()
+            _add("port_allowlist", "fail", sanitize_text(str(exc), max_len=160), code="PQC-E202")
+
         fst = fips_status()
         if fst["fips_strict"] and not fst["fips_active"]:
             _add("fips", "fail", "PQC_FIPS_STRICT=1 requested but host FIPS 140-3 is inactive", code="PQC-E402")
@@ -967,6 +1001,13 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             "python": _platform.python_version(),
             "openssl_python": _ssl.OPENSSL_VERSION,
             "pq_tls_handshake_ready": pq_ready,
+            "pq_tls_testable": pq_ready,
+            "ssh_client": bool(ssh_bin),
+            "ssh_client_pq_kex": ssh_pq_kex,
+            "ssh_negotiate_requested": negotiate_requested,
+            "ssh_negotiate_ready": negotiate_ready,
+            "allowed_ports": None if ports is None else sorted(ports)[:64],
+            "probe_budget": PROBE_BUDGET.usage(),
             "data_dir_ok": data_ok,
             "allowlist_mode": allowlist_mode,
             "fips_active": fst["fips_active"],

@@ -30,6 +30,19 @@ for _proxy_var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "al
     os.environ.pop(_proxy_var, None)
 os.environ["NO_PROXY"] = "127.0.0.1,localhost,::1"
 os.environ["no_proxy"] = "127.0.0.1,localhost,::1"
+# Fake servers listen on ephemeral ports: lift the default probe port allowlist for the suite.
+# Tests of the allowlist itself set PQC_ALLOWED_PORTS explicitly (monkeypatch).
+os.environ.setdefault("PQC_ALLOWED_PORTS", "*")
+
+
+@pytest.fixture(autouse=True)
+def _reset_probe_budget():
+    """Each test starts with a fresh per-process probe budget."""
+    from pqc_posture_mcp.scope import PROBE_BUDGET
+    from pqc_posture_mcp.tls_handshake import clear_capability_cache
+    PROBE_BUDGET.reset()
+    clear_capability_cache()
+    yield
 
 
 def free_port() -> int:
@@ -233,6 +246,21 @@ def fake_ssh():
     yield start
     for s in servers:
         s.close()
+
+
+@pytest.fixture
+def ssh_negotiated(monkeypatch):
+    """Stand in for PQC_SSH_NEGOTIATE=1 with a capable ssh client: the strongest advertised PQ KEX
+    completes. Fake KEXINIT servers cannot finish a real key exchange, and an unverified PQ
+    advertisement is not graded (grade FAIL), so grade-path tests opt in to negotiation here."""
+    from pqc_posture_mcp import ssh_probe
+
+    def fake(host, port, kex, deadline):
+        pq = ssh_probe.advertised_pq_kex(kex)
+        return (pq[0], "negotiated") if pq else (None, "advertised_unverified")
+
+    monkeypatch.setattr(ssh_probe, "_try_negotiate", fake)
+    return fake
 
 
 @pytest.fixture

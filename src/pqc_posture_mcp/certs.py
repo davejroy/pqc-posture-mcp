@@ -14,8 +14,11 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import re
+import select
 import socket
 import ssl
+import subprocess
+import time
 
 from cryptography import x509
 from cryptography.hazmat.primitives.asymmetric import ec, rsa
@@ -59,6 +62,10 @@ WEAK_SIG = {"sha1WithRSA", "ecdsa-with-SHA1", "dsa-with-SHA1"}
 
 MAX_CERTS = 10
 _PEM = re.compile(r"-----BEGIN CERTIFICATE-----([A-Za-z0-9+/=\r\n \t]+?)-----END CERTIFICATE-----")
+
+
+CLAIMED_BASIS = "claimed (signatures not verified)"
+PQ_GROUP_LIST = "MLKEM1024:SecP384r1MLKEM1024:X25519MLKEM768:SecP256r1MLKEM768:x25519:secp384r1:secp256r1"
 
 
 class CertError(Exception):
@@ -153,6 +160,9 @@ def chain_verdict(certs: list[dict]) -> dict:
                    "must move to ML-DSA before quantum computers can forge them.")
     return {
         "grade": grade, "summary": summary,
+        # Algorithms are read from the certificates' own OID fields. Chains are fetched with
+        # CERT_NONE and no signature is checked, so this grades what the chain claims.
+        "basis": CLAIMED_BASIS,
         "deadlines": [
             "EO 14412 Sec 4(b): PQC signatures on HVA and high-impact systems by Dec 31, 2031.",
             "OMB M-26-15 phase 4 (2031): digital signatures.",
@@ -173,18 +183,40 @@ def inspect_pem(text: str, today: dt.datetime | None = None) -> dict:
         raise CertError(f"At most {MAX_CERTS} certificates per call.")
     import base64
     certs = [inspect_der(base64.b64decode("".join(b.split())), today) for b in blocks]
-    return {"source": "pem", "count": len(certs), "certificates": certs, "verdict": chain_verdict(certs)}
+    return {"source": "pem", "verification": CLAIMED_BASIS, "count": len(certs), "certificates": certs,
+            "verdict": chain_verdict(certs)}
+
+
+def _handshake_by(tls: ssl.SSLSocket, end: float) -> None:
+    """Non-blocking handshake with one overall deadline (a byte-dripping server cannot stall it)."""
+    tls.setblocking(False)
+    while True:
+        left = end - time.monotonic()
+        if left <= 0:
+            raise TimeoutError("TLS handshake deadline exceeded")
+        try:
+            tls.do_handshake()
+            return
+        except ssl.SSLWantReadError:
+            select.select([tls], [], [], left)
+        except ssl.SSLWantWriteError:
+            select.select([], [tls], [], left)
 
 
 def fetch_chain(addr: str, port: int, sni: str | None, timeout: float) -> list[bytes]:
-    """Complete a TLS handshake without verification and return the DER chain the server sent."""
+    """Complete a TLS handshake without verification and return the DER chain the server sent.
+
+    `timeout` bounds the whole connect + handshake, not each read.
+    """
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR - intentional unverified TLS probe to inspect peer certs
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3  # project policy: TLS 1.3 floor (CNSA 2.0, NIST SP 800-52r2)
     ctx.check_hostname = False  # NOSONAR - intentional unverified TLS probe to inspect peer certs
     ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe to inspect peer certs
+    end = time.monotonic() + timeout
     try:
         with socket.create_connection((addr, port), timeout=timeout) as raw, \
-                ctx.wrap_socket(raw, server_hostname=sni) as tls:
+                ctx.wrap_socket(raw, server_hostname=sni, do_handshake_on_connect=False) as tls:
+            _handshake_by(tls, end)
             chain = []
             getter = getattr(tls, "get_unverified_chain", None)
             if getter is not None:
@@ -203,6 +235,52 @@ def fetch_chain(addr: str, port: int, sni: str | None, timeout: float) -> list[b
     return chain[:MAX_CERTS]
 
 
+def fetch_chain_sclient(addr: str, port: int, sni: str | None, timeout: float) -> list[bytes]:
+    """Fetch the chain with the probe's PQ-capable path: OpenSSL 3.5+ `s_client -showcerts`
+    offering the ML-KEM groups (servers that only accept MLKEM1024 refuse Python's ssl)."""
+    from pqc_posture_mcp.tls_handshake import _openssl_version_ok, sclient_connect_arg
+
+    if not _openssl_version_ok():
+        raise CertError("no OpenSSL 3.5+ CLI on PATH for a post-quantum handshake")
+    cmd = ["openssl", "s_client", "-connect", sclient_connect_arg(addr, port), "-tls1_3",
+           "-groups", PQ_GROUP_LIST, "-showcerts"]
+    if sni:
+        cmd += ["-servername", sni]
+    try:
+        proc = subprocess.run(cmd, input=b"Q\n", capture_output=True, timeout=max(timeout, 0.5), check=False)  # noqa: S603
+    except subprocess.TimeoutExpired as exc:
+        raise CertError("TLS handshake timed out (OpenSSL 3.5 s_client)") from exc
+    except OSError as exc:
+        raise CertError(f"s_client failed: {type(exc).__name__}") from exc
+    text = (proc.stdout or b"").decode("utf-8", "replace")
+    import base64
+    ders: list[bytes] = []
+    for block in _PEM.findall(text)[:MAX_CERTS]:
+        try:
+            ders.append(base64.b64decode("".join(block.split())))
+        except ValueError:
+            continue
+    if not ders:
+        raise CertError("OpenSSL 3.5 s_client received no certificate")
+    return ders
+
+
 def inspect_endpoint(addr: str, port: int, sni: str | None, timeout: float) -> dict:
-    certs = [inspect_der(d) for d in fetch_chain(addr, port, sni, timeout)]
-    return {"source": "tls", "count": len(certs), "certificates": certs, "verdict": chain_verdict(certs)}
+    method = "python-ssl"
+    end = time.monotonic() + timeout
+    try:
+        chain = fetch_chain(addr, port, sni, timeout)
+    except CertError as first:
+        # Python's ssl may lack ML-KEM groups (and some servers offer nothing else). Reuse the
+        # probe's capable handshake path before giving up; keep the original error if it fails too.
+        left = end - time.monotonic()
+        if "timed out" in str(first).lower() or "deadline" in str(first).lower() or left < 0.3:
+            raise
+        try:
+            chain = fetch_chain_sclient(addr, port, sni, left)
+            method = "openssl-s_client"
+        except CertError:
+            raise first from None
+    certs = [inspect_der(d) for d in chain]
+    return {"source": "tls", "fetch_method": method, "verification": CLAIMED_BASIS,
+            "count": len(certs), "certificates": certs, "verdict": chain_verdict(certs)}
