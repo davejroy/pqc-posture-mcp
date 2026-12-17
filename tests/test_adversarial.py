@@ -108,7 +108,7 @@ def test_hrr_only_hostile_server_is_not_grade_s():
         assert r.grade != "S"
         assert r.accepted_groups == []
         assert all(x.verification != "handshake_completed" for x in r.results)
-        assert any(x.verification == "advertised_unverified" for x in r.results) or r.grade == "FAIL"
+        assert any(x.verification == "advertised_unverified" for x in r.results) or r.grade in ("FAIL", "UNVERIFIED")
     finally:
         srv.close()
 
@@ -150,6 +150,7 @@ async def test_batch_isolates_malformed_and_oversized(fake_ssh, store):
         # SSH PQ advertisement without a completed key exchange is not graded (advertised_grade keeps it).
         ssh = next(r for r in d["results"] if r.get("protocol") == "ssh")
         assert ssh["advertised_grade"] == "H768" and ssh["grade_status"] == "unverified"
+        assert ssh["grade"] == "UNVERIFIED"
         assert sum(r["grade"] == "FAIL" for r in d["results"]) >= 3
         assert all("integrity" in r or r.get("grade") for r in d["results"])
         from pqc_posture_mcp.integrity import verify_integrity
@@ -709,7 +710,7 @@ def test_pq_group_untestable_without_tooling(monkeypatch):
     monkeypatch.setattr("pqc_posture_mcp.tls_probe.probe_group", fake_probe_group)
     out = probe_tls("127.0.0.1", 443, groups=["X25519MLKEM768", "x25519"], timeout=1)
     # PQ untestable + classical completed: no verdict (not "C, fix first"); classical_grade keeps C.
-    assert out.grade == "FAIL" and out.grade_status == "unverified" and out.classical_grade == "C"
+    assert out.grade == "UNVERIFIED" and out.grade_status == "unverified" and out.classical_grade == "C"
     assert out.pq_testable is False
     assert any("PQ groups untestable" in n for n in out.notes)
     assert "X25519MLKEM768" not in out.rejected_groups

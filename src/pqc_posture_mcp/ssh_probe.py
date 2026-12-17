@@ -46,7 +46,7 @@ KEX_GRADES = [
     ("sntrup761x25519-sha512", "HX"),
     ("sntrup761x25519-sha512@openssh.com", "HX"),
 ]
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "C": 4, "FAIL": 5}
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "C": 4, "FAIL": 5, "UNVERIFIED": 5}
 
 # Weak SSH algorithms (RFC 9142 / RFC 8758 / RFC 8332 deprecations, NIST SP 800-131A).
 WEAK_KEX = {
@@ -223,15 +223,15 @@ def _grade_from_names(kex: list[str], *, negotiated: str | None) -> tuple[str, s
 
     Without negotiation the KEXINIT is a claim: a server can list mlkem names it cannot complete.
     If it lists only classical KEX the grade is C (the server picks from its own list, so it cannot
-    do better); if it lists PQ KEX the grade is FAIL (no verdict) and `advertised_grade` carries
-    the claim, matching TLS where an advertised-only group is never credited.
+    do better); if it lists PQ KEX the grade is UNVERIFIED (no verdict, ranked like FAIL) and
+    `advertised_grade` carries the claim, matching TLS where an advertised-only group is never credited.
     """
     advertised, pq = grade_kex(kex)
     if negotiated:
         neg_grade, _ = grade_kex([negotiated])
         return neg_grade, advertised
     if pq:
-        return "FAIL", advertised
+        return "UNVERIFIED", advertised
     return advertised, advertised
 
 

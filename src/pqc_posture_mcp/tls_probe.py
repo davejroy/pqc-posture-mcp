@@ -154,7 +154,8 @@ class TlsProbeResult:
     sni: str | None = None
     sni_auto_discovered: bool = False
     # verified: grade from completed handshakes; unverified: PQ groups could not be tested on this
-    # probe host, so the grade is FAIL (no verdict) and classical_grade holds what did complete.
+    # probe host, so the grade is UNVERIFIED (no verdict; ranked like FAIL) and classical_grade holds
+    # what did complete.
     grade_status: str = "verified"
     pq_testable: bool = True
     classical_grade: str | None = None
@@ -592,7 +593,7 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
         # The PQ groups could not be tested here. C would claim "classical only, fix first" about a
         # server that may well do ML-KEM, so no verdict is given; classical_grade keeps what completed.
         classical_grade = grade if grade != "FAIL" else None
-        grade = "FAIL"
+        grade = "UNVERIFIED"
         grade_status = "unverified"
         claimed = [r.group for r in results if r.verification == "untestable" and r.advertised]
         done = (f"classical groups completed (would grade {classical_grade})" if classical_grade

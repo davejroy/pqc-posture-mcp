@@ -55,14 +55,14 @@ LINT_FIXTURES = (
      {}, "C"),
 )
 
-# Without a completed key exchange an advertised PQ KEX is a claim, not a grade (FAIL, advertised_grade
+# Without a completed key exchange an advertised PQ KEX is a claim, not a grade (UNVERIFIED, advertised_grade
 # keeps the claim); a classical-only list is a verified upper bound (C). v2.0.2 behaviour change.
 SSH_KEX_FIXTURES = (
-    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "FAIL", "S"),
-    (["mlkem1024-sha384"], "FAIL", "S"),
-    (["mlkem1024nistp384-sha384"], "FAIL", "H1024"),
-    (["mlkem768x25519-sha256", "curve25519-sha256"], "FAIL", "H768"),
-    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "FAIL", "HX"),
+    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "UNVERIFIED", "S"),
+    (["mlkem1024-sha384"], "UNVERIFIED", "S"),
+    (["mlkem1024nistp384-sha384"], "UNVERIFIED", "H1024"),
+    (["mlkem768x25519-sha256", "curve25519-sha256"], "UNVERIFIED", "H768"),
+    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "UNVERIFIED", "HX"),
     (["curve25519-sha256", "ecdh-sha2-nistp384"], "C", "C"),
 )
 
@@ -86,6 +86,6 @@ def test_ssh_grade_uses_full_kex_list_not_a_64_cap():
     assert len(unknown) == 64
     assert "mlkem768x25519-sha256" in known
     grade, advertised = _grade_from_names(known, negotiated=None)
-    assert grade == "FAIL" and advertised == "H768"
+    assert grade == "UNVERIFIED" and advertised == "H768"
     known_capped, unknown_capped = partition_alg_list(names, cap=64)
     assert "mlkem768x25519-sha256" not in known_capped + unknown_capped

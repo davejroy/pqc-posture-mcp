@@ -74,11 +74,11 @@ def test_tls_unreachable_is_fail():
 
 
 @pytest.mark.parametrize("kex,grade,adv_grade", [
-    # Unverified SSH advertisement never earns a PQ grade (FAIL = no verdict; advertised_grade keeps the claim).
-    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "FAIL", "S"),
-    (["mlkem1024nistp384-sha384"], "FAIL", "H1024"),
-    (["mlkem768x25519-sha256", "curve25519-sha256"], "FAIL", "H768"),
-    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "FAIL", "HX"),
+    # Unverified SSH advertisement never earns a PQ grade (UNVERIFIED = no verdict; advertised_grade keeps the claim).
+    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "UNVERIFIED", "S"),
+    (["mlkem1024nistp384-sha384"], "UNVERIFIED", "H1024"),
+    (["mlkem768x25519-sha256", "curve25519-sha256"], "UNVERIFIED", "H768"),
+    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "UNVERIFIED", "HX"),
     (["curve25519-sha256", "ecdh-sha2-nistp384"], "C", "C"),
 ])
 def test_ssh_grades(fake_ssh, kex, grade, adv_grade):

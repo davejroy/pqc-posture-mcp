@@ -173,7 +173,7 @@ def register(
         use `pqc_inspect_certificates` for X.509 certificate chains, or `pqc_lint_configuration`
         and `pqc_audit_codebase` for offline checks without network access.
 
-        Returns a structured grade (`S`..`C` or `FAIL`), plain-English legend, `gap` guidance,
+        Returns a structured grade (`S`..`C`, `FAIL`, or `UNVERIFIED` when PQ is advertised but not confirmed), plain-English legend, `gap` guidance,
         and SHA-512 integrity metadata. Refuses unauthorized or out-of-scope targets.
         """
         if protocol == "many":
@@ -437,7 +437,7 @@ def register(
         authorized_to_scan: AUTHORIZED = False,
         sni: Annotated[str | None, Field(description="For action='record_probe': optional TLS SNI hostname.", max_length=253)] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset': algorithm names (max 30).", max_length=30)] = None,
-        grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL).", max_length=16)] = None,
+        grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL, UNVERIFIED).", max_length=16)] = None,
         exception_id: Annotated[str | None, Field(description="Optional documented exception ID (e.g. E-04).", max_length=16)] = None,
         owner: Annotated[str | None, Field(description="Optional asset owner.", max_length=120)] = None,
         notes: Annotated[str | None, Field(description="Optional operator notes (never include secrets).", max_length=500)] = None,

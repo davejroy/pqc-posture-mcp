@@ -154,6 +154,19 @@ In `v2.0.0`, all MCP tools were consolidated into a high-clarity `pqc_<verb>_<no
 | `pqc_watch_drift` | **Anytime-Valid Sequential E-Detectors (Ville's Inequality):** Detects silent PQC downgrades over continuous probe streams with guaranteed Average Run Length ($\text{ARL} \ge 1/\alpha$). |
 | `pqc_check_health` | Zero-network read-only self-diagnostic checking OpenSSL 3.5+ ML-KEM readiness (`PQC-E401`), FIPS 140-3 posture, CBOM storage (`PQC-E104`), and allowlist scope. |
 
+**Probe grades (key exchange, best to worst):**
+
+| Grade | Meaning |
+|---|---|
+| `S` | Pure ML-KEM-1024, confirmed by a completed handshake |
+| `H1024` | Hybrid SecP384r1MLKEM1024 |
+| `H768` | Hybrid ML-KEM-768 (X25519MLKEM768 / SecP256r1MLKEM768, SSH mlkem768x25519) |
+| `HX` | Post-quantum hybrid that is not a NIST algorithm (sntrup761) |
+| `CPSK` | Classical plus a 256-bit pre-shared key (WireGuard PSK) |
+| `C` | Classical only (harvest-now-decrypt-later exposed) |
+| `FAIL` | No result: unreachable, no TLS 1.3, or not the expected protocol |
+| `UNVERIFIED` | Post-quantum key exchange advertised but not confirmed on this probe host (local OpenSSL < 3.5, or `PQC_SSH_NEGOTIATE` off); `grade_status: "unverified"`. Scored, ranked and gated exactly like `FAIL` (level 0, never meets a profile), but shown separately |
+
 ### 2. Zero-Trust & PQC Skills Library (`pqc-skills-mcp` — 4 Core Tools)
 - `pqc_skills_list` — Enumerates SHA-512 verified skills, engineering docs, 79 Zero-Trust/PQC checks, 15 dated exceptions, and config templates.
 - `pqc_skills_read` — Reads specific skill sections, doc sections, check definitions, or exception records by ID.

@@ -57,7 +57,7 @@ Pair it with `zt-network-architect` (design), `zt-network-assessor` (assessment)
 6. Crypto agility plus a CycloneDX 1.6 CBOM.
 7. Data-lifetime rule: Q-sensitive data never goes to cloud LLMs, third-party chat apps, email or CDN-fronted apps unless wrapped.
 
-Grades for probes: **S** = MLKEM1024 · **H1024** = SecP384r1MLKEM1024 · **H768** = X25519MLKEM768 · **C** = classical · **FAIL**.
+Grades for probes: **S** = MLKEM1024 · **H1024** = SecP384r1MLKEM1024 · **H768** = X25519MLKEM768 · **C** = classical · **FAIL** · **UNVERIFIED** = PQ advertised but not confirmed on this probe host (scored like FAIL).
 
 ## Reference: verified facts (checked 2026-10-17)
 
@@ -192,7 +192,7 @@ Transition checks (PQ-xx) apply to profile T. Strict checks (PQS-xx) are added f
 | PQS-08 | Q-sensitive data never reaches cloud LLMs, third-party chat apps, email or CDN-fronted apps unwrapped; enforced by gateway allowlists | AC-4, SC-8; principle 7 |
 | PQS-09 | Classical auth is short-lived (tokens ≤15 min, AAL3 sessions) wherever PQ auth is unavailable | SC-23, IA-5(2); SP 800-63-4 |
 | PQS-10 | No TLS-facing component on OpenSSL < 3.5 / Go < 1.26 / Node < 22.20 / OTP < 28.3 | CM-8, SI-2 |
-| PQS-11 | Weekly downgrade probe runs; any C/FAIL grade in the core is tracked to closure | CA-7, DE.CM-09 |
+| PQS-11 | Weekly downgrade probe runs; any C/FAIL/UNVERIFIED grade in the core is tracked to closure | CA-7, DE.CM-09 |
 | PQS-12 | Exception register: each entry has a compensating control, owner, trigger and quarterly review | CA-5, PM-4 |
 | PQS-13 | Audit logs protected by a signed SHA-512 hash chain (ML-DSA-87) | AU-9(3) |
 | PQS-14 | Validated-module status recorded (modules whose certificate covers the PQC algorithms in use preferred; ML-DSA coverage noted) | IA-7, SC-13 |

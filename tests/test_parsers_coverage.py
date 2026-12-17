@@ -59,8 +59,8 @@ def test_tls_handshake_group_and_sclient_parsers() -> None:
 
 def test_ssh_probe_grading_and_packet_helpers() -> None:
     # Unverified PQ advertisements are not graded; a completed exchange is.
-    assert ssh_probe._grade_from_names(["mlkem1024nistp384-sha384"], negotiated=None) == ("FAIL", "H1024")
-    assert ssh_probe._grade_from_names(["mlkem768x25519-sha256", "curve25519-sha256"], negotiated=None)[0] == "FAIL"
+    assert ssh_probe._grade_from_names(["mlkem1024nistp384-sha384"], negotiated=None) == ("UNVERIFIED", "H1024")
+    assert ssh_probe._grade_from_names(["mlkem768x25519-sha256", "curve25519-sha256"], negotiated=None)[0] == "UNVERIFIED"
     assert ssh_probe._grade_from_names(["mlkem768x25519-sha256", "curve25519-sha256"],
                                        negotiated="mlkem768x25519-sha256")[0] == "H768"
     assert ssh_probe._grade_from_names(["sntrup761x25519-sha512@openssh.com"],

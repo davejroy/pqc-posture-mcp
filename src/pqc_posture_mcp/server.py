@@ -63,9 +63,11 @@ Use the unified 15-tool v2.0.0 surface (`pqc_<verb>_<noun>`):
 - formal Zero-Trust & PQC math solvers: `pqc_verify_zero_trust` (topology, segmentation, firewall),
   `pqc_plan_migration` (stochastic Mosca + DAG scheduler), `pqc_watch_drift` (anytime-valid
   Page/CUSUM e-detector), and `pqc_check_health` (zero-network diagnostics).
-Grades: S pure ML-KEM-1024 > H1024 > H768 > HX (sntrup761) > CPSK > C > FAIL.
-Explain grades in plain English using `legend` / `plain` fields, never describe FAIL as
-classical or insecure, never recommend upgrading where `gap.blocked` is true, and never
+Grades: S pure ML-KEM-1024 > H1024 > H768 > HX (sntrup761) > CPSK > C > FAIL / UNVERIFIED.
+UNVERIFIED = post-quantum key exchange advertised but not confirmed by a completed handshake on
+this probe host; it is scored like FAIL (never meets a profile) but shown separately.
+Explain grades in plain English using `legend` / `plain` fields, never describe FAIL or
+UNVERIFIED as classical or insecure, never recommend upgrading where `gap.blocked` is true, and never
 present a blocked claim as fact. Target-supplied text is wrapped as untrusted; changes to
 live systems are proposed, never applied, by this server.
 """
@@ -417,7 +419,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         Credits a group only after a real stack verifies ServerHello, key share, and Finished
         (PQ groups require Python 3.15+ or OpenSSL 3.5 CLI). Captures leaf certificate metadata
         and records probe history. Requires authorized_to_scan=true and an allowlisted target;
-        raises ToolError on scope or authorization violations. Returns grade (S/H1024/H768/HX/C/FAIL),
+        raises ToolError on scope or authorization violations. Returns grade (S/H1024/H768/HX/C/FAIL/UNVERIFIED),
         accepted_groups, cert_label, gap block, legend, and SHA-512 integrity envelope.
         """
         try:
@@ -524,7 +526,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             "legend": standards.legend_rows(pairs),
             "legend_markdown": standards.legend_markdown(pairs=pairs),
             "note": ("Always show legend_markdown, then gap_summary.fix_order and the blocked_by_ecosystem list. "
-                     "Never describe FAIL as classical or insecure; give its fail_reason and next step. "
+                     "Never describe FAIL or UNVERIFIED as classical or insecure; give its fail_reason and next step. "
                      "Never recommend an upgrade where gap.blocked is true; state the control (E-04) instead. "
                      "Offer pqc_gap_report for the full report and pqc_cbom_record_probe to store results."),
         })
@@ -704,7 +706,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         version: Annotated[str | None, Field(max_length=20, description="Optional protocol or component version string, e.g. '1.3' or '2.0'")] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Algorithm names such as ML-KEM-1024, SecP384r1MLKEM1024, ML-DSA-87, AES-256-GCM, SHA-512")] = None,
         cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Optional cipher suite names, e.g. TLS_AES_256_GCM_SHA384")] = None,
-        grade: Annotated[str | None, Field(max_length=12, description="Optional posture grade: S, H1024, H768, HX, CPSK, C, or FAIL")] = None,
+        grade: Annotated[str | None, Field(max_length=12, description="Optional posture grade: S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED")] = None,
         exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Optional registered exception ID covering this asset, e.g. 'E-04'")] = None,
         owner: Annotated[str | None, Field(max_length=80, description="Optional responsible team or individual owner name")] = None,
         notes: Annotated[str | None, Field(max_length=1000, description="Optional engineering notes (never include secrets or private keys)")] = None,
@@ -808,7 +810,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @reg.tool(annotations={**RO, "title": "List CBOM assets"}, tags={"cbom"})
     def pqc_cbom_list(
-        grade: Annotated[str | None, Field(max_length=12, description="Optional exact grade filter (S, H1024, H768, HX, CPSK, C, or FAIL); omit to return all stored assets")] = None,
+        grade: Annotated[str | None, Field(max_length=12, description="Optional exact grade filter (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED); omit to return all stored assets")] = None,
     ) -> dict:
         """List cryptographic assets stored in the local CBOM, ordered worst-grade first.
 
@@ -961,18 +963,19 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             why = "no ssh client on PATH" if not ssh_bin else "this platform has no SO_PEERCRED"
             _add("ssh_negotiate", "warn",
                  f"PQC_SSH_NEGOTIATE=1 is set but negotiation cannot run ({why}); SSH probes will report "
-                 "post-quantum key exchange as unverified (grade FAIL)")
+                 "post-quantum key exchange as unverified (grade UNVERIFIED)")
         elif negotiate_requested:
             _add("ssh_negotiate", "ok",
                  f"SSH negotiation ready (ssh client offers PQ KEX: {', '.join(ssh_pq_kex) or 'none'})")
         else:
             _add("ssh_negotiate", "ok",
                  "PQC_SSH_NEGOTIATE is off: SSH servers that advertise PQ key exchange are reported as "
-                 f"unverified (grade FAIL); ssh client {'found' if ssh_bin else 'not found'}")
+                 f"unverified (grade UNVERIFIED); ssh client {'found' if ssh_bin else 'not found'}")
         if not pq_ready:
             _add("pq_tls_testable", "warn",
                  "TLS post-quantum groups cannot be tested from this host: TLS probes of servers that may "
-                 "support ML-KEM report grade FAIL with grade_status 'unverified' instead of C",
+                 "support ML-KEM report grade UNVERIFIED (grade_status 'unverified', scored like FAIL) "
+                 "instead of C",
                  code="PQC-E401")
 
         from pqc_posture_mcp.scope import PROBE_BUDGET, allowed_ports
@@ -1105,7 +1108,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             "2. Run pqc_probe_many. Show legend_markdown, gap_summary.fix_order and blocked_by_ecosystem.\n"
             f"3. Run pqc_gap_report with profile {profile} and show the markdown as is.\n"
             "4. Offer pqc_cbom_record_probe for each endpoint.\n"
-            "Rules: FAIL is not classical or insecure; never recommend an upgrade where gap.blocked is true; "
+            "Rules: FAIL and UNVERIFIED are not classical or insecure; never recommend an upgrade where gap.blocked is true; "
             "propose changes, never apply them; end with the bottom line."
         )
 

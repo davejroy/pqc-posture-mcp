@@ -251,7 +251,7 @@ def test_ssh_advertisement_is_not_a_grade():
         r = ssh_probe.probe_ssh("127.0.0.1", port, timeout=3)
     finally:
         srv.close()
-    assert r.grade == "FAIL" and r.advertised_grade == "H1024"
+    assert r.grade == "UNVERIFIED" and r.advertised_grade == "H1024"
     assert r.grade_status == "unverified" and r.kex_verification == "advertised_unverified"
     assert r.errors and "not verified" in r.errors[0]
     g = gap.build_gap({"grade": r.grade, "protocol": "ssh", "errors": r.errors})
@@ -537,7 +537,7 @@ def test_untestable_pq_with_mlkem_server_is_unverified_not_c(s_server, monkeypat
     port = s_server("-tls1_3", "-groups", "X25519MLKEM768:x25519")
     monkeypatch.setattr(tls_probe, "pq_handshake_possible", lambda: False)
     r = tls_probe.probe_tls("127.0.0.1", port, timeout=3)
-    assert r.grade == "FAIL" and r.grade_status == "unverified" and r.pq_testable is False
+    assert r.grade == "UNVERIFIED" and r.grade_status == "unverified" and r.pq_testable is False
     assert r.classical_grade == "C" and "X25519MLKEM768" in r.advertised_groups
     summary = gap.gap_summary([{"host": "127.0.0.1", "port": port, "protocol": "tls", "grade": r.grade,
                                 "errors": r.errors, "accepted_groups": r.accepted_groups}])
