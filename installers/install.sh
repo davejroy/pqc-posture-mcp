@@ -9,7 +9,9 @@
 # Prefer to read it first?  Download, open it in a text editor, then run:  sh install-all.sh
 #
 # What it does, in order (add --dry-run to see this list without changing anything):
-#   1. Finds `uv` (a Python tool manager). If missing, installs it from astral.sh unless you pass --no-uv-install.
+#   1. Finds `uv` (a Python tool manager). If missing, downloads the uv installer for a pinned uv version
+#      from uv's GitHub release, checks its SHA-512 against the value below, then runs it
+#      (skip with --no-uv-install).
 #   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
 #   3. Verifies the wheel's GitHub build provenance (when gh is authenticated, or fail-closed with
 #      --require-attestation) and checks its SHA-512 checksum.
@@ -32,6 +34,11 @@ REPO="davejroy/pqc-posture-mcp"
 case "$FLAVOR" in @*) FLAVOR="all" ;; esac
 case "$VERSION" in @*) VERSION="${PQC_VERSION:-}" ;; esac
 BASE_URL="${PQC_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
+# Pinned uv bootstrap: the version-specific installer from uv's GitHub release, checked by SHA-512.
+# That installer in turn checks the SHA-256 of the uv archive it downloads.
+UV_BOOTSTRAP_VERSION="0.13.1"
+UV_BOOTSTRAP_URL="https://github.com/astral-sh/uv/releases/download/$UV_BOOTSTRAP_VERSION/uv-installer.sh"
+UV_BOOTSTRAP_SHA512="c931bbaa44f30108b0ea15936f3579f4fb8077217d64652445975fe247e2a4077467f96119b04ee02ae68efcdcadd2f79ac84cbc82c003147fb134a8e6336148"
 CLIENT="auto"; TARGETS=""; FIPS=0; FIPS_STRICT=0; REQUIRE_ATTESTATION=0; DRY=0; UNINSTALL=0; UV_INSTALL=1
 
 say() { printf '%s\n' "$*"; }
@@ -72,6 +79,11 @@ case "$FLAVOR" in all|posture|skills) ;; *) die "--flavor must be all, posture o
 case "$CLIENT" in auto|desktop|code|codex|gemini|cursor|print) ;; *) die "--client must be auto, desktop, code, codex, gemini, cursor or print" ;; esac
 [ -n "$VERSION" ] || die "no version set. Use the installer from the GitHub release page (or set PQC_VERSION)."
 case "$VERSION" in *[!0-9A-Za-z._-]*) die "version has odd characters" ;; esac
+case "$BASE_URL" in
+  https://*) ;;
+  file://*) [ -n "${PQC_BASE_URL:-}" ] || die "downloads must use https" ;;  # local testing only
+  *) die "downloads must use https (PQC_BASE_URL=$BASE_URL)" ;;
+esac
 
 WHEEL="pqc_posture_mcp-$VERSION-py3-none-any.whl"
 
@@ -90,9 +102,18 @@ sha512_of() {
   else die "no SHA-512 tool found (sha512sum, shasum or openssl)"; fi
 }
 
-fetch() { # url dest
-  if command -v curl >/dev/null 2>&1; then curl -fsSL --proto '=https,file' --tlsv1.2 -o "$2" "$1"
-  elif command -v wget >/dev/null 2>&1; then wget -q -O "$2" "$1"
+fetch() { # url dest  (HTTPS only, TLS 1.3, redirects also HTTPS only; file:// only for PQC_BASE_URL tests)
+  case "$1" in
+    https://*) PROTO='=https' ;;
+    file://*) PROTO='=file' ;;
+    *) die "refusing non-HTTPS download: $1" ;;
+  esac
+  if command -v curl >/dev/null 2>&1; then
+    curl -fsSL --proto "$PROTO" --proto-redir '=https' --tlsv1.3 -o "$2" "$1" || die "download failed: $1"
+  elif command -v wget >/dev/null 2>&1; then
+    [ "$PROTO" = '=https' ] || die "wget fallback supports https only; install curl"
+    wget -q --https-only --secure-protocol=TLSv1_3 -O "$2" "$1" ||
+      die "download failed: $1 (a wget without --https-only/TLS 1.3 support cannot be used; install curl)"
   else die "need curl or wget"; fi
 }
 
@@ -116,10 +137,13 @@ fi
 # 1. uv
 if [ -z "$UV" ]; then
   if [ "$UV_INSTALL" = 0 ]; then die "uv is not installed. Install it from https://docs.astral.sh/uv/ and run this again."; fi
-  say "Step 1: uv is not installed. Installing it from https://astral.sh/uv/install.sh (the official installer)."
-  if [ "$DRY" = 1 ]; then say "  would run: curl -LsSf https://astral.sh/uv/install.sh | sh"; UV="uv"
+  say "Step 1: uv is not installed. Installing uv $UV_BOOTSTRAP_VERSION with its official installer from"
+  say "  $UV_BOOTSTRAP_URL (SHA-512 pinned in this script)."
+  if [ "$DRY" = 1 ]; then say "  would download, verify the SHA-512 of, and run: $UV_BOOTSTRAP_URL"; UV="uv"
   else
-    TMPUV="$(mktemp)"; fetch "https://astral.sh/uv/install.sh" "$TMPUV"; sh "$TMPUV" >/dev/null; rm -f "$TMPUV"
+    TMPUV="$(mktemp)"; fetch "$UV_BOOTSTRAP_URL" "$TMPUV"
+    [ "$(sha512_of "$TMPUV")" = "$UV_BOOTSTRAP_SHA512" ] || { rm -f "$TMPUV"; die "SHA-512 of the uv installer does not match the pinned value. Nothing was run."; }
+    sh "$TMPUV" >/dev/null; rm -f "$TMPUV"
     UV="$(find_uv)" || die "uv installed but was not found. Open a new terminal and run this again."
   fi
 else
@@ -149,6 +173,9 @@ else
     say "  Note: GitHub CLI (gh) is not installed or authenticated; skipped online SLSA provenance check."
     say "  For fail-closed provenance verification, run 'gh auth login' and re-run with --require-attestation."
   fi
+  say "  Trust: SHA512SUMS comes from the same GitHub release as the wheel, so on its own it only proves the"
+  say "  download is intact (not corrupted). Proof that this repository's release workflow built the wheel"
+  say "  comes from the GitHub/Sigstore build provenance check (gh attestation verify, --require-attestation)."
 fi
 
 # 4. install
