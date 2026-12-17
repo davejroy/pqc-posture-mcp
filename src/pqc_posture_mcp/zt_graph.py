@@ -38,9 +38,9 @@ from typing import Any
 
 # Ordered trust scales (higher = stronger)
 PQC_LEVEL: dict[str, int] = {
-    "FAIL": 0, "NONE": 0, "PLAINTEXT": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 6,
+    "FAIL": 0, "UNVERIFIED": 0, "NONE": 0, "PLAINTEXT": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 6,
 }
-PQC_FROM_LEVEL: dict[int, str] = {0: "NONE/FAIL", 1: "C", 2: "CPSK", 3: "HX", 4: "H768", 5: "H1024", 6: "S"}
+PQC_FROM_LEVEL: dict[int, str] = {0: "NONE/FAIL/UNVERIFIED", 1: "C", 2: "CPSK", 3: "HX", 4: "H768", 5: "H1024", 6: "S"}
 
 AAL_LEVEL: dict[str, int] = {"NONE": 0, "AAL0": 0, "AAL1": 1, "AAL2": 2, "AAL3": 3}
 AAL_FROM_LEVEL: dict[int, str] = {0: "NONE", 1: "AAL1", 2: "AAL2", 3: "AAL3"}

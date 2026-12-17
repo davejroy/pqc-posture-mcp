@@ -183,7 +183,7 @@ def test_lint_has_gap_block():
     assert r["grade"] == "C" and r["gap"]["next_grade"] == "CPSK"
 
 
-async def test_probe_many_and_report_end_to_end(fake_ssh, store):
+async def test_probe_many_and_report_end_to_end(fake_ssh, store, ssh_negotiated):
     from conftest import free_port
     p1 = fake_ssh(["mlkem768x25519-sha256"], banner=b"SSH-2.0-OpenSSH_X\r\n")
     p2 = fake_ssh(["curve25519-sha256"])

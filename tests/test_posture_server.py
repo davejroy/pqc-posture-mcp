@@ -39,7 +39,7 @@ async def test_probe_tls_tool_and_history(client, tls_servers):
     assert h.data["items"][0]["grade"] == "S"
 
 
-async def test_probe_many_mixed(client, tls_servers, fake_ssh):
+async def test_probe_many_mixed(client, tls_servers, fake_ssh, ssh_negotiated):
     ssh_port = fake_ssh(["mlkem768x25519-sha256"])
     targets = [{"host": "127.0.0.1", "port": p} for p in tls_servers.values()]
     targets += [{"host": "127.0.0.1", "port": ssh_port, "protocol": "ssh"}, {"host": "8.8.8.8", "port": 443}]
@@ -157,7 +157,7 @@ def test_profile_overrides(tmp_path):
         standards.EXCEPTIONS[:] = saved_exc
 
 
-async def test_grade_legend_in_probe_many(fake_ssh, store):
+async def test_grade_legend_in_probe_many(fake_ssh, store, ssh_negotiated):
     from pqc_posture_mcp import standards
     for g in standards.GRADE_MEANING:
         row = standards.GRADE_LEGEND[g]

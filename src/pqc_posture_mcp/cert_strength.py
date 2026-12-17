@@ -176,8 +176,8 @@ def fallback_note(classical: list[str] | None = None) -> str:
 # A transition v_old -> v_new is strictly non-regressing iff v_old <= v_new
 # componentwise; incomparable moves are surfaced cleanly as Pareto trade-offs.
 
-_KEM_AXIS = {"FAIL": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 5}
-_HEDGE_AXIS = {"FAIL": 0, "C": 1, "S": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
+_KEM_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 5}
+_HEDGE_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "S": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
 _SIG_AXIS = {
     "unparsed": 0, "unknown": 0, "md5-or-sha1": 0, "dsa": 1, "rsa-1024": 1,
     "rsa-2048": 2, "p-256": 2, "ed25519": 2, "rsa-3072": 3, "p-384": 3,
@@ -189,7 +189,7 @@ _SIG_AXIS = {
 @dataclass(frozen=True)
 class PostureVector:
     """Element of the 6-axis cryptographic posture product lattice."""
-    kem_level: int         # 0=FAIL .. 5=ML-KEM-1024
+    kem_level: int         # 0=FAIL/UNVERIFIED .. 5=ML-KEM-1024
     classical_hedge: int   # 0=none .. 3=Cat-5 hybrid (dual assumption diversity)
     sig_level: int         # 0=weak .. 6=Cat-5 PQ signature
     sym_level: int         # 0=unknown/weak, 1=AES-128/ChaCha, 2=AES-256-GCM

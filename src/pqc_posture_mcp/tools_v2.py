@@ -11,13 +11,19 @@ backslide acknowledgement), cutting LLM context overhead by ~60% while retaining
 
 from __future__ import annotations
 
+import asyncio
+import functools
 import inspect
+import os
+import weakref
 from collections.abc import Callable
 from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field
+from pydantic import Field, ValidationError, validate_call
+
+from pqc_posture_mcp.untrusted import sanitize_text
 
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 RO_NET = {**RO, "openWorldHint": True}
@@ -39,7 +45,9 @@ class HandlerCollector:
 
     def tool(self, *args: Any, **kwargs: Any) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
         def _decorator(fn: Callable[..., Any]) -> Callable[..., Any]:
-            self.handlers[fn.__name__] = fn
+            # The v2 tools call these v1 handlers directly, bypassing FastMCP's argument
+            # validation. validate_call re-applies every v1 Field limit (ports, timeouts, ranges).
+            self.handlers[fn.__name__] = _validated(fn)
             return fn
         return _decorator
 
@@ -50,11 +58,89 @@ class HandlerCollector:
         return self._mcp.prompt(*args, **kwargs)
 
 
+def _validated(fn: Callable[..., Any]) -> Callable[..., Any]:
+    try:
+        return validate_call(fn, config={"arbitrary_types_allowed": True})
+    except Exception:  # noqa: BLE001 - an unvalidatable signature keeps the raw handler
+        return fn
+
+
+def _safe_error_text(text: str) -> str:
+    """ToolError text never carries raw markup: strip controls and escape angle brackets."""
+    clean = sanitize_text(str(text), max_len=400)
+    return clean.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _validation_message(exc: ValidationError) -> str:
+    """Field locations and reasons only; never the rejected input value (no reflection)."""
+    parts = []
+    for err in exc.errors(include_input=False, include_url=False)[:5]:
+        loc = ".".join(str(x) for x in err.get("loc", ()) if x != "v__args") or "argument"
+        parts.append(f"{loc}: {err.get('msg', 'invalid')}")
+    return "invalid arguments: " + "; ".join(parts)
+
+
 async def _call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
-    res = fn(*args, **kwargs)
-    if inspect.isawaitable(res):
-        return await res
-    return res
+    """Run a v1 handler without blocking the event loop.
+
+    Sync handlers (probes open sockets and spawn subprocesses) run in a worker thread via
+    asyncio.to_thread, so one slow probe never stalls pqc_check_health or other calls.
+    """
+    try:
+        if inspect.iscoroutinefunction(fn) or inspect.iscoroutinefunction(getattr(fn, "__wrapped__", None)):
+            res = fn(*args, **kwargs)
+        else:
+            res = await asyncio.to_thread(functools.partial(fn, *args, **kwargs))
+        if inspect.isawaitable(res):
+            return await res
+        return res
+    except ValidationError as exc:
+        raise ToolError(_validation_message(exc)) from None
+    except ToolError as exc:
+        raise ToolError(_safe_error_text(str(exc))) from exc
+
+
+DEFAULT_MAX_CONCURRENT_PROBES = 4
+_PROBE_SEMAPHORES: weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, asyncio.Semaphore] = weakref.WeakKeyDictionary()
+
+
+def max_concurrent_probes() -> int:
+    """Server-wide cap on live probe calls running at once (PQC_MAX_CONCURRENT_PROBES, default 4)."""
+    try:
+        return max(1, int(os.environ.get("PQC_MAX_CONCURRENT_PROBES", DEFAULT_MAX_CONCURRENT_PROBES)))
+    except ValueError:
+        return DEFAULT_MAX_CONCURRENT_PROBES
+
+
+def _probe_semaphore() -> asyncio.Semaphore:
+    loop = asyncio.get_running_loop()
+    sem = _PROBE_SEMAPHORES.get(loop)
+    if sem is None:
+        sem = asyncio.Semaphore(max_concurrent_probes())
+        _PROBE_SEMAPHORES[loop] = sem
+    return sem
+
+
+async def _probe_call(fn: Callable[..., Any], *args: Any, **kwargs: Any) -> Any:
+    """`_call` for live network probes, bounded by the server-wide probe semaphore."""
+    async with _probe_semaphore():
+        return await _call(fn, *args, **kwargs)
+
+
+_AUDIENCE_V1 = {"gov_only": "government", "citizen": "general"}
+_LINT_ROLE_V1 = {"server": "ui", "client": "ui"}
+
+
+def _drift_observations(observations: list[dict[str, Any]] | None) -> list[dict[str, Any]] | None:
+    """The v2 schema documents `timestamp`; the drift engine reads `at`. Accept both."""
+    if observations is None:
+        return None
+    out: list[dict[str, Any]] = []
+    for o in observations:
+        if isinstance(o, dict) and "at" not in o and "timestamp" in o:
+            o = {**o, "at": o["timestamp"]}
+        out.append(o)
+    return out
 
 
 def register(
@@ -72,7 +158,7 @@ def register(
         protocol: Annotated[Literal["tls", "ssh", "ike", "tls_versions", "many"], Field(description="Protocol mode: tls (TLS 1.3 ML-KEM Finished-verified), ssh (SSH KEX/NEWKEYS), ike (UDP IKEv2 RFC 9370 ADDKE1), tls_versions (SSL/TLS protocol floor & TLS 1.2 suites), or many (parallel batch sweep).")],
         authorized_to_scan: AUTHORIZED = False,
         host: HOST_OPT = None,
-        port: Annotated[int | None, Field(ge=1, le=65535, description="Target TCP/UDP port (defaults: 443 for tls/tls_versions, 22 for ssh, 500 for ike).")] = None,
+        port: Annotated[int | None, Field(ge=1, le=65535, description="Target TCP/UDP port (defaults: 443 for tls/tls_versions, 22 for ssh, 500 for ike; ike accepts only 500 or 4500). The operator's PQC_ALLOWED_PORTS limits which ports may be probed.")] = None,
         targets: Annotated[list[dict[str, Any]] | None, Field(description="For protocol='many': list of {host, port, protocol, sni?} targets (max 32).", max_length=32)] = None,
         sni: Annotated[str | None, Field(description="Optional TLS SNI hostname when probing by IP.", max_length=253)] = None,
         starttls: Annotated[Literal["none", "postgres"], Field(description="For protocol='tls' or 'tls_versions': STARTTLS wrapper (none or postgres).")] = "none",
@@ -87,13 +173,13 @@ def register(
         use `pqc_inspect_certificates` for X.509 certificate chains, or `pqc_lint_configuration`
         and `pqc_audit_codebase` for offline checks without network access.
 
-        Returns a structured grade (`S`..`C` or `FAIL`), plain-English legend, `gap` guidance,
+        Returns a structured grade (`S`..`C`, `FAIL`, or `UNVERIFIED` when PQ is advertised but not confirmed), plain-English legend, `gap` guidance,
         and SHA-512 integrity metadata. Refuses unauthorized or out-of-scope targets.
         """
         if protocol == "many":
             if not targets:
                 raise ToolError("targets is required when protocol='many'")
-            return await _call(
+            return await _probe_call(
                 handlers["pqc_probe_many"],
                 targets=targets,
                 authorized_to_scan=authorized_to_scan,
@@ -102,7 +188,7 @@ def register(
         if not host:
             raise ToolError(f"host is required when protocol='{protocol}'")
         if protocol == "tls":
-            return await _call(
+            return await _probe_call(
                 handlers["pqc_probe_tls"],
                 host=host,
                 authorized_to_scan=authorized_to_scan,
@@ -113,7 +199,7 @@ def register(
                 timeout_s=timeout_s,
             )
         if protocol == "ssh":
-            return await _call(
+            return await _probe_call(
                 handlers["pqc_probe_ssh"],
                 host=host,
                 authorized_to_scan=authorized_to_scan,
@@ -121,21 +207,21 @@ def register(
                 timeout_s=timeout_s,
             )
         if protocol == "ike":
-            return await _call(
+            return await _probe_call(
                 handlers["pqc_probe_ike"],
                 host=host,
                 authorized_to_scan=authorized_to_scan,
                 port=port or 500,
-                timeout=timeout_s,
+                timeout=min(timeout_s, 10.0),
             )
-        return await _call(
+        return await _probe_call(
             handlers["pqc_probe_tls_versions"],
             host=host,
             authorized_to_scan=authorized_to_scan,
             port=port or 443,
             sni=sni,
             starttls=starttls,
-            audience=audience,
+            audience=_AUDIENCE_V1.get(audience, audience),
             enumerate_suites=enumerate_suites,
             timeout=timeout_s,
         )
@@ -162,7 +248,7 @@ def register(
         Returns per-certificate key/signature OID classifications, quantum-safety flags, validity
         dates, and SHA-512 fingerprints; raises ToolError on refused private keys or denied hosts.
         """
-        return await _call(
+        return await _probe_call(
             handlers["pqc_inspect_certs"],
             host=host,
             port=port,
@@ -214,7 +300,10 @@ def register(
 
         Returns grade, findings, gap guidance, and refuses/redacts embedded secrets.
         """
-        return await _call(handlers["pqc_lint_config"], kind=kind, text=text, profile=profile, role=role)
+        # v1 roles are m2m/ui/site/roadwarrior. v2 has always reached lint with a non-m2m role, i.e. the
+        # "ui" rules; keep that behaviour now that handler arguments are validated (see _validated).
+        return await _call(handlers["pqc_lint_config"], kind=kind, text=text, profile=profile,
+                           role=_LINT_ROLE_V1.get(role, "ui"))
 
     @mcp.tool(annotations={**RO, "title": "Score CNSA 2.0 readiness and export"}, tags={"report", "standards"})
     async def pqc_score_readiness(
@@ -329,8 +418,8 @@ def register(
                 current_cert=current_cert,
                 previous_aes256=previous_aes256,
                 current_aes256=current_aes256,
-                previous_cmvp=previous_cmvp,
-                current_cmvp=current_cmvp,
+                previous_cmvp=bool(previous_cmvp),
+                current_cmvp=bool(current_cmvp),
             )
         return await _call(handlers["pqc_probe_history"], limit=limit, target=target)
 
@@ -348,7 +437,7 @@ def register(
         authorized_to_scan: AUTHORIZED = False,
         sni: Annotated[str | None, Field(description="For action='record_probe': optional TLS SNI hostname.", max_length=253)] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset': algorithm names (max 30).", max_length=30)] = None,
-        grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL).", max_length=16)] = None,
+        grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL, UNVERIFIED).", max_length=16)] = None,
         exception_id: Annotated[str | None, Field(description="Optional documented exception ID (e.g. E-04).", max_length=16)] = None,
         owner: Annotated[str | None, Field(description="Optional asset owner.", max_length=120)] = None,
         notes: Annotated[str | None, Field(description="Optional operator notes (never include secrets).", max_length=500)] = None,
@@ -385,7 +474,7 @@ def register(
         if action == "record_probe":
             if not host:
                 raise ToolError("host is required when action='record_probe'")
-            return await _call(
+            return await _probe_call(
                 handlers["pqc_cbom_record_probe"],
                 host=host,
                 port=port or (22 if protocol == "ssh" else (5432 if protocol == "postgres" else 443)),
@@ -467,7 +556,7 @@ def register(
         if check == "kms_agility":
             if not keys:
                 raise ToolError("keys metadata list is required when check='kms_agility'")
-            return await _call(handlers["pqc_check_kms_agility"], keys=keys, max_age_days=max_age_days)
+            return await _call(handlers["pqc_check_kms_agility"], keys=keys, max_age_days=max(max_age_days, 30))
         if check == "profile":
             return await _call(handlers["pqc_get_profile"], profile=profile)
         if check == "facts_search":
@@ -557,7 +646,7 @@ def register(
     @mcp.tool(annotations={**RO, "title": "Plan budgeted CNSA 2.0 migration"}, tags={"pqc", "math", "planning"})
     async def pqc_plan_migration(
         assets: Annotated[list[dict[str, Any]], Field(description="Asset list [{id, grade, shelf_life_years, effort_hours, value, depends_on?}] (max 200).", max_length=200)],
-        budget_hours: Annotated[float, Field(gt=0, le=1_000_000, description="Total engineering effort budget in hours.")],
+        budget_hours: Annotated[float, Field(ge=0.5, le=100_000, description="Total engineering effort budget in hours (0.5 to 100000).")],
         deadline_year: Annotated[int, Field(ge=2026, le=2040, description="Target compliance deadline year (e.g. 2027, 2030, 2031).")] = 2030,
     ) -> dict:
         """Compute a priority-ranked, dependency-ordered CNSA 2.0 migration plan under an effort budget.
@@ -581,8 +670,8 @@ def register(
         observations: Annotated[list[dict[str, Any]] | None, Field(description="Optional chronological probe observations [{grade, timestamp?, endpoint?}] (uses stored probe history if omitted; max 1000).", max_length=1000)] = None,
         target: Annotated[str | None, Field(description="Optional target endpoint filter when reading stored probe history.", max_length=253)] = None,
         min_grade: Annotated[str, Field(description="Minimum compliant grade (default H768; use S for strict CNSA 2.0).", max_length=16)] = "H768",
-        alpha: Annotated[float, Field(gt=0.0001, lt=0.5, description="False-alarm bound alpha (ARL >= 1/alpha; default 0.01).")] = 0.01,
-        p0: Annotated[float, Field(gt=0.0001, lt=0.5, description="Baseline null non-compliance flake rate p0 (default 0.02).")] = 0.02,
+        alpha: Annotated[float, Field(ge=1e-6, le=0.25, description="False-alarm bound alpha (ARL >= 1/alpha; 1e-6 to 0.25, default 0.01).")] = 0.01,
+        p0: Annotated[float, Field(ge=0.001, le=0.5, description="Baseline null non-compliance flake rate p0 (0.001 to 0.5, default 0.02).")] = 0.02,
     ) -> dict:
         """Detect silent PQC downgrades over continuous probe streams using anytime-valid E-detectors.
 
@@ -604,7 +693,7 @@ def register(
             min_grade=min_grade,
             alpha=alpha,
             p0=p0,
-            observations=observations,
+            observations=_drift_observations(observations),
         )
 
     @mcp.tool(annotations={**RO, "title": "Check local PQC tooling health"}, tags={"diagnostics"})

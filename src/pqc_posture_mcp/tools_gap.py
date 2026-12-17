@@ -18,7 +18,7 @@ from pqc_posture_mcp import (
     ike_probe, kms_agility, remediate, sbom_bridge, standards, tls_versions,
 )
 from pqc_posture_mcp.integrity import attach_integrity
-from pqc_posture_mcp.scope import ScopeError, resolve_target, validate_port
+from pqc_posture_mcp.scope import ScopeError, authorize_probe, generic_probe_error
 from pqc_posture_mcp.store import Store
 from pqc_posture_mcp.tls_probe import ProbeError
 
@@ -46,9 +46,9 @@ def _is_ip(text: str) -> bool:
 
 
 def _target(host: str, port: int) -> tuple[str, list[str]]:
+    """Port allowlist, host allowlist and probe budget (scope.authorize_probe)."""
     try:
-        validate_port(port)
-        return resolve_target(host)
+        return authorize_probe(host, port)
     except ScopeError as exc:
         raise ToolError(str(exc)) from exc
 
@@ -84,7 +84,7 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
             out.update(host=host, port=port, address=addr)
             return attach_integrity(out)
         except certs.CertError as exc:
-            raise ToolError(str(exc)) from exc
+            raise ToolError(generic_probe_error(str(exc))) from exc
 
     @mcp.tool(annotations={**RO_NET, "title": "Probe TLS versions and TLS 1.2 suites"}, tags={"probe", "tls"}, timeout=180)
     def pqc_probe_tls_versions(
@@ -113,8 +113,9 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
                                               starttls=None if starttls == "none" else starttls,
                                               timeout=timeout, audience=audience, enumerate_suites=enumerate_suites)
         except ProbeError as exc:
-            raise ToolError(str(exc)) from exc
+            raise ToolError(generic_probe_error(str(exc))) from exc
         out = tls_versions.as_dict(res)
+        out["errors"] = [generic_probe_error(str(e)) for e in out.get("errors") or []]
         out.update(host=host, port=port, address=addr, fact_ids=["nist-sp800-52r2", "eo14306", "omb-m2615"])
         return attach_integrity(out)
 
@@ -204,9 +205,10 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
         try:
             res = ike_probe.probe_ike(addr, port, timeout=timeout)
         except (ike_probe.IkeProbeError, OSError) as exc:
-            raise ToolError(f"IKE probe failed: {exc}") from exc
+            raise ToolError(f"IKE probe failed: {generic_probe_error(str(exc))}") from exc
         from dataclasses import asdict
         out = asdict(res)
+        out["errors"] = [generic_probe_error(str(e)) for e in out.get("errors") or []]
         out.update(host=host, address=addr, protocol="ipsec",
                    plain=standards.GRADE_LEGEND.get(res.grade, {}).get("plain", ""),
                    fact_ids=["ikev2-mlkem", "strongswan-6", "omb-m2615"])

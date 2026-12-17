@@ -121,34 +121,59 @@ class IkeReply:
     is_response: bool = False
     chosen: dict[int, list[tuple[int, int | None]]] = field(default_factory=dict)  # transform type -> [(id, keylen)]
     ke_group: int | None = None
+    has_nonce: bool = False
     notifies: list[tuple[int, bytes]] = field(default_factory=list)
     vendor_ids: list[str] = field(default_factory=list)
 
 
+MAX_TRANSFORMS = 64
+MAX_ATTRS = 16
+
+
 def _parse_sa(data: bytes) -> dict[int, list[tuple[int, int | None]]]:
+    """First proposal of an SA payload. Every length is bounds-checked: malformed -> IkeProbeError."""
     out: dict[int, list[tuple[int, int | None]]] = {}
     if len(data) < 8:
-        return out
+        raise IkeProbeError("malformed SA payload (short proposal)")
     _, _, plen, _, _, spi_size, ntrans = struct.unpack("!BBHBBBB", data[:8])
+    if plen < 8 or plen > len(data):
+        raise IkeProbeError("malformed SA payload (proposal length)")
+    if ntrans > MAX_TRANSFORMS:
+        raise IkeProbeError("malformed SA payload (too many transforms)")
     pos = 8 + spi_size
-    end = min(plen, len(data))
+    end = plen
     for _ in range(ntrans):
         if pos + 8 > end:
-            break
+            raise IkeProbeError("malformed SA payload (truncated transform)")
         _, _, tlen, ttype, _, tid = struct.unpack("!BBHBBH", data[pos:pos + 8])
+        if tlen < 8 or pos + tlen > end:
+            raise IkeProbeError("malformed SA payload (transform length)")
         keylen = None
         apos = pos + 8
-        while apos + 4 <= pos + tlen:
+        for _attr in range(MAX_ATTRS):
+            if apos + 4 > pos + tlen:
+                break
             atype, aval = struct.unpack("!HH", data[apos:apos + 4])
             if atype == ATTR_KEY_LENGTH:
                 keylen = aval
-            apos += 4 if atype & 0x8000 else 4 + aval
+            step = 4 if atype & 0x8000 else 4 + aval
+            if apos + step > pos + tlen:
+                raise IkeProbeError("malformed SA payload (attribute length)")
+            apos += step
         out.setdefault(ttype, []).append((tid, keylen))
-        pos += max(tlen, 8)
+        pos += tlen
     return out
 
 
 def parse_reply(data: bytes, spi_i: bytes) -> IkeReply:
+    """Parse an IKE_SA_INIT reply. Any structural problem raises IkeProbeError (never struct.error)."""
+    try:
+        return _parse_reply(data, spi_i)
+    except (struct.error, IndexError, ValueError) as exc:
+        raise IkeProbeError(f"malformed IKE reply ({type(exc).__name__})") from None
+
+
+def _parse_reply(data: bytes, spi_i: bytes) -> IkeReply:
     if len(data) < 28:
         raise IkeProbeError("short IKE reply")
     if data[:8] != spi_i:
@@ -170,6 +195,8 @@ def parse_reply(data: bytes, spi_i: bytes) -> IkeReply:
             rep.chosen = _parse_sa(body)
         elif nxt == PL_KE and len(body) >= 2:
             rep.ke_group = struct.unpack("!H", body[:2])[0]
+        elif nxt == PL_NONCE:
+            rep.has_nonce = 16 <= len(body) <= 256
         elif nxt == PL_NOTIFY and len(body) >= 4:
             spi_size = body[1]
             ntype = struct.unpack("!H", body[2:4])[0]
@@ -203,13 +230,15 @@ class IkeProbeResult:
 
 
 def _exchange(sock: socket.socket, dest: tuple, pkt: bytes, natt: bool, timeout: float) -> bytes | None:
+    """Send on a connect()ed UDP socket: the kernel drops datagrams from any other source."""
+    sock.connect(dest)
     sock.settimeout(timeout)
     wire = (NON_ESP_MARKER + pkt) if natt else pkt
     for _ in range(2):  # one retransmit, as RFC 7296 expects of initiators
-        sock.sendto(wire, dest)
+        sock.send(wire)
         try:
-            data, _ = sock.recvfrom(65535)
-        except socket.timeout:
+            data = sock.recv(65535)
+        except (socket.timeout, TimeoutError):
             continue
         if natt:
             if data[:4] != NON_ESP_MARKER:
@@ -233,6 +262,8 @@ def _one_round(sock, dest, natt, addke: int | None, timeout: float, budget: list
         if data is None:
             return "timeout", None, "no answer"
         rep = parse_reply(data, spi)
+        if not rep.is_response or (data[19] & 0x08):
+            return "invalid", rep, "reply is not an IKE_SA_INIT response (Response flag missing or Initiator flag set)"
         codes = {n for n, _ in rep.notifies}
         if N_COOKIE in codes and not tried_cookie:
             cookie = next(d for n, d in rep.notifies if n == N_COOKIE)[:64]
@@ -249,10 +280,55 @@ def _one_round(sock, dest, natt, addke: int | None, timeout: float, budget: list
         if N_NO_PROPOSAL_CHOSEN in codes:
             return "refused", rep, "NO_PROPOSAL_CHOSEN"
         if rep.chosen:
+            problem = _validate_accept(rep, addke, group)
+            if problem:
+                return "invalid", rep, problem
             return "accepted", rep, ""
         err = [NOTIFY_NAMES.get(n, str(n)) for n in codes if n < 16384]
         return "refused", rep, ("error notify " + ", ".join(err)) if err else "answer without an SA"
     return "refused", None, "send budget used up"
+
+
+_OFFERED_ENCR = {(ENCR_AES_GCM_16, 256), (ENCR_AES_CBC, 256)}
+_OFFERED_PRF = {PRF_SHA2_256, PRF_SHA2_384, PRF_SHA2_512}
+_OFFERED_INTEG = {AUTH_SHA2_256_128, AUTH_SHA2_384_192, AUTH_SHA2_512_256}
+
+
+def _validate_accept(rep: IkeReply, addke: int | None, group: int) -> str | None:
+    """An accepting IKE_SA_INIT response must pick exactly one offered transform per type,
+    carry a non-zero responder SPI, a KE payload for the chosen group and a Nonce (RFC 7296 1.2)."""
+    if rep.spi_r == b"\x00" * 8:
+        return "accepting response with a zero responder SPI"
+    for ttype, items in rep.chosen.items():
+        if len(items) != 1:
+            return f"response chose {len(items)} transforms of type {ttype}"
+    enc = rep.chosen.get(T_ENCR, [])
+    if not enc or (enc[0][0], enc[0][1]) not in _OFFERED_ENCR:
+        return "response chose an encryption transform that was not offered"
+    prf = rep.chosen.get(T_PRF, [])
+    if not prf or prf[0][0] not in _OFFERED_PRF:
+        return "response chose a PRF that was not offered"
+    integ = rep.chosen.get(T_INTEG, [])
+    if enc[0][0] == ENCR_AES_GCM_16:
+        if integ:
+            return "response paired AES-GCM with an integrity transform"
+    elif not integ or integ[0][0] not in _OFFERED_INTEG:
+        return "response chose an integrity transform that was not offered"
+    ke = rep.chosen.get(T_KE, [])
+    if not ke or ke[0][0] not in OFFER_GROUPS:
+        name = GROUPS.get(ke[0][0], str(ke[0][0])) if ke else "none"
+        return f"response chose key exchange group {name}, which was not offered"
+    if ke[0][0] != group or rep.ke_group != group:
+        return "response KE payload does not match the offered group"
+    add = rep.chosen.get(T_ADDKE1, [])
+    if add and (addke is None or add[0][0] != addke):
+        return "response chose an additional key exchange that was not offered"
+    unknown = set(rep.chosen) - {T_ENCR, T_PRF, T_INTEG, T_KE, T_ADDKE1}
+    if unknown:
+        return "response chose a transform type that was not offered"
+    if not rep.has_nonce:
+        return "accepting response without a Nonce payload"
+    return None
 
 
 def probe_ike(addr: str, port: int = 500, *, timeout: float = 3.0) -> IkeProbeResult:
@@ -270,6 +346,9 @@ def probe_ike(addr: str, port: int = 500, *, timeout: float = 3.0) -> IkeProbeRe
             if outcome == "timeout":
                 res.errors.append(f"no IKE answer on UDP {port} within {timeout}s (x2)")
                 break
+            if outcome == "invalid":
+                res.errors.append(f"invalid IKE answer, not graded: {detail}")
+                break
             if outcome == "accepted" and rep:
                 got = [t for t, _ in rep.chosen.get(T_ADDKE1, [])]
                 if tid in got:
@@ -284,6 +363,8 @@ def probe_ike(addr: str, port: int = 500, *, timeout: float = 3.0) -> IkeProbeRe
             res.rounds.append({"offer": "classical only (ECP-384 / ECP-256 / Curve25519)", "outcome": outcome, "detail": detail})
             if outcome == "accepted":
                 best = rep
+            elif outcome == "invalid":
+                res.errors.append(f"invalid IKE answer, not graded: {detail}")
             elif outcome == "timeout":
                 res.errors.append(f"no IKE answer on UDP {port} to the classical offer")
             else:
