@@ -19,11 +19,13 @@ import datetime as dt
 import hashlib
 import html
 import json
+import re
 import uuid
 from typing import Any
 
 from pqc_mcp_common.brand import brand
 from pqc_posture_mcp import __version__, cnsa_score
+from pqc_posture_mcp.untrusted import unwrap_untrusted
 
 _SARIF_LEVEL = {"high": "error", "medium": "warning", "low": "note", "info": "note"}
 _SARIF_SEC_SCORE = {"high": "8.0", "medium": "5.5", "low": "3.0", "info": "1.0"}
@@ -37,12 +39,72 @@ _RULE_NIST_CONTROL: dict[str, str] = {
 }
 
 
+_NB_CELL_RE = re.compile(r"#cell\[(\d+)\]$")
+
+
+def _split_cell(path: str) -> tuple[str, int | None]:
+    """Split `nb.ipynb#cell[3]` into (`nb.ipynb`, 3); (path, None) otherwise."""
+    m = _NB_CELL_RE.search(path)
+    if not m:
+        return path, None
+    return path[: m.start()], int(m.group(1))
+
+
 def _safe_uri(path: str) -> str:
-    clean = str(path or "unknown").replace("\\", "/").lstrip("/")
+    """Repository-relative SARIF URI: real path kept, control chars and `..`/absolute forms removed."""
+    clean = str(path or "unknown").replace("\\", "/")
     # Strip any notebook cell anchor suffix for SARIF artifactLocation.uri
-    if "#cell[" in clean:
-        clean = clean.split("#cell[", 1)[0]
+    clean, _cell = _split_cell(clean)
+    clean = "".join(ch for ch in clean if ch.isprintable() and ch not in "\r\n\t")
+    parts = [seg for seg in clean.split("/") if seg not in ("", ".", "..")]
+    clean = "/".join(parts) or "unknown"
     return clean[:300]
+
+
+def _plain(text: Any, limit: int = 300) -> str:
+    """Single-line printable text for SARIF/OSCAL message strings (no control chars)."""
+    out = "".join(ch if ch.isprintable() else " " for ch in str(text or ""))
+    return " ".join(out.split())[:limit]
+
+
+def _plain_finding(f: Any) -> dict[str, Any]:
+    """Undo MCP-output fencing on string fields so exports carry real (sanitized) paths."""
+    if not isinstance(f, dict):
+        return {}
+    return {k: (unwrap_untrusted(v) if isinstance(v, str) else v) for k, v in f.items()}
+
+
+def _region(f: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
+    """SARIF region + result properties. Notebook findings carry an in-cell line, so the region
+    uses the mapped `file_line` when the scanner found one and records the cell coordinates."""
+    path = str(f.get("file") or "")
+    _base, cell = _split_cell(path.replace("\\", "/"))
+    line = max(1, int(f.get("line") or 1))
+    if cell is None:
+        return {"startLine": line}, {}
+    props: dict[str, Any] = {"notebookCell": cell, "cellLine": line}
+    file_line = f.get("file_line")
+    if isinstance(file_line, int) and file_line > 0:
+        return {"startLine": file_line}, props
+    props["regionApproximate"] = True
+    return {"startLine": 1}, props
+
+
+def normalized_snippet(excerpt: Any) -> str:
+    """Whitespace-collapsed excerpt used in baseline keys (line-number independent)."""
+    return " ".join(unwrap_untrusted(excerpt).split())
+
+
+def baseline_key(f: dict[str, Any]) -> str:
+    """Line-resilient SHA-512 finding key: file, rule, algorithm, context and a snippet hash.
+
+    The snippet hash means a *new* call of the same rule in a file that already has a
+    baselined finding is reported, instead of being hidden by the old (file, rule) key.
+    """
+    snip = hashlib.sha512(normalized_snippet(f.get("excerpt", "")).encode("utf-8", errors="replace")).hexdigest()[:32]
+    file = unwrap_untrusted(f.get("file", "")).replace("\\", "/").lstrip("/")
+    raw = f"v2|{file}|{f.get('rule', '')}|{f.get('algorithm', '')}|{f.get('context', '')}|{snip}"
+    return hashlib.sha512(raw.encode("utf-8", errors="replace")).hexdigest()[:32]
 
 
 def _fingerprint(file: str, line: int, rule: str) -> str:
@@ -79,7 +141,7 @@ def to_sarif(
             },
         }
 
-    for f in findings:
+    for f in (_plain_finding(x) for x in findings):
         rule_id = str(f.get("rule") or "pqc-finding")
         alg = str(f.get("algorithm") or "crypto")
         cat = str(f.get("category") or "weak")
@@ -89,24 +151,41 @@ def to_sarif(
         _register_rule(rule_id, alg, cat, sev, advice, cwe=cwe)
 
         uri = _safe_uri(str(f.get("file") or ""))
-        line = max(1, int(f.get("line") or 1))
+        region, extra_props = _region(f)
+        line = int(region["startLine"])
         threat = cnsa_score.threat_mapping(rule_id, cat)
-        results.append({
+        cell_note = (
+            f", notebook cell {extra_props['notebookCell']} line {extra_props['cellLine']}" if extra_props else ""
+        )
+        result: dict[str, Any] = {
             "ruleId": rule_id,
             "level": _SARIF_LEVEL.get(sev, "warning"),
             "message": {
-                "text": f"[{cat}] {alg}: {advice} (parser={f.get('parser', 'scan')}, context={f.get('context', 'code')}, ATT&CK={threat['attack']})"
+                "text": _plain(
+                    f"[{cat}] {alg}: {advice} (parser={f.get('parser', 'scan')}, "
+                    f"context={f.get('context', 'code')}, ATT&CK={threat['attack']}{cell_note})",
+                    600,
+                )
             },
             "locations": [{
                 "physicalLocation": {
                     "artifactLocation": {"uri": uri},
-                    "region": {"startLine": line},
+                    "region": region,
                 }
             }],
-            "partialFingerprints": {"primaryLocationLineHash": _fingerprint(uri, line, rule_id)},
-        })
+            "partialFingerprints": {
+                "primaryLocationLineHash": (
+                    _fingerprint(f"{uri}#cell[{extra_props['notebookCell']}]", int(extra_props["cellLine"]), rule_id)
+                    if extra_props else _fingerprint(uri, line, rule_id)
+                )
+            },
+        }
+        result["partialFingerprints"]["pqcFindingKey/v2"] = baseline_key(f)
+        if extra_props:
+            result["properties"] = extra_props
+        results.append(result)
 
-    for s in (secrets_found or []):
+    for s in (_plain_finding(x) for x in (secrets_found or [])):
         rule_id = "pqc-secret-committed"
         _register_rule(
             rule_id,
@@ -118,7 +197,7 @@ def to_sarif(
         )
         uri = _safe_uri(str(s.get("file") or ""))
         line = max(1, int(s.get("line") or 1))
-        kind = str(s.get("kind") or "secret")
+        kind = _plain(s.get("kind") or "secret", 80)
         results.append({
             "ruleId": rule_id,
             "level": "error",
@@ -149,6 +228,16 @@ def to_sarif(
     }
 
 
+def _no_evidence(score_data: dict[str, Any]) -> bool:
+    return str(score_data.get("grade")) == "N/A" or score_data.get("evidence_status") == "insufficient"
+
+
+def _score_label(score_data: dict[str, Any]) -> str:
+    if _no_evidence(score_data):
+        return "N/A (insufficient evidence)"
+    return f"{score_data.get('score', 0)}/100"
+
+
 def to_oscal_assessment_results(
     score_data: dict[str, Any],
     findings: list[dict[str, Any]],
@@ -160,7 +249,7 @@ def to_oscal_assessment_results(
     now = dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat().replace("+00:00", "Z")
     oscal_findings: list[dict[str, Any]] = []
 
-    for f in findings[:250]:
+    for f in (_plain_finding(x) for x in findings[:250]):
         cat = str(f.get("category") or "weak")
         if cat == "pqc-ready":
             continue
@@ -168,7 +257,7 @@ def to_oscal_assessment_results(
         threat = cnsa_score.threat_mapping(rule, cat)
         oscal_findings.append({
             "uuid": str(uuid.uuid4()),
-            "title": f"{rule}: {f.get('algorithm', 'crypto')} in {f.get('file', '?')}:{f.get('line', 1)}",
+            "title": _plain(f"{rule}: {f.get('algorithm', 'crypto')} in {f.get('file', '?')}:{f.get('line', 1)}", 400),
             "description": str(f.get("advice") or ""),
             "target": {
                 "type": "objective-id",
@@ -184,10 +273,10 @@ def to_oscal_assessment_results(
             ],
         })
 
-    for s in (secrets_found or [])[:50]:
+    for s in (_plain_finding(x) for x in (secrets_found or [])[:50]):
         oscal_findings.append({
             "uuid": str(uuid.uuid4()),
-            "title": f"Committed secret ({s.get('kind', 'key')}) in {s.get('file', '?')}:{s.get('line', 1)}",
+            "title": _plain(f"Committed secret ({s.get('kind', 'key')}) in {s.get('file', '?')}:{s.get('line', 1)}", 400),
             "description": "Private key or hardcoded secret detected (value never echoed). Rotate and remove from history.",
             "target": {"type": "objective-id", "target-id": "ia-5_obj", "status": {"state": "not-satisfied"}},
             "props": [
@@ -208,14 +297,17 @@ def to_oscal_assessment_results(
                 "props": [
                     {"name": "prepared-by", "value": brand()},
                     {"name": "cnsa2-profile", "value": str(score_data.get("profile", "S"))},
-                    {"name": "cnsa2-score", "value": str(score_data.get("score", 0))},
+                    {"name": "cnsa2-score", "value": _score_label(score_data)},
                     {"name": "cnsa2-grade", "value": str(score_data.get("grade", "F"))},
+                    {"name": "cnsa2-evidence-status", "value": str(score_data.get("evidence_status", "complete"))},
                 ],
             },
             "import-ap": {"href": "#cnsa-2.0-omb-m26-15-assessment-plan"},
             "results": [{
                 "uuid": str(uuid.uuid4()),
-                "title": f"Automated Cryptographic Audit ({score_data.get('score', 0)}/100, Grade {score_data.get('grade', 'F')})",
+                "title": (
+                    f"Automated Cryptographic Audit ({_score_label(score_data)}, Grade {score_data.get('grade', 'F')})"
+                ),
                 "description": (
                     "Engineering evidence produced by pqc-posture-mcp covering OMB M-26-15, EO 14412, "
                     "NSA CNSA 2.0, NIST SP 800-53r5 (SC-8/SC-12/SC-13/CM-6/IA-5/SR-3), OWASP Top 10:2025, and MITRE ATT&CK."
@@ -248,7 +340,7 @@ def to_html_report(
     """Render an offline, XSS-hardened, self-contained executive HTML report (Tyrvant Navy & Gold)."""
     esc = lambda v: html.escape(str(v or ""), quote=True)  # noqa: E731
     now = dt.datetime.now(dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
-    score = int(score_data.get("score", 0))
+    score_txt = esc(_score_label(score_data))
     grade = esc(score_data.get("grade", "F"))
     profile = esc(score_data.get("profile", "S"))
 
@@ -276,7 +368,7 @@ def to_html_report(
         )
 
     finding_rows = []
-    for f in findings[:250]:
+    for f in (_plain_finding(x) for x in findings[:250]):
         rule = str(f.get("rule") or "")
         cat = str(f.get("category") or "")
         threat = cnsa_score.threat_mapping(rule, cat)
@@ -338,7 +430,7 @@ def to_html_report(
 <main>
   {secret_banner}
   <div class="kpi">
-    <div class="card"><div class="lbl">CNSA 2.0 Readiness</div><div class="val">{score}/100 ({grade})</div></div>
+    <div class="card"><div class="lbl">CNSA 2.0 Readiness</div><div class="val">{score_txt} ({grade})</div></div>
     <div class="card"><div class="lbl">Findings</div><div class="val">{len(findings)}</div></div>
     <div class="card"><div class="lbl">Committed Secrets</div><div class="val">{len(secrets_found or [])}</div></div>
     <div class="card"><div class="lbl">Target Profile</div><div class="val">Profile {profile}</div></div>

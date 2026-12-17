@@ -21,60 +21,82 @@ from __future__ import annotations
 
 import argparse
 import fnmatch
-import hashlib
+import html
 import json
-import os
+import re
 import sys
+from collections import Counter
 from pathlib import Path
 
 from pqc_mcp_common import brand as brand_mod
 from pqc_posture_mcp import cbom, cnsa_score, codescan, exporters, sbom_bridge
+from pqc_posture_mcp.untrusted import strip_controls
 
 
 def _finding_key(f: dict) -> str:
-    """Line-resilient SHA-512 fingerprint for baseline diffing (CNSA 2.0 hash hygiene)."""
-    raw = f"{f.get('file', '')}|{f.get('rule', '')}|{f.get('algorithm', '')}|{f.get('context', '')}"
-    return hashlib.sha512(raw.encode("utf-8", errors="replace")).hexdigest()[:32]
+    """Baseline key (SHA-512): file, rule, algorithm, context and a normalized snippet hash."""
+    return exporters.baseline_key(f)
 
 
-def _load_baseline_keys(path: Path) -> set[str]:
-    """Load baseline finding keys from a previous `pqc-scan --format json` or `sarif` output."""
+def _load_baseline_keys(path: Path) -> Counter[str]:
+    """Load baseline finding keys (with multiplicity) from prior `pqc-scan` JSON or SARIF output.
+
+    JSON baselines are re-keyed from their findings (file, rule, algorithm, context, snippet).
+    SARIF baselines use the `pqcFindingKey/v2` fingerprint; older SARIF without it falls back
+    to (uri, ruleId, startLine), never to (uri, ruleId) alone.
+    """
     try:
         data = json.loads(path.read_text(encoding="utf-8"))  # NOSONAR - local operator CLI --baseline path argument
     except (OSError, ValueError) as exc:
         raise codescan.CodeScanError(f"Cannot read baseline file '{path}': {exc}") from exc
     if not isinstance(data, dict):
         raise codescan.CodeScanError("Baseline file must be a JSON object")
-    keys: set[str] = set()
+    keys: Counter[str] = Counter()
     if isinstance(data.get("findings"), list):
         for f in data["findings"]:
             if isinstance(f, dict):
-                keys.add(_finding_key(f))
+                keys[_finding_key(f)] += 1
     elif isinstance(data.get("runs"), list):
-        # SARIF 2.1.0 baseline support via (uri, ruleId)
         for run in data["runs"]:
+            if not isinstance(run, dict):
+                continue
             for r in (run.get("results") or []):
                 if not isinstance(r, dict):
                     continue
+                fp = (r.get("partialFingerprints") or {}).get("pqcFindingKey/v2")
+                if isinstance(fp, str) and fp:
+                    keys[fp] += 1
+                    continue
                 rid = str(r.get("ruleId") or "")
                 locs = r.get("locations") or []
-                uri = ""
+                uri, line = "", 0
                 if locs and isinstance(locs[0], dict):
-                    uri = str(((locs[0].get("physicalLocation") or {}).get("artifactLocation") or {}).get("uri") or "")
+                    phys = locs[0].get("physicalLocation") or {}
+                    uri = str((phys.get("artifactLocation") or {}).get("uri") or "")
+                    try:
+                        line = int((phys.get("region") or {}).get("startLine") or 0)
+                    except (TypeError, ValueError):
+                        line = 0
                 if rid or uri:
-                    keys.add(f"sarif:{uri}|{rid}")
+                    keys[f"sarif:{uri}|{rid}|{line}"] += 1
     return keys
 
 
-def _filter_against_baseline(findings: list[dict], baseline_keys: set[str]) -> tuple[list[dict], int]:
+def _filter_against_baseline(findings: list[dict], baseline_keys: Counter[str] | set[str]) -> tuple[list[dict], int]:
     if not baseline_keys:
         return findings, 0
+    remaining: Counter[str] = Counter(baseline_keys)
     new_hits: list[dict] = []
     matched = 0
     for f in findings:
         k = _finding_key(f)
-        sk = f"sarif:{str(f.get('file') or '').replace(chr(92), '/').lstrip('/')}|{f.get('rule', '')}"
-        if k in baseline_keys or sk in baseline_keys:
+        uri = exporters._safe_uri(str(f.get("file") or ""))
+        sk = f"sarif:{uri}|{f.get('rule', '')}|{int(f.get('line') or 0)}"
+        if remaining[k] > 0:
+            remaining[k] -= 1
+            matched += 1
+        elif remaining[sk] > 0:
+            remaining[sk] -= 1
             matched += 1
         else:
             new_hits.append(f)
@@ -149,17 +171,26 @@ def _collect_local(
     exclude: set[Path] | None = None,
     exclude_globs: list[str] | None = None,
     only: str = "all",
+    use_pqcignore: bool = True,
 ) -> list[dict]:
-    """Safely collect files from a local file or directory without following symlinks."""
+    """Collect files (plus skip records) from a local file or directory without following symlinks.
+
+    `use_pqcignore=False` ignores an in-tree `.pqcignore` (CI gates on untrusted pull requests).
+    """
     excluded = exclude or set()
+    if target.is_symlink():
+        raise codescan.CodeScanError(f"Refusing to follow a symlinked scan target: {target}")
     resolved = target.resolve()
     patterns = list(exclude_globs or [])
-    if resolved.is_dir():
-        patterns.extend(_load_pqcignore(resolved))
+    in_tree: list[str] = []
+    if resolved.is_dir() and use_pqcignore:
+        in_tree = _load_pqcignore(resolved)
     allowed_kinds = _ONLY_KINDS.get(only)
 
-    if resolved.is_file():
-        if resolved.is_symlink() or resolved in excluded or codescan.is_private_key_filename(resolved.name):
+    if resolved.exists() and not resolved.is_dir():
+        if not codescan.is_regular_file(resolved):
+            raise codescan.CodeScanError(f"Not a regular file: {target}")
+        if resolved in excluded or codescan.is_private_key_filename(resolved.name):
             return []
         if patterns and _matches_exclude(resolved.name, patterns):
             return []
@@ -167,45 +198,46 @@ def _collect_local(
             classified = codescan.classify_file(resolved.name)
             if classified is None or classified[0] not in allowed_kinds:
                 return []
-        return [{"path": resolved.name, "content": resolved.read_text(encoding="utf-8", errors="replace")}]
+        try:
+            content = codescan.read_regular_file(resolved)
+        except OSError as exc:
+            raise codescan.CodeScanError(f"Cannot read {target}: {exc}") from exc
+        return [{"path": resolved.name, "content": content}]
     if not resolved.is_dir():
         raise codescan.CodeScanError(f"Path not found: {target}")
 
-    files: list[dict] = []
-    total = 0
-    for dirpath, dirnames, filenames in os.walk(resolved, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if d not in codescan.SKIP_DIRS)
-        for fn in sorted(filenames):
-            p = Path(dirpath) / fn
-            if p.is_symlink() or p.resolve() in excluded or codescan.is_private_key_filename(fn) or not codescan.is_scannable_file(fn):
-                continue
-            rel = p.relative_to(resolved).as_posix()
-            if patterns and _matches_exclude(rel, patterns):
-                continue
-            if allowed_kinds is not None:
-                classified = codescan.classify_file(rel)
-                if classified is None or classified[0] not in allowed_kinds:
-                    continue
-            try:
-                size = p.stat().st_size
-                if size > 512_000 or total + size > codescan.MAX_TOTAL_BYTES:
-                    continue
-                files.append({
-                    "path": rel,
-                    "content": p.read_text(encoding="utf-8", errors="replace"),
-                })
-                total += size
-            except OSError:
-                continue
-            if len(files) >= codescan.MAX_FILES:
-                return files
-    return files
+    def _exclude(rel: str, p: Path) -> str | None:
+        if p.resolve() in excluded:
+            return "pqc-scan input/output file"
+        if patterns and _matches_exclude(rel, patterns):
+            return "excluded by --exclude"
+        if in_tree and _matches_exclude(rel, in_tree):
+            return "excluded by in-tree .pqcignore"
+        if allowed_kinds is not None:
+            classified = codescan.classify_file(rel)
+            if classified is None or classified[0] not in allowed_kinds:
+                return f"outside --only {only}"
+        return None
+
+    files = codescan.collect_tree(resolved, exclude=_exclude)
+    # Purposeful exclusions by --only are noise in the skip list; keep the rest.
+    return [f for f in files if not str(f.get("skipped", "")).startswith("outside --only")]
 
 
-def _should_fail(fail_on: str, findings: list[dict], secrets_found: list[dict], score: int) -> bool:
+def _should_fail(
+    fail_on: str,
+    findings: list[dict],
+    secrets_found: list[dict],
+    score: int,
+    *,
+    incomplete: bool = False,
+) -> bool:
     mode = (fail_on or "none").strip().lower()
     if mode == "none":
         return False
+    if incomplete:
+        # A gate that saw nothing, or only part of the tree, must not pass.
+        return True
     if mode.startswith("score:"):
         try:
             threshold = int(mode.split(":", 1)[1])
@@ -224,13 +256,30 @@ def _should_fail(fail_on: str, findings: list[dict], secrets_found: list[dict], 
     return False
 
 
+_MD_SPECIAL = re.compile(r"([\\`*_\[\]|~])")
+
+
+def _md(text: object, limit: int = 200) -> str:
+    """Escape untrusted text for a GitHub-Flavored Markdown table cell (no code spans)."""
+    raw = strip_controls(str(text if text is not None else "")).replace("\n", " ").replace("\t", " ")
+    raw = raw[:limit]
+    raw = html.escape(raw, quote=True)
+    return _MD_SPECIAL.sub(r"\\\1", raw)
+
+
+def _tty(text: object, limit: int = 300) -> str:
+    """Terminal-safe text: no ANSI escapes or control characters."""
+    return strip_controls(str(text if text is not None else "")).replace("\n", " ")[:limit]
+
+
 def _render_table(summary: dict, score_data: dict, res: codescan.ScanResult) -> str:
     lines = [
         f"pqc-posture-mcp CNSA 2.0 Audit (Profile {score_data['profile']})",
         "=" * 64,
-        f"CNSA 2.0 Readiness : {score_data['score']}/100 ({score_data['grade']})",
+        f"CNSA 2.0 Readiness : {_score_text(score_data)}",
         f"Verdict            : {summary['verdict']}",
         f"Files Scanned      : {res.files_scanned} (submitted: {res.files_submitted}, skipped: {len(res.skipped)})",
+        f"Coverage           : {_coverage(res)}",
         f"Findings           : {len(res.findings)} (suppressed: {res.suppressed_count}, secrets: {len(res.secrets_found)})",
         "",
         "Pillar Breakdown:",
@@ -241,16 +290,28 @@ def _render_table(summary: dict, score_data: dict, res: codescan.ScanResult) -> 
         lines.append("")
         lines.append(f"[SECRET ALERT] {len(res.secrets_found)} committed private key / secret hit(s) (values redacted):")
         for s in res.secrets_found[:20]:
-            lines.append(f"  - {s['file']}:{s['line']} ({s['kind']})")
+            lines.append(f"  - {_tty(s['file'])}:{s['line']} ({_tty(s['kind'], 80)})")
     if res.findings:
         lines.append("")
         lines.append("Top Findings:")
         for f in res.findings[:40]:
             threat = cnsa_score.threat_mapping(f["rule"], f["category"])
             lines.append(
-                f"  [{f['severity'].upper():6s}] {f['file']}:{f['line']}  {f['rule']}  "
-                f"({f['algorithm']} | {f['context']} | {threat['attack']})"
+                f"  [{f['severity'].upper():6s}] {_tty(f['file'])}:{f['line']}  {_tty(f['rule'], 80)}  "
+                f"({_tty(f['algorithm'], 80)} | {_tty(f['context'], 40)} | {threat['attack']})"
             )
+    skipped_cov = [sk for sk in res.skipped if "limit" in sk.get("reason", "") or "unreadable" in sk.get("reason", "")]
+    if skipped_cov:
+        lines.append("")
+        lines.append(f"[COVERAGE] {len(skipped_cov)} file(s) were not scanned:")
+        for sk in skipped_cov[:20]:
+            lines.append(f"  - {_tty(sk['path'])} ({_tty(sk['reason'], 80)})")
+    if res.warnings:
+        lines.append("")
+        lines.append("Warnings:")
+        for w in res.warnings[:20]:
+            loc = f"{_tty(w.get('path'))}:{w['line']}" if w.get("line") else _tty(w.get("path"))
+            lines.append(f"  - {loc}: {_tty(w.get('warning'), 160)}")
     org = brand_mod.brand()
     if org and org.lower() != "none":
         lines.append("")
@@ -272,9 +333,10 @@ def _render_markdown(
         "",
         "| Metric | Value |",
         "| --- | --- |",
-        f"| **CNSA 2.0 Readiness** | **{score_data['score']}/100 ({score_data['grade']})** |",
-        f"| **Verdict** | `{summary['verdict']}` |",
+        f"| **CNSA 2.0 Readiness** | **{_md(_score_text(score_data))}** |",
+        f"| **Verdict** | {_md(summary['verdict'])} |",
         f"| **Files Scanned** | {res.files_scanned} (submitted: {res.files_submitted}, skipped: {len(res.skipped)}) |",
+        f"| **Coverage** | {_md(_coverage(res))} |",
         f"| **Findings** | {len(res.findings)} (suppressed: {res.suppressed_count}, baseline-ignored: {baseline_matched}) |",
         f"| **Committed Secrets** | **{len(res.secrets_found)}** |",
         "",
@@ -300,10 +362,10 @@ def _render_markdown(
         ]
         for f in res.findings[:25]:
             threat = cnsa_score.threat_mapping(f["rule"], f["category"])
-            loc = str(f["file"]).replace("|", "/")
             lines.append(
-                f"| `{f['severity'].upper()}` | `{loc}:{f['line']}` | `{f['rule']}` | "
-                f"{str(f['algorithm']).replace('|', '/')} | `{threat['attack']}` | `{f.get('context', 'code')}` |"
+                f"| {_md(str(f['severity']).upper(), 10)} | {_md(f['file'])}:{int(f.get('line') or 1)} | "
+                f"{_md(f['rule'], 80)} | {_md(f['algorithm'], 80)} | {_md(threat['attack'], 20)} | "
+                f"{_md(f.get('context', 'code'), 20)} |"
             )
     org = brand_mod.brand()
     if org and org.lower() != "none":
@@ -311,6 +373,34 @@ def _render_markdown(
         lines.append(f"*{brand_mod.LEGAL_NAME} | {brand_mod.CONTACT_EMAIL} | {brand_mod.AUTHOR_URL} | Apache-2.0*")
     lines.append("")
     return "\n".join(lines)
+
+
+def _score_text(score_data: dict) -> str:
+    if score_data.get("grade") == "N/A":
+        return "N/A (insufficient evidence)"
+    return f"{score_data['score']}/100 ({score_data['grade']})"
+
+
+def _coverage(res: codescan.ScanResult) -> str:
+    if res.files_scanned == 0:
+        return "NONE (no files scanned)"
+    if res.truncated:
+        return "PARTIAL (files skipped or output truncated; see skipped)"
+    return "complete"
+
+
+_EMIT_FORMATS = ("table", "markdown", "json", "sarif", "cbom", "oscal", "html", "badge")
+
+
+def _parse_emit(values: list[str]) -> list[tuple[str, Path]]:
+    out: list[tuple[str, Path]] = []
+    for v in values:
+        fmt, sep, path = v.partition("=")
+        fmt = fmt.strip().lower()
+        if not sep or fmt not in _EMIT_FORMATS or not path.strip():
+            raise codescan.CodeScanError(f"--emit expects FORMAT=PATH with FORMAT in {', '.join(_EMIT_FORMATS)}: {v!r}")
+        out.append((fmt, Path(path.strip())))
+    return out
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -331,7 +421,17 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--only", choices=("all", "code", "iac", "docs", "secrets", "sbom"), default="all",
                     help="Run a single module or all modules together (default: all)")
     ap.add_argument("--exclude", action="append", default=[], metavar="GLOB",
-                    help="Glob pattern to exclude (repeatable; also auto-loads .pqcignore)")
+                    help="Glob pattern to exclude (repeatable; also auto-loads .pqcignore unless --no-pqcignore)")
+    ap.add_argument("--no-pqcignore", action="store_true",
+                    help="Do not read .pqcignore from the scanned tree (use for gates on untrusted pull requests)")
+    ap.add_argument("--no-inline-ignores", action="store_true",
+                    help="Ignore every in-file 'pqc-scan: ignore[...]' directive (use for untrusted pull requests)")
+    ap.add_argument("--allow-bare-ignore", action="store_true",
+                    help="Let a bare 'pqc-scan: ignore' (no rule IDs) suppress every rule on its line (legacy; off by default)")
+    ap.add_argument("--allow-incomplete", action="store_true",
+                    help="Do not fail --fail-on gates when no files were scanned or coverage was partial")
+    ap.add_argument("--emit", action="append", default=[], metavar="FORMAT=PATH",
+                    help="Also write FORMAT to PATH from the same scan (repeatable), e.g. --emit sarif=out.sarif")
     ap.add_argument("--examples", action="store_true", help="Print copy-paste CLI recipes and exit")
     ap.add_argument("--no-docs", action="store_true", help="Skip Markdown and Jupyter notebook auditing")
     ap.add_argument("--no-tests", action="store_true", help="Exclude test files and fixtures")
@@ -347,15 +447,23 @@ def main(argv: list[str] | None = None) -> int:
         return 2
 
     target = Path(args.path)
+    try:
+        emits = _parse_emit(args.emit)
+    except codescan.CodeScanError as exc:
+        print(f"pqc-scan error: {exc}", file=sys.stderr)
+        return 2
     exclude_paths: set[Path] = set()
-    for opt_path in (args.baseline, args.output, args.sbom):
+    for opt_path in (args.baseline, args.output, args.sbom, *(str(p) for _f, p in emits)):
         if opt_path:
             exclude_paths.add(Path(opt_path).resolve())
     try:
         if args.only == "sbom":
             res = codescan.ScanResult(profile=args.profile)
         else:
-            batch = _collect_local(target, exclude=exclude_paths, exclude_globs=args.exclude, only=args.only)
+            batch = _collect_local(
+                target, exclude=exclude_paths, exclude_globs=args.exclude, only=args.only,
+                use_pqcignore=not args.no_pqcignore,
+            )
             if not batch:
                 res = codescan.ScanResult(profile=args.profile)
             else:
@@ -365,6 +473,8 @@ def main(argv: list[str] | None = None) -> int:
                     profile=args.profile,
                     include_docs=(not args.no_docs) or args.only == "docs",
                     include_tests=not args.no_tests,
+                    inline_ignores=not args.no_inline_ignores,
+                    allow_bare_ignore=args.allow_bare_ignore,
                 )
                 if args.only == "secrets":
                     res.findings = []
@@ -435,13 +545,54 @@ def main(argv: list[str] | None = None) -> int:
         secrets_found=res.secrets_found,
         sbom_summary=sbom_summary,
         profile=args.profile,
+        files_scanned=res.files_scanned,
+        coverage_truncated=res.truncated,
+    )
+    sbom_only = args.only == "sbom"
+    incomplete = (not args.allow_incomplete) and (
+        res.truncated or (res.files_scanned == 0 and not (sbom_only and sbom_files))
     )
 
-    if args.format == "table":
+    def render(fmt: str) -> str:
+        return _render(fmt, args, summary, score_data, res, baseline_matched)
+
+    try:
+        for fmt, path in emits:
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(render(fmt), encoding="utf-8")  # NOSONAR - local operator CLI --emit path argument
+    except OSError as exc:
+        print(f"pqc-scan error: cannot write --emit output: {exc}", file=sys.stderr)
+        return 2
+    rendered = render(args.format)
+
+    if args.output:
+        out_path = Path(args.output)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        out_path.write_text(rendered, encoding="utf-8")  # NOSONAR - local operator CLI --output path argument
+    else:
+        sys.stdout.write(rendered)
+
+    if incomplete and (args.fail_on or "none").strip().lower() != "none":
+        print(f"pqc-scan gate: coverage {_coverage(res)}; failing --fail-on gate (use --allow-incomplete to override)",
+              file=sys.stderr)
+    return 1 if _should_fail(
+        args.fail_on, res.findings, res.secrets_found, score_data["score"], incomplete=incomplete,
+    ) else 0
+
+
+def _render(
+    fmt: str,
+    args: argparse.Namespace,
+    summary: dict,
+    score_data: dict,
+    res: codescan.ScanResult,
+    baseline_matched: int,
+) -> str:
+    if fmt == "table":
         rendered = _render_table(summary, score_data, res)
-    elif args.format == "markdown":
+    elif fmt == "markdown":
         rendered = _render_markdown(summary, score_data, res, baseline_matched=baseline_matched)
-    elif args.format == "json":
+    elif fmt == "json":
         rendered = json.dumps({
             "files_scanned": res.files_scanned,
             "bytes_scanned": res.bytes_scanned,
@@ -452,39 +603,34 @@ def main(argv: list[str] | None = None) -> int:
             "dependencies": res.dependencies,
             "secrets_found": res.secrets_found,
             "skipped": res.skipped[:50],
+            "skipped_count": len(res.skipped),
+            "warnings": res.warnings[:50],
             "truncated": res.truncated,
+            "coverage": _coverage(res),
         }, indent=2) + "\n"
-    elif args.format == "sarif":
+    elif fmt == "sarif":
         rendered = json.dumps(exporters.to_sarif(res.findings, secrets_found=res.secrets_found), indent=2) + "\n"
-    elif args.format == "cbom":
+    elif fmt == "cbom":
         assets = [
             {"id": f"code-{i}", **cand}
             for i, cand in enumerate(summary["cbom_candidates"], 1)
         ]
         bom = cbom.build_bom(assets, system_name=args.system_name)
         rendered = json.dumps({"sha512": cbom.sha512_of(bom), "bom": bom}, indent=2) + "\n"
-    elif args.format == "oscal":
+    elif fmt == "oscal":
         rendered = json.dumps(
             exporters.to_oscal_assessment_results(
                 score_data, res.findings, system_name=args.system_name, secrets_found=res.secrets_found
             ),
             indent=2,
         ) + "\n"
-    elif args.format == "html":
+    elif fmt == "html":
         rendered = exporters.to_html_report(
             score_data, res.findings, system_name=args.system_name, secrets_found=res.secrets_found
         )
     else:  # badge
         rendered = cnsa_score.render_badge_svg(score_data)
-
-    if args.output:
-        out_path = Path(args.output)
-        out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(rendered, encoding="utf-8")  # NOSONAR - local operator CLI --output path argument
-    else:
-        sys.stdout.write(rendered)
-
-    return 1 if _should_fail(args.fail_on, res.findings, res.secrets_found, score_data["score"]) else 0
+    return rendered
 
 
 if __name__ == "__main__":
