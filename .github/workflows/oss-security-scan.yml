@@ -58,6 +58,14 @@ jobs:
             -w /src \
             semgrep/semgrep:1.189.0@sha256:2408c330d17e5454690bb878ecbe48161ca20dca131c763128f0dc4b01e27d40 \
             semgrep scan --config p/python --config p/security-audit --config p/secrets --error --sarif -o semgrep.sarif src/
+      # Semgrep writes reviewed in-source suppressions (nosemgrep) into the SARIF with
+      # "suppressions", but GitHub code scanning ignores that field and raises them as
+      # open alerts. Drop them so code scanning matches the --error gate above.
+      - name: Drop in-source-suppressed Semgrep results
+        if: always() && hashFiles('semgrep.sarif') != ''
+        run: |
+          jq '.runs |= map(.results |= map(select((.suppressions // []) | length == 0)))' semgrep.sarif > semgrep.filtered.sarif
+          mv semgrep.filtered.sarif semgrep.sarif
       - name: Upload Semgrep SARIF
         if: always() && hashFiles('semgrep.sarif') != ''
         uses: github/codeql-action/upload-sarif@2d92b76c45b91eb80fc44c74ce3fce0ee94e8f9d # v3
