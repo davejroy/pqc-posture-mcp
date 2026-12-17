@@ -11,7 +11,7 @@
 1. **Unified `pqc_<verb>_<noun>` MCP Tool Surface (`v2.0.0`):**
    - **`pqc-posture-mcp`:** Consolidated into **15** high-signal, consistently named tools (`pqc_probe_network`, `pqc_inspect_certificates`, `pqc_audit_codebase`, `pqc_lint_configuration`, `pqc_score_readiness`, `pqc_analyze_sbom`, `pqc_generate_remediation`, `pqc_read_cbom`, `pqc_write_cbom`, `pqc_verify_compliance`, `pqc_generate_report`, `pqc_verify_zero_trust`, `pqc_plan_migration`, `pqc_watch_drift`, `pqc_check_health`).
    - **`pqc-skills-mcp`:** Consolidated into **4** core `pqc_skills_*` tools (`pqc_skills_list`, `pqc_skills_read`, `pqc_skills_search`, `pqc_skills_render_template`).
-   - **`pqc-remote-mcp`:** **14** strictly read-only, zero-network Streamable HTTP tools (`https://mcp.tyrvant.com/pqc/mcp`).
+   - **`pqc-remote-mcp`:** **14** strictly read-only, zero-network Streamable HTTP tools (self-hostable; a Tyrvant-hosted endpoint is planned).
    - **100% Parameter Schema Coverage:** Every parameter carries explicit `Field(description=...)`, input caps, and `readOnlyHint`/`idempotentHint`/`destructiveHint` annotations.
 2. **Real-World Multi-Host Fleet SBOM Engine:**
    - Added `--sbom-dir <DIR>` to `pqc-scan` to aggregate an entire fleet of CycloneDX/SPDX `.json` and `.json.gz` SBOMs into one CNSA 2.0 scorecard, HTML report, SARIF 2.1.0, OSCAL 1.1.2, or CycloneDX 1.6 CBOM.
@@ -33,5 +33,5 @@ See [`CHANGELOG.md`](../CHANGELOG.md) for the complete `v1.x -> v2.0.0` tool nam
 ## Integrity & Provenance
 
 - **PyPI:** `pqc-posture-mcp==2.0.0` (OIDC Trusted Publisher + PEP 740 attestation)
-- **Container:** `ghcr.io/davejroy/pqc-posture-mcp:v2.0.0` (Cosign keyless signature + CycloneDX SBOM + SLSA v1 provenance)
+- **Container:** `ghcr.io/davejroy/pqc-posture-mcp:v2.0.0` (GitHub build-provenance attestation; the image itself is not Cosign-signed)
 - **Repository Manifest:** Verified via `python scripts/make_manifest.py --check .` against `MANIFEST.sha512`
