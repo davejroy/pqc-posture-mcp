@@ -32,6 +32,7 @@ from __future__ import annotations
 
 import heapq
 import math
+import re
 from collections import deque
 from dataclasses import dataclass
 from typing import Any
@@ -50,10 +51,74 @@ _DEFAULT_COMP_PROB = {0: 0.85, 1: 0.50, 2: 0.30, 3: 0.22, 4: 0.14, 5: 0.08, 6: 0
 
 MAX_NODES = 500
 MAX_EDGES = 5000
+MAX_VIOLATIONS_RETURNED = 200
+
+# Sensitivity labels accepted in place of a positive number (documented in the tool descriptions).
+SENSITIVITY_LABELS: dict[str, float] = {"low": 1.0, "medium": 3.0, "moderate": 3.0, "high": 6.0, "critical": 10.0}
+
+# Zone / role vocabularies shared by every auto-detection path (analyze_topology and optimize_segmentation).
+UNTRUSTED_ZONES = frozenset({"internet", "untrusted", "dmz", "iot", "wifi", "guest", "user", "ai-agent", "agents"})
+UNTRUSTED_ROLES = frozenset({"untrusted", "external", "internet", "agent", "iot"})
+# Zones whose reachability to the control plane is a ZT-CTRL-01 violation (user/DMZ zones excluded).
+HOSTILE_ZONES = frozenset({"internet", "untrusted", "iot", "wifi", "guest", "ai-agent", "agents"})
+SENSITIVE_ZONES = frozenset({"management", "control-plane", "crown-jewel", "regulated", "cui", "database", "core"})
+SENSITIVE_ROLES = frozenset({"admin", "management", "database", "crown-jewel", "idp", "hsm", "kms"})
 
 
 class TopologyError(ValueError):
     pass
+
+
+def _finite(value: Any, what: str) -> float:
+    if isinstance(value, bool):
+        raise TopologyError(f"{what} must be a number (got {value!r})")
+    try:
+        x = float(value)
+    except (TypeError, ValueError) as exc:
+        raise TopologyError(f"{what} must be a number (got {value!r})") from exc
+    if not math.isfinite(x):
+        raise TopologyError(f"{what} must be finite (got {value!r})")
+    return x
+
+
+def _parse_sensitivity(value: Any, i: int) -> float:
+    if value is None:
+        return 1.0
+    if isinstance(value, str) and value.strip().lower() in SENSITIVITY_LABELS:
+        return SENSITIVITY_LABELS[value.strip().lower()]
+    try:
+        x = _finite(value, f"flow[{i}].sensitivity")
+    except TopologyError as exc:
+        raise TopologyError(
+            f"{exc}; use a positive number or one of {', '.join(f'{k}={v:g}' for k, v in SENSITIVITY_LABELS.items())}"
+        ) from None
+    if x <= 0:
+        raise TopologyError(f"flow[{i}].sensitivity must be > 0 (got {value!r})")
+    return x
+
+
+def _parse_port(value: Any, i: int) -> int | str | None:
+    """Ports are descriptive metadata here: accept 443, '443', '443/tcp', '80,443' or '8000-8100'."""
+    if value is None or value == "":
+        return None
+    if isinstance(value, bool):
+        raise TopologyError(f"flow[{i}].port must be a port number or port list string (got {value!r})")
+    if isinstance(value, int):
+        if not 0 <= value <= 65535:
+            raise TopologyError(f"flow[{i}].port {value} out of range 0-65535")
+        return value
+    raw = str(value).strip().lower()
+    m = re.fullmatch(r"(\d{1,5})(?:/(tcp|udp|sctp))?", raw)
+    if m:
+        n = int(m.group(1))
+        if n > 65535:
+            raise TopologyError(f"flow[{i}].port {n} out of range 0-65535")
+        return n
+    if re.fullmatch(r"\d{1,5}(?:\s*[-:]\s*\d{1,5})?(?:\s*,\s*\d{1,5}(?:\s*[-:]\s*\d{1,5})?)*", raw) and all(
+        int(x) <= 65535 for x in re.findall(r"\d+", raw)
+    ):
+        return raw[:60]
+    raise TopologyError(f"flow[{i}].port {value!r} is not a port, port list or range (e.g. 443, '443/tcp', '80,443')")
 
 
 @dataclass(frozen=True)
@@ -67,7 +132,7 @@ class FlowEdge:
     sensitivity: float      # business/HNDL exposure weight >= 1.0
     comp_prob: float        # lateral compromise probability in (0, 1]
     protocol: str = "tls"
-    port: int | None = None
+    port: int | str | None = None
     pep: str | None = None
 
 
@@ -77,9 +142,11 @@ def _parse_graph(nodes: list[dict[str, Any]] | None, flows: list[dict[str, Any]]
     if len(flows) > MAX_EDGES:
         raise TopologyError(f"at most {MAX_EDGES} flows per analysis")
     node_meta: dict[str, dict[str, Any]] = {}
-    for n in nodes or []:
-        if not isinstance(n, dict) or not n.get("id"):
-            continue
+    if nodes is not None and not isinstance(nodes, list):
+        raise TopologyError("nodes must be a list of {id, zone, role} objects")
+    for j, n in enumerate(nodes or []):
+        if not isinstance(n, dict) or not str(n.get("id") or "").strip():
+            raise TopologyError(f"nodes[{j}] must be an object with a non-empty 'id'")
         nid = str(n["id"]).strip()[:120]
         node_meta[nid] = {
             "id": nid,
@@ -102,12 +169,13 @@ def _parse_graph(nodes: list[dict[str, Any]] | None, flows: list[dict[str, Any]]
         p_lvl = PQC_LEVEL.get(g, 1)
         aal = str(f.get("aal") or f.get("required_aal") or "AAL1").strip().upper()
         a_lvl = AAL_LEVEL.get(aal, 1)
-        sens = float(f.get("sensitivity", 1.0))
-        if sens <= 0:
-            sens = 1.0
+        sens = _parse_sensitivity(f.get("sensitivity"), i)
         raw_p = f.get("compromise_prob")
         if raw_p is not None:
-            cp = max(1e-6, min(1.0, float(raw_p)))
+            cp = _finite(raw_p, f"flow[{i}].compromise_prob")
+            if not 0.0 < cp <= 1.0:
+                raise TopologyError(f"flow[{i}].compromise_prob must be in (0, 1] (got {raw_p!r})")
+            cp = max(1e-6, cp)
         else:
             # Combine PQC + AAL weakness into an intuitive lateral-compromise prior
             base = _DEFAULT_COMP_PROB.get(p_lvl, 0.5)
@@ -117,7 +185,7 @@ def _parse_graph(nodes: list[dict[str, Any]] | None, flows: list[dict[str, Any]]
             src=src, dst=dst, pqc_grade=g, pqc_level=p_lvl,
             aal=aal, aal_level=a_lvl, sensitivity=sens, comp_prob=cp,
             protocol=str(f.get("protocol") or "tls")[:24],
-            port=int(f["port"]) if f.get("port") is not None else None,
+            port=_parse_port(f.get("port"), i),
             pep=str(f["pep"])[:80] if f.get("pep") else None,
         ))
     if len(node_meta) > MAX_NODES:
@@ -169,102 +237,77 @@ def _widest_trust_paths(adj: dict[str, list[FlowEdge]], source: str, attr: str) 
     return best, parent
 
 
-def _weakest_reachable_link(
-    adj: dict[str, list[FlowEdge]],
-    rev_adj: dict[str, list[FlowEdge]],
-    edges: list[FlowEdge],
-    source: str,
-    target: str,
-    attr: str,
-) -> tuple[int, list[dict[str, Any]]]:
-    """Cycle-safe weakest-link exposure along any valid source -> target route.
+def _hop(e: FlowEdge) -> dict[str, Any]:
+    return {"src": e.src, "dst": e.dst, "protocol": e.protocol, "port": e.port, "pqc_grade": e.pqc_grade, "aal": e.aal}
 
-    Finds the minimum-level edge e = (u, v) such that:
-      - u is reachable from source via a simple path not prematurely hitting target, and
-      - target is reachable from v via a simple path not looping back through source.
-    Avoids false poisoning from dead-end side-cycles that do not lie on a source->target path.
-    """
-    # Forward BFS from source (stopping at target)
-    fwd_par: dict[str, tuple[str, FlowEdge]] = {}
-    fwd_seen: set[str] = {source}
-    q: deque[str] = deque([source])
+
+def _bfs_tree(adj: dict[str, list[FlowEdge]], start: str, *, reverse: bool = False) -> dict[str, FlowEdge | None]:
+    """BFS reachability tree. Forward: node -> edge used to reach it from ``start``.
+    Reverse: node -> first edge of a shortest route from that node to ``start``."""
+    tree: dict[str, FlowEdge | None] = {start: None}
+    q: deque[str] = deque([start])
     while q:
         u = q.popleft()
-        if u == target:
-            continue
         for e in adj.get(u, ()):
-            if e.dst not in fwd_seen:
-                fwd_seen.add(e.dst)
-                fwd_par[e.dst] = (u, e)
-                q.append(e.dst)
+            nxt = e.src if reverse else e.dst
+            if nxt not in tree:
+                tree[nxt] = e
+                q.append(nxt)
+    return tree
 
-    # Reverse BFS from target (stopping at source)
-    rev_par: dict[str, tuple[str, FlowEdge]] = {}
-    rev_seen: set[str] = {target}
-    rq: deque[str] = deque([target])
-    while rq:
-        v = rq.popleft()
-        if v == source:
-            continue
-        for e in rev_adj.get(v, ()):
-            if e.src not in rev_seen:
-                rev_seen.add(e.src)
-                rev_par[e.src] = (v, e)
-                rq.append(e.src)
 
-    weakest_val = 99
-    weakest_edge: FlowEdge | None = None
-    weakest_suffix_par: dict[str, tuple[str, FlowEdge]] = {}
+def _weakest_by_head(edges: list[FlowEdge], fwd: dict[str, FlowEdge | None], attr: str) -> dict[str, FlowEdge]:
+    """For every node v: the weakest edge (u, v) whose tail u is reachable from the source."""
+    best: dict[str, FlowEdge] = {}
     for e in edges:
-        if e.src in fwd_seen and e.dst in rev_seen:
-            if e.src == target or e.dst == source:
-                continue
-            val = getattr(e, attr)
-            if val < weakest_val:
-                # Build simple prefix source -> ... -> e.src
-                prefix_nodes: set[str] = {source, e.src}
-                cur = e.src
-                while cur != source and cur in fwd_par:
-                    prev_u = fwd_par[cur][0]
-                    if prev_u in prefix_nodes and prev_u != source:
-                        break
-                    prefix_nodes.add(prev_u)
-                    cur = prev_u
-                if e.dst in prefix_nodes:
-                    continue
-                # Verify a vertex-disjoint simple suffix e.dst -> ... -> target avoiding prefix_nodes
-                suf_par: dict[str, tuple[str, FlowEdge]] = {}
-                suf_seen: set[str] = set(prefix_nodes) | {e.dst}
-                sq: deque[str] = deque([e.dst])
-                found_tgt = e.dst == target
-                while sq and not found_tgt:
-                    u = sq.popleft()
-                    for se in adj.get(u, ()):
-                        if se.dst in suf_seen:
-                            continue
-                        suf_seen.add(se.dst)
-                        suf_par[se.dst] = (u, se)
-                        if se.dst == target:
-                            found_tgt = True
-                            break
-                        sq.append(se.dst)
-                if not found_tgt:
-                    continue
-                weakest_val = val
-                weakest_edge = e
-                weakest_suffix_par = suf_par
+        if e.src in fwd:
+            cur = best.get(e.dst)
+            if cur is None or getattr(e, attr) < getattr(cur, attr):
+                best[e.dst] = e
+    return best
 
-    if weakest_edge is None:
-        return 0, []
-    # Reconstruct simple path: source -> weakest_edge.src + [weakest_edge] + weakest_edge.dst -> target
-    hops = _reconstruct(fwd_par, source, weakest_edge.src)
-    hops.append({
-        "src": weakest_edge.src, "dst": weakest_edge.dst, "protocol": weakest_edge.protocol,
-        "port": weakest_edge.port, "pqc_grade": weakest_edge.pqc_grade, "aal": weakest_edge.aal,
-    })
-    if weakest_edge.dst != target:
-        hops.extend(_reconstruct(weakest_suffix_par, weakest_edge.dst, target))
-    return weakest_val, hops
+
+def _walk_weakest_link(
+    source: str,
+    target: str,
+    fwd: dict[str, FlowEdge | None],
+    rev: dict[str, FlowEdge | None],
+    by_head: dict[str, FlowEdge],
+    attr: str,
+) -> tuple[int, list[dict[str, Any]], bool]:
+    """Weakest link over all source -> target WALKS (exact and conservative).
+
+    An edge (u, v) is exposed iff u is reachable from ``source`` and ``target`` is reachable from v.
+    Deciding whether an edge lies on some *simple* s-t path is NP-hard in directed graphs, so the
+    engine uses walk semantics: it never misses an edge an attacker can traverse en route to the
+    target, and may include edges that only lie on routes revisiting a node (e.g. side-cycles).
+    Returns (level, witness_hops, witness_is_walk).
+    """
+    weakest: FlowEdge | None = None
+    for v in rev:
+        e = by_head.get(v)
+        if e is not None and (weakest is None or getattr(e, attr) < getattr(weakest, attr)):
+            weakest = e
+    if weakest is None:
+        return 0, [], False
+    prefix: list[FlowEdge] = []
+    cur = weakest.src
+    while cur != source:
+        pe = fwd[cur]
+        assert pe is not None
+        prefix.append(pe)
+        cur = pe.src
+    prefix.reverse()
+    suffix: list[FlowEdge] = []
+    cur = weakest.dst
+    while cur != target:
+        se = rev[cur]
+        assert se is not None
+        suffix.append(se)
+        cur = se.dst
+    walk = prefix + [weakest] + suffix
+    nodes = [source] + [e.dst for e in walk]
+    return getattr(weakest, attr), [_hop(e) for e in walk], len(set(nodes)) != len(nodes)
 
 
 def _reconstruct(parent: dict[str, tuple[str, FlowEdge]], source: str, target: str) -> list[dict[str, Any]]:
@@ -273,16 +316,55 @@ def _reconstruct(parent: dict[str, tuple[str, FlowEdge]], source: str, target: s
     seen: set[str] = {target}
     while cur != source and cur in parent:
         prev, e = parent[cur]
-        path.append({
-            "src": e.src, "dst": e.dst, "protocol": e.protocol,
-            "port": e.port, "pqc_grade": e.pqc_grade, "aal": e.aal,
-        })
+        path.append(_hop(e))
         if prev in seen:
             break
         seen.add(prev)
         cur = prev
     path.reverse()
     return path
+
+
+def _select_endpoints(
+    node_meta: dict[str, dict[str, Any]],
+    edges: list[FlowEdge],
+    untrusted_sources: list[str] | None,
+    sensitive_targets: list[str] | None,
+) -> tuple[list[str], list[str], dict[str, str]]:
+    """Resolve source/target node lists. Explicit lists fail closed: unknown or empty -> TopologyError."""
+    how: dict[str, str] = {}
+
+    def _explicit(ids: list[str], what: str) -> list[str]:
+        if not isinstance(ids, list) or not ids:
+            raise TopologyError(f"{what} was given but is empty; omit it to auto-detect from node zones/roles")
+        clean = [str(x).strip() for x in ids]
+        unknown = [x for x in clean if x not in node_meta]
+        if unknown:
+            raise TopologyError(
+                f"{what} contains node id(s) not present in flows/nodes: {', '.join(sorted(set(unknown))[:20])} "
+                "(ids are case-sensitive)"
+            )
+        return list(dict.fromkeys(clean))
+
+    if untrusted_sources is not None:
+        sources = _explicit(untrusted_sources, "untrusted_sources")
+        how["sources"] = "explicit"
+    else:
+        sources = [nid for nid, m in node_meta.items() if m["zone"] in UNTRUSTED_ZONES or m["role"] in UNTRUSTED_ROLES]
+        how["sources"] = "auto_zone_role"
+        if not sources:
+            sources = [edges[0].src]
+            how["sources"] = "fallback_first_flow_src"
+    if sensitive_targets is not None:
+        targets = _explicit(sensitive_targets, "sensitive_targets")
+        how["targets"] = "explicit"
+    else:
+        targets = [nid for nid, m in node_meta.items() if m["zone"] in SENSITIVE_ZONES or m["role"] in SENSITIVE_ROLES]
+        how["targets"] = "auto_zone_role"
+        if not targets:
+            targets = [edges[-1].dst]
+            how["targets"] = "fallback_last_flow_dst"
+    return sources, targets, how
 
 
 def analyze_topology(
@@ -292,7 +374,7 @@ def analyze_topology(
     untrusted_sources: list[str] | None = None,
     sensitive_targets: list[str] | None = None,
 ) -> dict[str, Any]:
-    """Run Semiring Weakest-Link & Tropical Attack-Path analysis on a Zero-Trust Flow Register."""
+    """Run bottleneck weakest-link and tropical attack-path analysis on a Zero-Trust Flow Register."""
     node_meta, edges = _parse_graph(nodes, flows)
     adj: dict[str, list[FlowEdge]] = {}
     rev_adj: dict[str, list[FlowEdge]] = {}
@@ -300,43 +382,33 @@ def analyze_topology(
         adj.setdefault(e.src, []).append(e)
         rev_adj.setdefault(e.dst, []).append(e)
 
-    # Auto-detect untrusted sources & sensitive targets from node zones/roles if not passed
-    if untrusted_sources:
-        sources = [s for s in untrusted_sources if s in node_meta]
-    else:
-        sources = [
-            nid for nid, m in node_meta.items()
-            if m["zone"] in ("internet", "untrusted", "dmz", "iot", "wifi", "user", "ai-agent", "agents")
-            or m["role"] in ("untrusted", "external", "internet", "agent", "iot")
-        ] or [edges[0].src]
-
-    if sensitive_targets:
-        targets = [t for t in sensitive_targets if t in node_meta]
-    else:
-        targets = [
-            nid for nid, m in node_meta.items()
-            if m["zone"] in ("management", "control-plane", "crown-jewel", "regulated", "cui", "database", "core")
-            or m["role"] in ("admin", "management", "database", "crown-jewel", "idp", "hsm", "kms")
-        ] or [edges[-1].dst]
+    sources, targets, how = _select_endpoints(node_meta, edges, untrusted_sources, sensitive_targets)
 
     attack_paths: list[dict[str, Any]] = []
     violations: list[dict[str, Any]] = []
+    rev_trees = {t: _bfs_tree(rev_adj, t, reverse=True) for t in targets}
+
+    def _add(v: dict[str, Any]) -> None:
+        violations.append(v)
 
     for src in sources:
         dist, t_par = _tropical_shortest_paths(adj, src)
         best_pqc, _ = _widest_trust_paths(adj, src, "pqc_level")
         best_aal, _ = _widest_trust_paths(adj, src, "aal_level")
+        fwd = _bfs_tree(adj, src)
+        head_pqc = _weakest_by_head(edges, fwd, "pqc_level")
+        head_aal = _weakest_by_head(edges, fwd, "aal_level")
 
         for tgt in targets:
             if tgt == src or tgt not in dist:
                 continue
             prob = math.exp(-dist[tgt])
             hops = _reconstruct(t_par, src, tgt)
-            wp, wp_path = _weakest_reachable_link(adj, rev_adj, edges, src, tgt, "pqc_level")
-            wa, wa_path = _weakest_reachable_link(adj, rev_adj, edges, src, tgt, "aal_level")
+            wp, wp_path, wp_walk = _walk_weakest_link(src, tgt, fwd, rev_trees[tgt], head_pqc, "pqc_level")
+            wa, wa_path, wa_walk = _walk_weakest_link(src, tgt, fwd, rev_trees[tgt], head_aal, "aal_level")
             bp = best_pqc.get(tgt, wp)
             ba = best_aal.get(tgt, wa)
-            entry = {
+            attack_paths.append({
                 "source": src,
                 "target": tgt,
                 "compromise_probability": round(prob, 4),
@@ -347,14 +419,13 @@ def analyze_topology(
                 "weakest_aal": AAL_FROM_LEVEL.get(wa, "AAL1"),
                 "best_path_aal": AAL_FROM_LEVEL.get(ba, "AAL1"),
                 "path": hops,
-            }
-            attack_paths.append(entry)
+            })
 
             tmeta = node_meta[tgt]
             # SP 800-207 Sec. 3.4.1 req. 5: Control plane unreachable from untrusted zones
             if tmeta["zone"] in ("management", "control-plane") or tmeta["role"] in ("admin", "management"):
-                if node_meta[src]["zone"] in ("internet", "untrusted", "iot", "wifi", "ai-agent"):
-                    violations.append({
+                if node_meta[src]["zone"] in HOSTILE_ZONES:
+                    _add({
                         "rule": "ZT-CTRL-01",
                         "severity": "critical",
                         "standard": "NIST SP 800-207 Sec. 3.4.1 req. 5; SP 800-53 SC-7(29)",
@@ -362,43 +433,53 @@ def analyze_topology(
                         "path": hops,
                     })
                 if wa < AAL_LEVEL["AAL3"]:
-                    violations.append({
+                    _add({
                         "rule": "ZT-AAL-01",
                         "severity": "high",
                         "standard": "NIST SP 800-63B-4 AAL3; IA-2",
                         "message": f"Admin/management target '{tgt}' has weakest-link AAL exposure {AAL_FROM_LEVEL[wa]} (requires AAL3).",
                         "weakest_path": wa_path,
+                        "weakest_path_is_walk": wa_walk,
                     })
             if tmeta.get("target_aal") and wa < AAL_LEVEL.get(tmeta["target_aal"], 0):
-                violations.append({
+                _add({
                     "rule": "ZT-AAL-02",
                     "severity": "high",
                     "standard": "NIST SP 800-63B-4",
                     "message": f"Target '{tgt}' requires {tmeta['target_aal']} but path from '{src}' exposes {AAL_FROM_LEVEL[wa]}.",
                     "weakest_path": wa_path,
+                    "weakest_path_is_walk": wa_walk,
                 })
             want_pqc = PQC_LEVEL.get(tmeta["target_pqc"] or "H768", 4)
             if wp < want_pqc:
-                violations.append({
+                _add({
                     "rule": "ZT-PQC-01",
                     "severity": "high" if wp <= 1 else "medium",
                     "standard": "OMB M-26-15 App. A Sec. 7; NSA CNSA 2.0",
                     "message": f"Path '{src}' -> '{tgt}' has weakest-link PQC grade {PQC_FROM_LEVEL[wp]} (below {PQC_FROM_LEVEL[want_pqc]}).",
                     "weakest_path": wp_path,
+                    "weakest_path_is_walk": wp_walk,
                 })
 
     attack_paths.sort(key=lambda x: (-x["compromise_probability"], x["hops"]))
+    sev_rank = {"critical": 0, "high": 1, "medium": 2, "low": 3}
+    violations.sort(key=lambda v: sev_rank.get(v["severity"], 9))
     return {
         "nodes": len(node_meta),
         "flows": len(edges),
         "sources_analyzed": sources,
         "targets_analyzed": targets,
+        "endpoint_selection": how,
+        "reachable_attack_path_count": len(attack_paths),
         "reachable_attack_paths": attack_paths[:25],
         "violation_count": len(violations),
-        "violations": violations,
+        "violations": violations[:MAX_VIOLATIONS_RETURNED],
+        "violations_truncated": max(0, len(violations) - MAX_VIOLATIONS_RETURNED),
+        "weakest_link_semantics": "walk (edge tail reachable from source, target reachable from edge head; conservative)",
         "math_methods": [
             "Tropical (min, +) semiring shortest attack-path routing (w = -ln p)",
-            "Bottleneck (min) semiring weakest-link PQC & SP 800-63B-4 AAL propagation",
+            "Bottleneck (max, min) widest path for the best achievable PQC/AAL floor",
+            "Walk-reachability weakest-link exposure (exact for walks, conservative for simple paths)",
         ],
     }
 
@@ -501,41 +582,38 @@ def optimize_segmentation(
             })
 
     # 2. Directed multi-source / multi-sink min-cut for optimal PEP / PQC-terminator placement
-    if untrusted_sources:
-        sources = [s for s in untrusted_sources if s in idx_of]
-    else:
-        sources = [
-            nid for nid, m in node_meta.items()
-            if m["zone"] in ("internet", "untrusted", "dmz", "iot", "wifi", "user", "ai-agent")
-            or m["role"] in ("untrusted", "external", "internet", "agent", "iot")
-        ] or [edges[0].src]
-
-    if sensitive_targets:
-        targets = [t for t in sensitive_targets if t in idx_of]
-    else:
-        targets = [
-            nid for nid, m in node_meta.items()
-            if m["zone"] in ("management", "control-plane", "crown-jewel", "regulated", "cui", "database", "core")
-            or m["role"] in ("admin", "management", "database", "crown-jewel", "idp", "hsm", "kms")
-        ] or [edges[-1].dst]
-
+    sources, targets, how = _select_endpoints(node_meta, edges, untrusted_sources, sensitive_targets)
+    overlap = sorted(set(sources) & set(targets))
     targets = [t for t in targets if t not in set(sources)]
+    if not targets:
+        raise TopologyError(
+            "no sensitive target remains after removing nodes that are also sources "
+            f"({', '.join(overlap[:20])}); a node cannot be both an untrusted source and a protected target"
+        )
     super_s, super_t = n, n + 1
     dir_caps: list[tuple[int, int, float]] = []
-    inf_cap = sum(e.sensitivity for e in edges) + 1000.0
-    for s in sources:
-        dir_caps.append((super_s, idx_of[s], inf_cap))
-    for t in targets:
-        dir_caps.append((idx_of[t], super_t, inf_cap))
     # Weight each edge by 1.0 + e.pqc_level * eps where sum(6 * eps) < 1.0:
     # guarantees exact minimum PEP cardinality for ANY graph size AND strictly prefers
     # cutting weaker PQC links first (lower pqc_level => lower cut weight).
     tie_eps = 1.0 / (max(1, len(edges)) * 10.0)
-    for e in edges:
-        weight = 1.0 + e.pqc_level * tie_eps
-        dir_caps.append((idx_of[e.src], idx_of[e.dst], weight))
+    edge_caps = [(idx_of[e.src], idx_of[e.dst], 1.0 + e.pqc_level * tie_eps) for e in edges]
+    # Super-source/sink arcs must never be the cheaper cut: capacity strictly above the total
+    # weight of all real edges (an "infinite" capacity for this instance).
+    inf_cap = sum(c for _, _, c in edge_caps) + 1.0
+    for s in sources:
+        dir_caps.append((super_s, idx_of[s], inf_cap))
+    for t in targets:
+        dir_caps.append((idx_of[t], super_t, inf_cap))
+    dir_caps.extend(edge_caps)
 
-    cut_val, s_side = _dinic_max_flow(n + 2, dir_caps, super_s, super_t, directed=True) if targets else (0.0, set())
+    adj: dict[str, list[FlowEdge]] = {}
+    for e in edges:
+        adj.setdefault(e.src, []).append(e)
+    reach: set[str] = set()
+    for src in sources:
+        reach |= set(_bfs_tree(adj, src))
+    reachable_targets = [t for t in targets if t in reach]
+    cut_val, s_side = _dinic_max_flow(n + 2, dir_caps, super_s, super_t, directed=True)
     pep_cut_edges: list[dict[str, Any]] = []
     for e in edges:
         if idx_of[e.src] in s_side and idx_of[e.dst] not in s_side:
@@ -563,7 +641,9 @@ def optimize_segmentation(
         "minimum_pep_cut_count": len(pep_cut_edges),
         "optimal_pep_placements": pep_cut_edges,
         "total_cut_weight": round(cut_val, 3),
-        "isolated": len(pep_cut_edges) == 0,
+        "endpoint_selection": how,
+        "reachable_targets": reachable_targets,
+        "isolated": not reachable_targets,
         "math_methods": [
             "Gusfield / Gomory-Hu all-pairs minimum-cut tree over sensitivity-weighted flows",
             "Max-Flow Min-Cut Theorem (Dinic) for minimum-cardinality PEP & PQC-terminator placement",

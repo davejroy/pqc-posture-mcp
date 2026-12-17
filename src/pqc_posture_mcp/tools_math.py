@@ -5,9 +5,9 @@
 Registers seven pure-Python, deterministic mathematical tools on ``pqc-posture-mcp``:
   - ``zt_analyze_topology``       Tropical (min,+) & Bottleneck semiring weakest-link PQC/AAL & attack paths
   - ``zt_optimize_segmentation``  Gomory-Hu all-pairs min-cut tree & optimal PEP / PQC-terminator placement
-  - ``zt_verify_firewall_rules``  Exact 4D interval-algebra firewall shadowing, any-any & Flow Register proof
-  - ``pqc_plan_migration``        Stochastic Mosca HNDL + monotone submodular knapsack/DAG migration planner
-  - ``pqc_drift_watch``           Anytime-valid sequential e-detector (Ville's inequality) over probe history
+  - ``zt_verify_firewall_rules``  4D interval-algebra shadowing/redundancy, exposure & Flow Register check
+  - ``pqc_plan_migration``        Stochastic Mosca HNDL + budgeted greedy/DAG planner (exact for <= 15 assets)
+  - ``pqc_drift_watch``           Page e-detector (ARL >= 1/alpha) + Ville e-process p-value over probe history
   - ``pqc_cbom_diversity``        Cryptographic hard-problem Shannon entropy & HHI concentration index
   - ``pqc_compare_posture``       6-axis product-lattice cryptographic posture comparison
 """
@@ -24,6 +24,16 @@ from pqc_mcp_common.brand import brand_metadata
 from pqc_posture_mcp import cbom, cert_strength, drift, fw_verify, migration_planner, zt_graph
 from pqc_posture_mcp.store import Store
 
+SENSITIVITY_DOC = (
+    "sensitivity: positive number or label low=1, medium=3 (moderate=3), high=6, critical=10; "
+    "port: 443, '443/tcp', '80,443' or '8000-8100'"
+)
+
+
+def _tool_error(exc: Exception) -> ToolError:
+    """Descriptive ToolError for any input-validation failure (never an opaque 'Error calling tool')."""
+    return ToolError(f"{type(exc).__name__}: {exc}" if not isinstance(exc, ValueError) else str(exc))
+
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 
 
@@ -31,10 +41,10 @@ def register(mcp: FastMCP, db: Store) -> None:
 
     @mcp.tool(annotations={**RO, "title": "Analyze Zero-Trust & PQC topology (semiring)"}, tags={"zero-trust", "math", "graph"})
     def zt_analyze_topology(
-        flows: Annotated[list[dict[str, Any]], Field(max_length=5000, description="Directed network flows: [{src, dst, pqc_grade, aal, sensitivity, protocol, port, compromise_prob?}]")],
+        flows: Annotated[list[dict[str, Any]], Field(max_length=5000, description="Directed network flows: [{src, dst, pqc_grade, aal, sensitivity, protocol, port, compromise_prob?}]; " + SENSITIVITY_DOC)],
         nodes: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional node metadata: [{id, zone, role, target_aal, target_pqc}]")] = None,
-        untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Optional untrusted source node IDs to trace paths from")] = None,
-        sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Optional crown-jewel or management target node IDs")] = None,
+        untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Optional untrusted source node IDs (case-sensitive; unknown or empty list is an error; omit to auto-detect)")] = None,
+        sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Optional crown-jewel or management target node IDs (case-sensitive; unknown or empty list is an error; omit to auto-detect)")] = None,
     ) -> dict[str, Any]:
         """Compute weakest-link PQC grades, SP 800-63B-4 AAL ceilings, and lateral attack paths.
 
@@ -42,8 +52,10 @@ def register(mcp: FastMCP, db: Store) -> None:
         across a network flow graph. Use zt_optimize_segmentation to compute where to place PEPs
         or PQC terminators, or zt_verify_firewall_rules to verify ordered ACL rules.
 
-        Deterministic and read-only; raises ToolError on malformed graphs. Returns bottleneck PQC
-        and AAL matrices, control-plane violations, highest-probability lateral paths, and fixes.
+        Deterministic and read-only; raises ToolError on malformed graphs, unknown node IDs, or
+        non-finite numbers. Weakest-link grades use walk semantics (conservative). Returns best-path
+        and weakest-link PQC/AAL, control-plane violations (capped list + total count), and the
+        highest-probability lateral paths.
         """
         try:
             return zt_graph.analyze_topology(
@@ -52,24 +64,25 @@ def register(mcp: FastMCP, db: Store) -> None:
                 untrusted_sources=untrusted_sources,
                 sensitive_targets=sensitive_targets,
             )
-        except zt_graph.TopologyError as exc:
-            raise ToolError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
 
     @mcp.tool(annotations={**RO, "title": "Optimize Zero-Trust micro-segmentation & PEP placement"}, tags={"zero-trust", "math", "graph"})
     def zt_optimize_segmentation(
-        flows: Annotated[list[dict[str, Any]], Field(max_length=5000, description="Directed network flows: [{src, dst, pqc_grade, aal, sensitivity, protocol, port}]")],
+        flows: Annotated[list[dict[str, Any]], Field(max_length=5000, description="Directed network flows: [{src, dst, pqc_grade, aal, sensitivity, protocol, port}]; " + SENSITIVITY_DOC)],
         nodes: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional node metadata: [{id, zone, role}]")] = None,
         untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Untrusted or user-zone source node IDs")] = None,
         sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=100, description="Sensitive or management destination node IDs")] = None,
     ) -> dict[str, Any]:
-        """Solve optimal Zero-Trust segmentation cuts and minimum-cardinality PEP / PQC placement.
+        """Compute Gomory-Hu segmentation cuts and minimum-cardinality PEP / PQC-terminator placement.
 
         Use this when deciding where to insert Policy Enforcement Points or PQC terminators
         (OMB M-26-15 ZTPQ-NW-2) to shrink blast radius. Use zt_analyze_topology to inspect attack
         paths and AAL/PQC weakest links, or zt_verify_firewall_rules to audit packet-filter rules.
 
-        Deterministic and read-only; raises ToolError on invalid flows. Returns Gomory-Hu min-cut
-        tree edges, blast-radius partitions, and the optimal PEP/PQC-terminator placement cut set.
+        Deterministic and read-only; raises ToolError on invalid flows or unknown node IDs. Returns
+        Gomory-Hu min-cut tree edges, the minimum-cardinality PEP/PQC-terminator cut set, and
+        ``isolated`` (true only when no target is reachable from any source).
         """
         try:
             return zt_graph.optimize_segmentation(
@@ -78,31 +91,37 @@ def register(mcp: FastMCP, db: Store) -> None:
                 untrusted_sources=untrusted_sources,
                 sensitive_targets=sensitive_targets,
             )
-        except zt_graph.TopologyError as exc:
-            raise ToolError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Formally verify firewall rules (4D interval algebra)"}, tags={"zero-trust", "math", "firewall"})
+    @mcp.tool(annotations={**RO, "title": "Verify firewall rules (4D interval algebra)"}, tags={"zero-trust", "math", "firewall"})
     def zt_verify_firewall_rules(
-        rules: Annotated[list[dict[str, Any]], Field(max_length=500, description="Ordered firewall rules: [{id, action: 'allow'|'deny', src, dst, proto, port}]")],
-        authorized_flows: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional Flow Register entries [{src, dst, proto, port}] to check for unauthorized drift")] = None,
+        rules: Annotated[list[dict[str, Any]], Field(max_length=500, description="Ordered first-match firewall rules: [{id, action: 'allow'|'deny', src, dst, proto, port}]; src/dst 'any' = IPv4 and IPv6; proto = name, number 0-255 or 'any'; port = 443, '1000-2000', '80,443' or 'any' (ignored for portless protocols)")],
+        authorized_flows: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional Flow Register entries [{src, dst, proto, port}] (proto defaults to tcp); when given, allowed traffic outside the register is reported as unauthorized exposure")] = None,
+        admin_ports: Annotated[list[Annotated[int, Field(ge=0, le=65535)]] | None, Field(max_length=100, description="Optional management/admin-plane ports to flag when reachable from a broad source (default 22, 3389, 5900, 8006, 8443, 9090, 2375, 2376, 6443, 10250)")] = None,
+        mgmt_hosts: Annotated[list[Annotated[str, Field(max_length=64)]] | None, Field(max_length=100, description="Optional management host CIDRs; 443 to these is also treated as admin-plane")] = None,
     ) -> dict[str, Any]:
-        """Formally verify ordered firewall policies for shadowing, leaks, and default-deny compliance.
+        """Verify ordered firewall policies for shadowing, redundancy, exposure and default deny.
 
-        Use this to audit packet-filter rule lists via exact 4D (src/dst/proto/port) interval
-        subtraction (NIST SP 800-53 SC-7(5)). Use zt_analyze_topology or zt_optimize_segmentation
-        for multi-hop graph path and PEP placement analysis.
+        Use this to audit packet-filter rule lists via 4D (src/dst/IP-protocol/port) box
+        subtraction under first-match semantics (NIST SP 800-53 SC-7(5), AC-4). Use
+        zt_analyze_topology or zt_optimize_segmentation for multi-hop graph analysis.
 
-        Deterministic and read-only; raises ToolError on invalid CIDRs/ports. Returns shadowed and
-        contradictory dead rules, any-any exposures, default-deny verdict, and Flow Register drift.
+        Deterministic and read-only; raises ToolError on invalid CIDRs/ports/protocols or duplicate
+        rule IDs. Returns shadowed/contradictory and redundant rules, any-any / broad / admin-plane
+        exposures, default-deny verdict, Flow Register verdicts and unauthorized exposure.
+        ``proof_exact`` is false (with a finding) if the work budget was reached.
         """
         try:
-            return fw_verify.verify_firewall_rules(rules, authorized_flows=authorized_flows)
-        except fw_verify.FirewallVerifyError as exc:
-            raise ToolError(str(exc)) from exc
+            return fw_verify.verify_firewall_rules(
+                rules, authorized_flows=authorized_flows, admin_ports=admin_ports, mgmt_hosts=mgmt_hosts
+            )
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
 
-    @mcp.tool(annotations={**RO, "title": "Plan optimal PQC migration (Mosca + submodular)"}, tags={"pqc", "math", "planning"})
+    @mcp.tool(annotations={**RO, "title": "Plan budgeted PQC migration (Mosca + greedy/exact)"}, tags={"pqc", "math", "planning"})
     def pqc_plan_migration(
-        assets: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional asset list [{id, grade, effort_hours, migration_years, shelf_life_years, impact, covers?, depends_on?, blocked?}]; omit to plan from stored CBOM assets")] = None,
+        assets: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="Optional asset list [{id (unique), grade, effort_hours, migration_years, shelf_life_years, impact|value, covers?, depends_on? (existing ids), blocked?}]; omit to plan from stored CBOM assets")] = None,
         budget_hours: Annotated[float | None, Field(ge=0.5, le=100000.0, description="Optional engineering effort budget in hours; omit to schedule all eligible assets")] = None,
         deadline_year: Annotated[int, Field(ge=2026, le=2040, description="Target CNSA 2.0 / EO 14412 compliance deadline year (2026-2040, default 2030)")] = 2030,
     ) -> dict[str, Any]:
@@ -112,9 +131,11 @@ def register(mcp: FastMCP, db: Store) -> None:
         against CNSA 2.0 / EO 14412 deadlines. Use pqc_gap_report for per-endpoint config fixes or
         pqc_compare_posture to compare two candidate target states.
 
-        Deterministic closed-form Weibull Mosca (X+Y>Z) and submodular DAG scheduling (repeatable,
-        matching idempotentHint=true). Raises ToolError if assets is omitted and the CBOM store is
-        empty. Returns ordered schedule, deferred/blocked assets, hours used, and HNDL risk retired.
+        Deterministic Weibull Mosca (X+Y>Z) risk plus a cost-benefit greedy over dependency closures
+        (heuristic; no approximation guarantee with precedence constraints). With <= 15 eligible
+        assets every precedence-closed subset is enumerated and the plan is optimal. Raises ToolError
+        on duplicate ids, unknown depends_on, cycles, non-finite or out-of-range numbers, or an empty
+        CBOM store. Returns ordered schedule, deferred/blocked assets, hours used, HNDL risk retired.
         """
         if assets is None:
             stored = db.list_assets()
@@ -137,21 +158,21 @@ def register(mcp: FastMCP, db: Store) -> None:
                 budget_hours=budget_hours,
                 deadline_year=deadline_year,
             )
-        except migration_planner.PlannerError as exc:
-            raise ToolError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
 
     @mcp.tool(annotations={**RO, "title": "Continuous cryptographic drift e-detector"}, tags={"pqc", "math", "monitoring"})
     def pqc_drift_watch(
         target: Annotated[str | None, Field(max_length=260, description="Optional 'host:port' filter; omit to evaluate every target in stored probe history")] = None,
         min_grade: Annotated[str, Field(max_length=10, description="Minimum compliant grade threshold (S, H1024, H768, HX, CPSK, or C; default 'H768')")] = "H768",
-        alpha: Annotated[float, Field(ge=1e-6, le=0.25, description="Anytime-valid false-alarm bound guaranteeing ARL >= 1/alpha (default 0.01)")] = 0.01,
+        alpha: Annotated[float, Field(ge=1e-6, le=0.25, description="Detector threshold 1/alpha: average run length to false alarm ARL >= 1/alpha under the null (anytime-valid); NOT a per-run false-alarm probability (default 0.01)")] = 0.01,
         p0: Annotated[float, Field(ge=0.001, le=0.5, description="Null-hypothesis baseline transient flake rate (default 0.02)")] = 0.02,
-        observations: Annotated[list[dict[str, Any]] | None, Field(max_length=1000, description="Optional explicit chronological observations [{grade, at?}] to evaluate instead of stored probe history")] = None,
+        observations: Annotated[list[dict[str, Any]] | None, Field(max_length=1000, description="Optional explicit chronological observations [{grade, at? | timestamp?}] to evaluate instead of stored probe history; FAIL/missing grades count as probe errors, not downgrades")] = None,
     ) -> dict[str, Any]:
         """Detect silent PQC posture drift and VIP downgrades across probe history streams.
 
-        Use this for statistically sound continuous drift alerting (anytime-valid sequential
-        e-detector with Ville's inequality false-alarm control). Use pqc_probe_history to view raw
+        Use this for continuous drift alerting: a Page e-detector whose alarm threshold 1/alpha
+        guarantees ARL >= 1/alpha under the null, plus a Ville anytime-valid p-value. Use pqc_probe_history to view raw
         past probes or pqc_compare_posture to compare two single snapshots.
 
         Read-only; raises ToolError on invalid min_grade or parameter ranges. Returns per-target
@@ -162,8 +183,8 @@ def register(mcp: FastMCP, db: Store) -> None:
                 return drift.evaluate_drift_stream(observations, min_grade=min_grade, p0=p0, alpha=alpha)
             hist = db.history(limit=500, target=target)
             return drift.evaluate_history_by_target(hist, min_grade=min_grade, p0=p0, alpha=alpha)
-        except ValueError as exc:
-            raise ToolError(str(exc)) from exc
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
 
     @mcp.tool(annotations={**RO, "title": "CBOM cryptographic assumption diversity"}, tags={"cbom", "math"})
     def pqc_cbom_diversity() -> dict[str, Any]:
@@ -174,7 +195,8 @@ def register(mcp: FastMCP, db: Store) -> None:
         pqc_cbom_list to inspect individual assets or pqc_cbom_export to emit CycloneDX 1.6 JSON.
 
         Read-only; returns Shannon entropy, effective algorithm families (e^H), Herfindahl-Hirschman
-        Index (HHI), family breakdown counts, and monoculture risk assessment.
+        Index (HHI; monoculture warning at PQ HHI >= 0.85), family breakdown counts, and any
+        unclassified algorithm names.
         """
         return cbom.assumption_diversity(db.list_assets())
 
