@@ -26,7 +26,8 @@ def test_secret_scan_still_detects(text):
 @pytest.mark.parametrize("text", ["secret=<redacted>", "api_key=${API_KEY}", "token: ***",
                                   "secret = pass:insta # can be used for both client and server side",
                                   "secret = $insta::secret # pass:insta", "password = env:DB_PASSWORD",
-                                  "secret = file:/run/secrets/cmp_secret", "passwd = stdin"])
+                                  "secret = file:/run/secrets/cmp_secret", "passwd = stdin",
+                                  "secret = pass:insta\r\n", "[insta]\r\nsecret = pass:insta\r\nrecipient = x\r\n"])
 def test_secret_scan_ignores_placeholders(text):
     assert not contains_secret(text)
 
