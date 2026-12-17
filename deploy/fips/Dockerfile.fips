@@ -58,7 +58,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 RUN mkdir -p /data && chown 1001:0 /data && chmod 0750 /data
 COPY --from=build /wheels /wheels
 RUN python3 -m pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /wheels/requirements.txt \
- && python3 -m pip install --no-cache-dir --no-deps /wheels/pqc_posture_mcp-*.whl \
+ && python3 -m pip install --no-cache-dir --only-binary :all: --no-deps /wheels/pqc_posture_mcp-*.whl \
  && python3 -m pip check \
  && rm -rf /wheels \
  && (command -v ssh >/dev/null || echo "note: no ssh client in this base; SSH KEX stays advertised_unverified") \

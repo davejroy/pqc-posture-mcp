@@ -41,7 +41,7 @@ RUN apt-get update \
  && mkdir -p /data && chown 10001:10001 /data
 COPY --from=build /wheels /wheels
 RUN python -m pip install --require-hashes --no-deps -r /wheels/requirements.txt \
- && python -m pip install --no-deps /wheels/pqc_posture_mcp-*.whl \
+ && python -m pip install --only-binary :all: --no-deps /wheels/pqc_posture_mcp-*.whl \
  && python -m pip check \
  && rm -rf /wheels
 USER 10001:10001
