@@ -137,6 +137,13 @@ def lint_postgres(text: str, role: str, profile: str) -> tuple[str, list[Finding
     return grade, f
 
 
+_OPENSSH10_DEFAULT_KEX = [
+    "mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com",
+    "curve25519-sha256", "curve25519-sha256@libssh.org",
+    "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+]
+
+
 def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     from pqc_posture_mcp.ssh_probe import grade_kex
     f: list[Finding] = []
@@ -144,6 +151,21 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         m = re.search(rf"(?im)^\s*{key}\s+(\S+)", text)
         return [x for x in m.group(1).split(",") if x] if m else None
     kex = lst("KexAlgorithms")
+    if kex and kex[0][:1] in "+-^":
+        # +, - and ^ change the built-in default instead of replacing it. Resolve them against the
+        # OpenSSH 10.x default, the same assumption the unset case makes, so a line that only adds
+        # or removes a classical name keeps the ML-KEM hybrid the server still offers.
+        from fnmatch import fnmatchcase
+        op, names = kex[0][0], [kex[0][1:], *kex[1:]]
+        names = [n for n in names if n]
+        if op == "+":
+            kex = _OPENSSH10_DEFAULT_KEX + [n for n in names if n not in _OPENSSH10_DEFAULT_KEX]
+        elif op == "^":
+            kex = names + [k for k in _OPENSSH10_DEFAULT_KEX if k not in names]
+        else:
+            kex = [k for k in _OPENSSH10_DEFAULT_KEX if not any(fnmatchcase(k, n) for n in names)]
+        f.append(Finding("SSH-01", "medium", f"KexAlgorithms uses '{op}' to change the OpenSSH default: graded against the 10.x default, older OpenSSH differs",
+                         "KexAlgorithms mlkem768x25519-sha256"))
     if kex is None:
         f.append(Finding("SSH-01", "medium", "KexAlgorithms not set: the OpenSSH default applies (10.x: mlkem768x25519 first, classical fallbacks allowed)",
                          "KexAlgorithms mlkem768x25519-sha256"))
