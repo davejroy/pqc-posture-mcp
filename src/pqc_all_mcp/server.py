@@ -18,7 +18,7 @@ from fastmcp import FastMCP
 from fastmcp.server.auth import AuthProvider
 
 from pqc_all_mcp import __version__
-from pqc_mcp_common.runner import serve
+from pqc_mcp_common.runner import add_standard_middleware, mount_child, serve
 from pqc_posture_mcp import standards
 from pqc_mcp_common import governance
 from pqc_posture_mcp.server import create_server as create_posture
@@ -46,9 +46,12 @@ Never ask for secrets. Bottom line last.
 def create_server(auth: AuthProvider | None = None) -> FastMCP:
     mcp = FastMCP("pqc-all-mcp", instructions=INSTRUCTIONS, version=__version__, auth=auth,
                  mask_error_details=True)
+    # One audit chain, rate limiter and output guard for the whole server: the children's own
+    # stacks are stripped when they are mounted.
+    add_standard_middleware(mcp, include_tool_surface=False)
     governance.add_tool_surface_resource(mcp)  # covers all mounted tools without child duplicates
-    mcp.mount(create_posture(auth, include_tool_surface=False))
-    mcp.mount(create_skills(auth, include_tool_surface=False))
+    mount_child(mcp, create_posture(auth, include_tool_surface=False))
+    mount_child(mcp, create_skills(auth, include_tool_surface=False))
     return mcp
 
 

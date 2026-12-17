@@ -80,7 +80,13 @@ def _headers_all(scope: dict, name: bytes) -> list[bytes]:
 
 
 def _peer_ip(scope: dict) -> str:
-    """Peer from the ASGI scope. Never reads X-Forwarded-For directly."""
+    """Client IP from the ASGI scope. Never reads X-Forwarded-For directly.
+
+    uvicorn rewrites ``scope["client"]`` from X-Forwarded-For only when the direct peer is listed in
+    MCP_FORWARDED_ALLOW_IPS (default 127.0.0.1). Behind a reverse proxy on another address, set that
+    variable to the proxy's IP or CIDR; otherwise every client shares the proxy's IP here, and one
+    client's auth failures throttle all of them.
+    """
     client = scope.get("client")
     if client and client[0]:
         return str(client[0])
@@ -213,12 +219,28 @@ class _SprayEDetector:
         return self._wealth.get(peer, 1.0) >= self.threshold
 
 
+def _bearer(scope: dict) -> str | None:
+    auths = _headers_all(scope, b"authorization")
+    if len(auths) != 1:
+        return None
+    raw = auths[0].decode("latin1", "replace").strip()
+    scheme, _, token = raw.partition(" ")
+    if scheme.lower() != "bearer" or not token.strip():
+        return None
+    return token.strip()
+
+
 class HttpGuardMiddleware:
     """Reject token query params (401), O(1) GCRA throttle 401/403, never log secrets.
 
     Per-token GCRA buckets stop one bad token from locking out others behind a proxy.
     A higher per-peer GCRA cap + Count-Min Sketch + e-detector stops rotating-token
-    sprays; tokens that recently succeeded (HTTP 200) are exempt from the peer cap.
+    sprays. The peer cap never blocks a good client: a token that has verified before
+    (remembered for ``ok_ttl_s``, default 24 h) is exempt, and when the server's
+    ``token_verifier`` is supplied a token presented by a capped peer is checked
+    directly (one SHA-512 and constant-time compares) and let through if valid. So a
+    burst of bad tokens from one client behind a shared proxy throttles the bad
+    tokens and unauthenticated callers, not every client of that proxy.
     """
 
     def __init__(
@@ -229,8 +251,12 @@ class HttpGuardMiddleware:
         fail_window_s: float = 60.0,
         max_fail_keys: int = MAX_FAIL_KEYS,
         peer_fail_limit: int = 80,
+        token_verifier=None,
+        ok_ttl_s: float = 86_400.0,
     ) -> None:
         self.app = app
+        self.token_verifier = token_verifier if callable(getattr(token_verifier, "verify_token", None)) else None
+        self.ok_ttl_s = float(ok_ttl_s)
         self.fail_limit = fail_limit
         self.fail_window_s = fail_window_s
         self.max_fail_keys = max_fail_keys
@@ -253,10 +279,27 @@ class HttpGuardMiddleware:
         ts = self._ok_tokens.get(key)
         if ts is None:
             return False
-        if now - ts > self.fail_window_s:
+        if now - ts > max(self.ok_ttl_s, self.fail_window_s):
             self._ok_tokens.pop(key, None)
             return False
         return True
+
+    def _remember_ok(self, key: str, now: float) -> None:
+        self._ok_tokens[key] = now
+        self._ok_tokens.move_to_end(key)
+        while len(self._ok_tokens) > self.max_fail_keys:
+            self._ok_tokens.popitem(last=False)
+
+    async def _verifies(self, scope: dict) -> bool:
+        if self.token_verifier is None:
+            return False
+        token = _bearer(scope)
+        if token is None:
+            return False
+        try:
+            return await self.token_verifier.verify_token(token) is not None
+        except Exception:  # noqa: BLE001 - a verifier error is a "no", never a crash
+            return False
 
     async def __call__(self, scope, receive, send):
         if scope.get("type") != "http":
@@ -272,9 +315,12 @@ class HttpGuardMiddleware:
         if self._over_limit(key):
             await _send_status(send, 429, b'{"error":"too_many_auth_failures"}')
             return
-        if not self._recent_ok(key) and self._peer_over_limit(peer):
-            await _send_status(send, 429, b'{"error":"too_many_auth_failures"}')
-            return
+        if self._peer_over_limit(peer) and not self._recent_ok(key):
+            if key.startswith("tok:") and await self._verifies(scope):
+                self._remember_ok(key, time.monotonic())
+            else:
+                await _send_status(send, 429, b'{"error":"too_many_auth_failures"}')
+                return
         status = {"code": 200}
 
         async def inner(message):
@@ -304,11 +350,11 @@ class HttpGuardMiddleware:
                 log.warning("anytime-valid e-detector flagged auth spray from %s (wealth=%.1f)", peer, w)
         elif 200 <= status["code"] < 300:
             self._edetector.update(peer, failed=False)
-            if key.startswith("tok:"):
-                self._ok_tokens[key] = now
-                self._ok_tokens.move_to_end(key)
-                while len(self._ok_tokens) > self.max_fail_keys:
-                    self._ok_tokens.popitem(last=False)
+            # A 2xx alone does not prove the token is good: unauthenticated routes such as /healthz
+            # answer 200 to any header. With a verifier, remember only tokens that verify.
+            if key.startswith("tok:") and (self.token_verifier is None or self._recent_ok(key)
+                                           or await self._verifies(scope)):
+                self._remember_ok(key, now)
 
 
 async def _send_status(send, code: int, body: bytes) -> None:

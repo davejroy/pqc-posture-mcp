@@ -5,6 +5,10 @@
 Pure parsing: nothing is executed or fetched. Inputs should have secret values
 redacted (replace keys with <redacted>). If secrets are detected they are never
 echoed back; the result only says that they were present.
+
+Line-start patterns use ``[ \\t]*``, never ``\\s*``: under MULTILINE the whitespace
+class also matches newlines, which made a search quadratic in the number of blank
+lines (32,000 newlines blocked the event loop for ~17 s). See pqc_mcp_common.secrets.
 """
 
 from __future__ import annotations
@@ -80,7 +84,7 @@ def lint_openssl(text: str, role: str, profile: str) -> tuple[str, list[Finding]
     raw = m.group(1) if m else text.strip()
     groups = re.split(r"[:/,\s]+", raw)
     grade = _tls_groups(groups, role, profile, "openssl Groups", f)
-    mp = re.search(r"(?im)^\s*MinProtocol\s*=\s*(\S+)", text)
+    mp = re.search(r"(?im)^[ \t]*MinProtocol[ \t]*=[ \t]*(\S+)", text)
     if not mp or mp.group(1).lower() not in ("tlsv1.3",):
         f.append(Finding("TLS-ALL-02", "high" if profile == "S" else "medium",
                          "MinProtocol is not TLSv1.3", "Set MinProtocol = TLSv1.3 in [system_default_sect]"))
@@ -121,7 +125,7 @@ def lint_traefik(text: str, role: str, profile: str) -> tuple[str, list[Finding]
 def lint_postgres(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
     def val(key: str) -> str | None:
-        m = re.search(rf"(?im)^\s*{key}\s*=\s*'?([^'#\n]+)'?", text)
+        m = re.search(rf"(?im)^[ \t]*{key}[ \t]*=[ \t]*'?([^'#\n]+)'?", text)
         return m.group(1).strip() if m else None
     if (val("ssl") or "off").lower() not in ("on", "true", "1"):
         f.append(Finding("PG-01", "high", "ssl is not on", "ssl = on"))
@@ -141,7 +145,7 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     from pqc_posture_mcp.ssh_probe import grade_kex
     f: list[Finding] = []
     def lst(key: str) -> list[str] | None:
-        m = re.search(rf"(?im)^\s*{key}\s+(\S+)", text)
+        m = re.search(rf"(?im)^[ \t]*{key}[ \t]+(\S+)", text)
         return [x for x in m.group(1).split(",") if x] if m else None
     kex = lst("KexAlgorithms")
     if kex is None:
@@ -197,27 +201,27 @@ def lint_swanctl(text: str, role: str, profile: str) -> tuple[str, list[Finding]
                 f.append(Finding("IPSEC-05", "low", f"{key}: '{prop}' first exchange is not ECP-384 (CNSA 2.0 IPsec profile shape)", "Use ecp384 as the first key exchange"))
             if weak:
                 f.append(Finding("IPSEC-06", "high", f"{key}: weak or non-CNSA transforms {weak}", "Remove them"))
-    if not re.search(r"(?im)^\s*ppk_required\s*=\s*yes", text):
+    if not re.search(r"(?im)^[ \t]*ppk_required[ \t]*=[ \t]*yes", text):
         f.append(Finding("IPSEC-07", "high" if profile == "S" else "low", "ppk_required = yes is missing (RFC 8784 PPK, second hard problem)", "Add ppk_id and ppk_required = yes"))
-    if re.search(r"(?im)^\s*version\s*=\s*1\b", text):
+    if re.search(r"(?im)^[ \t]*version[ \t]*=[ \t]*1\b", text):
         f.append(Finding("IPSEC-08", "high", "IKEv1 configured", "version = 2"))
-    if not re.search(r"(?im)^\s*fragmentation\s*=\s*(yes|force)", text):
+    if not re.search(r"(?im)^[ \t]*fragmentation[ \t]*=[ \t]*(yes|force)", text):
         f.append(Finding("IPSEC-09", "medium", "IKE fragmentation not enabled (ML-KEM-1024 payloads are large)", "fragmentation = yes"))
-    if re.search(r"(?im)^\s*auth\s*=\s*psk\b", text):
+    if re.search(r"(?im)^[ \t]*auth[ \t]*=[ \t]*psk\b", text):
         f.append(Finding("IPSEC-10", "info", "PSK authentication: symmetric and quantum-resistant, but not the CNSA 2.0 IPsec profile shape", "Prefer ECDSA P-384 certs now, ML-DSA-87 later (E-13)"))
     return _best(grades), f
 
 
 def lint_wireguard(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
-    peers = re.split(r"(?im)^\s*\[Peer\]\s*$", text)[1:]
+    peers = re.split(r"(?im)^[ \t]*\[Peer\][ \t\r]*$", text)[1:]
     if not peers:
         return "FAIL", [Finding("WG-00", "high", "no [Peer] sections found", "Paste the full config with keys redacted")]
-    missing = [i + 1 for i, p in enumerate(peers) if not re.search(r"(?im)^\s*PresharedKey\s*=", p)]
+    missing = [i + 1 for i, p in enumerate(peers) if not re.search(r"(?im)^[ \t]*PresharedKey[ \t]*=", p)]
     if missing:
         f.append(Finding("WG-01", "high", f"peer(s) {missing} have no PresharedKey: classical-only key exchange (HNDL)", "wg genpsk per peer; store it in your secrets manager; add PresharedKey on both ends"))
     for i, p in enumerate(peers, 1):
-        if re.search(r"(?im)^\s*Endpoint\s*=", p) and re.search(r"(?im)^\s*AllowedIPs\s*=.*0\.0\.0\.0/0", p) and role == "site":
+        if re.search(r"(?im)^[ \t]*Endpoint[ \t]*=", p) and re.search(r"(?im)^[ \t]*AllowedIPs[ \t]*=.*0\.0\.0\.0/0", p) and role == "site":
             f.append(Finding("WG-02", "high", f"peer {i}: 0.0.0.0/0 on a site-to-site link", "Restrict AllowedIPs"))
     if profile == "S":
         f.append(Finding("WG-03", "info", "WireGuard is fixed to Curve25519/ChaCha20/BLAKE2s and cannot meet CNSA 2.0",
