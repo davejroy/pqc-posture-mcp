@@ -35,7 +35,7 @@ from starlette.responses import JSONResponse
 
 from pqc_mcp_common import governance
 from pqc_mcp_common.brand import brand_metadata
-from pqc_mcp_common.runner import add_standard_middleware, serve
+from pqc_mcp_common.runner import add_standard_middleware, mount_child, serve
 from pqc_posture_mcp import (
     cbom,
     cert_strength,
@@ -1047,7 +1047,8 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             return handlers["pqc_compare_posture"](previous_grade=previous_grade, current_grade=current_grade)
 
     # Mount the 4 unified read-only assessment skills tools without unannotated compat wrappers.
-    mcp.mount(create_skills(auth, include_tool_surface=False, include_compat_transforms=False, surface=surface))
+    # The child's own standard middleware is stripped: this server's stack already covers it.
+    mount_child(mcp, create_skills(auth, include_tool_surface=False, include_compat_transforms=False, surface=surface))
     return mcp
 
 

@@ -11,6 +11,7 @@ Mapped to the OWASP Top 10 for LLM Applications 2025 (genai.owasp.org/llm-top-10
 - OutputGuardMiddleware    LLM01 Prompt Injection (indirect), LLM05 Improper Output Handling, LLM02 Sensitive
                            Information Disclosure: strips control, bidi and zero-width characters from every string
                            a tool returns, caps each string, and redacts private-key blocks and common token shapes.
+                           Resources and prompts get the same scrub (without the per-string cap).
                            Text that came from a scanned target (certificate subjects, banners, vendor IDs, code
                            lines) is data; this keeps it from carrying hidden instructions or terminal escapes.
 - tool_surface_digest      LLM03 Supply Chain: SHA-512 over every tool's name, description, schemas and annotations.
@@ -22,11 +23,13 @@ Environment (all optional):
     MCP_AUDIT_TARGETS       1 to log short target fields (host, port, url ...) in the audit line
     MCP_MAX_ARGS            default 65536 bytes of JSON arguments per call
     MCP_MAX_STRING          default 20000 characters per returned string
+    MCP_TOOL_TIMEOUT_S      default 300 seconds of wall-clock time per tool call; 0 disables
     MCP_TOOL_SURFACE_SHA512 expected digest; mismatch stops the server at startup
 """
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import json
 import os
@@ -43,8 +46,15 @@ from mcp.types import TextContent
 from pqc_mcp_common.audit import TARGET_KEYS, AuditMiddleware, audit_log  # noqa: F401  (re-exported)
 
 _CONTROL = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]")
-# Bidi overrides and isolates, zero-width characters, BOM, and the Unicode tag block (invisible "ASCII smuggling").
-_INVISIBLE = re.compile("[\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u2069\ufeff]|[\U000e0000-\U000e007f]")
+# Bidi overrides, marks and isolates, zero-width characters, BOM, the Unicode tag block (invisible "ASCII
+# smuggling"), variation selectors (FE00-FE0F and the supplement E0100-E01EF, usable as a covert byte channel),
+# soft hyphen, combining grapheme joiner, Mongolian vowel separator and the Hangul filler characters.
+_INVISIBLE = re.compile(
+    "[\u00ad\u034f\u061c\u115f\u1160\u180e\u200b-\u200f\u202a-\u202e\u2060-\u2064\u2066-\u206f"
+    "\u3164\ufe00-\ufe0f\ufeff\uffa0]|[\U000e0000-\U000e007f]|[\U000e0100-\U000e01ef]"
+)
+# LINE SEPARATOR and PARAGRAPH SEPARATOR break lines in some renderers and terminals but not in others.
+_LINE_SEP = re.compile("[\u2028\u2029]")
 _SECRETS = (
     ("private-key", re.compile(r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----.*?(-----END [A-Z0-9 ]*PRIVATE KEY-----|$)", re.S)),
     ("aws-access-key", re.compile(r"\b(?:AKIA|ASIA)[0-9A-Z]{16}\b")),
@@ -52,7 +62,14 @@ _SECRETS = (
     ("slack-token", re.compile(r"\bxox[abprs]-[A-Za-z0-9-]{10,}\b")),
     ("jwt", re.compile(r"\beyJ[A-Za-z0-9_-]{8,}\.eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}\b")),
     ("bearer", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/-]{20,}=*")),
+    # OpenAI (sk-, sk-proj-), Anthropic (sk-ant-), and similar "sk-" API keys.
+    ("sk-api-key", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}")),
+    ("google-api-key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("gitlab-token", re.compile(r"\bglpat-[0-9A-Za-z_-]{20,}")),
 )
+
+
+_NO_TRUNCATE = 1 << 62
 
 
 def _env_int(name: str, default: int) -> int:
@@ -70,6 +87,9 @@ def clean_text(s: str, max_len: int, counts: dict[str, int]) -> str:
     t = _INVISIBLE.sub("", out)
     if t != out:
         counts["invisible_chars"] = counts.get("invisible_chars", 0) + 1
+    t, n = _LINE_SEP.subn("\n", t)
+    if n:
+        counts["line_separators"] = counts.get("line_separators", 0) + 1
     for name, rx in _SECRETS:
         t, n = rx.subn(f"[redacted {name}]", t)
         if n:
@@ -115,6 +135,33 @@ class ArgumentLimitMiddleware(Middleware):
         return await call_next(context)
 
 
+class ToolTimeoutMiddleware(Middleware):
+    """LLM10 Unbounded Consumption: wall-clock budget per tool call (MCP_TOOL_TIMEOUT_S, 0 disables).
+
+    The call is abandoned and the client gets an error when the budget runs out. This frees the
+    caller and the event loop only for handlers that await or run in a worker thread (FastMCP runs
+    plain sync tools in a thread pool); a thread that is still busy cannot be killed and finishes in
+    the background. CPU-heavy pure-Python code that holds the event loop cannot be pre-empted at all,
+    so handlers must also bound their own input sizes.
+    """
+
+    def __init__(self, timeout_s: float | None = None) -> None:
+        if timeout_s is None:
+            try:
+                timeout_s = float(os.environ.get("MCP_TOOL_TIMEOUT_S", "300"))
+            except ValueError:
+                timeout_s = 300.0
+        self.timeout_s = timeout_s if timeout_s > 0 else None
+
+    async def on_call_tool(self, context, call_next):
+        if self.timeout_s is None:
+            return await call_next(context)
+        try:
+            return await asyncio.wait_for(call_next(context), timeout=self.timeout_s)
+        except TimeoutError as exc:
+            raise ToolError(f"tool exceeded its {self.timeout_s:g} s time budget (MCP_TOOL_TIMEOUT_S)") from exc
+
+
 class OutputGuardMiddleware(Middleware):
     def __init__(self, max_string: int | None = None) -> None:
         self.max_string = max_string or _env_int("MCP_MAX_STRING", 20000)
@@ -136,6 +183,50 @@ class OutputGuardMiddleware(Middleware):
         meta = dict(result.meta or {})
         meta["guard"] = counts
         return ToolResult(content=content, structured_content=structured, meta=meta, is_error=result.is_error)
+
+    async def on_read_resource(self, context, call_next):
+        """Resources (docs, templates, skill files) get the same invisible-character and secret scrub.
+
+        Strings are not truncated here: a resource is a whole document and the response cap applies.
+        """
+        result = await call_next(context)
+        contents = getattr(result, "contents", None)
+        if not contents:
+            return result
+        counts: dict[str, int] = {}
+        changed = []
+        for item in contents:
+            text = getattr(item, "content", None)
+            if isinstance(text, str):
+                cleaned = clean_text(text, _NO_TRUNCATE, counts)
+                if cleaned != text:
+                    item = item.model_copy(update={"content": cleaned})
+            changed.append(item)
+        if not counts:
+            return result
+        meta = dict(getattr(result, "meta", None) or {})
+        meta["guard"] = counts
+        return result.model_copy(update={"contents": changed, "meta": meta})
+
+    async def on_get_prompt(self, context, call_next):
+        result = await call_next(context)
+        messages = getattr(result, "messages", None)
+        if not messages:
+            return result
+        counts: dict[str, int] = {}
+        changed = []
+        for msg in messages:
+            block = getattr(msg, "content", None)
+            if isinstance(block, TextContent):
+                cleaned = clean_text(block.text, _NO_TRUNCATE, counts)
+                if cleaned != block.text:
+                    msg = msg.model_copy(update={"content": block.model_copy(update={"text": cleaned})})
+            changed.append(msg)
+        if not counts:
+            return result
+        meta = dict(getattr(result, "meta", None) or {})
+        meta["guard"] = counts
+        return result.model_copy(update={"messages": changed, "meta": meta})
 
 
 def add_governance_middleware(mcp: FastMCP) -> None:
