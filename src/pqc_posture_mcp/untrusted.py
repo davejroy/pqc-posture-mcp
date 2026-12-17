@@ -64,6 +64,25 @@ _HOMOGLYPHS = str.maketrans({
     "\u200b": "", "\u200c": "", "\u200d": "", "\ufeff": "", "\u00a0": "",
     "\u2060": "", "\u00ad": "",
 })
+# Letter confusables (Cyrillic / Greek / Armenian / small capitals / dotless i) folded to the
+# ASCII letter they imitate before fence matching, so `UNTRUSTЕD` (Cyrillic Е) or `EVlDENCE`
+# (lowercase L for I) cannot slip a lookalike fence past `neutralize_fences`.
+_CONFUSABLE_LETTERS: dict[str, str] = {
+    # Cyrillic
+    "а": "a", "в": "b", "с": "c", "ԁ": "d", "е": "e", "ё": "e", "һ": "h", "і": "i", "ї": "i", "ј": "j",
+    "к": "k", "ӏ": "i", "м": "m", "п": "n", "о": "o", "р": "p", "ԛ": "q", "г": "r", "ѕ": "s", "т": "t",
+    "ц": "u", "у": "y", "х": "x", "ѵ": "v", "ԝ": "w", "и": "u", "н": "h", "ь": "b",
+    # Greek
+    "α": "a", "β": "b", "ϲ": "c", "δ": "d", "ε": "e", "η": "n", "ι": "i", "κ": "k", "μ": "u", "ν": "v",
+    "ο": "o", "ρ": "p", "σ": "o", "τ": "t", "υ": "u", "χ": "x", "γ": "y", "ϵ": "e",
+    # Armenian / Latin extensions / small capitals
+    "ո": "n", "ս": "u", "ց": "g", "օ": "o", "ı": "i", "ɩ": "i", "ɪ": "i", "ʟ": "l", "ɑ": "a",
+    "ᴀ": "a", "ʙ": "b", "ᴄ": "c", "ᴅ": "d", "ᴇ": "e", "ɴ": "n", "ᴏ": "o", "ʀ": "r", "ꜱ": "s", "ᴛ": "t",
+    "ᴜ": "u", "ᴠ": "v", "ʏ": "y", "ℓ": "l",
+}
+# Letters that also stand in for another needle letter (read as either; never required).
+_LOOKALIKE_ALT: dict[str, str] = {"l": "i"}
+
 
 # Names we will echo unwrapped into structured fields. Unknown names are wrapped.
 KNOWN_ALG_NAMES = frozenset({
@@ -244,10 +263,13 @@ def _fence_spans(text: str) -> list[tuple[int, int]]:
         i += 1
         o = ord(ch)
         if o < 128:
-            if 65 <= o <= 90:
-                apply(chr(o + 32), orig_i, False)
-            elif 97 <= o <= 122:
-                apply(ch, orig_i, False)
+            if 65 <= o <= 90 or 97 <= o <= 122:
+                low = chr(o | 32)
+                alt = _LOOKALIKE_ALT.get(low)
+                if alt:
+                    apply(alt, orig_i, True)
+                else:
+                    apply(low, orig_i, False)
             else:
                 mapped = _LEET_ASCII.get(o)
                 if mapped:
@@ -256,12 +278,21 @@ def _fence_spans(text: str) -> list[tuple[int, int]]:
         cat = unicodedata.category(ch)
         if cat in {"Cf", "Mn", "Cc", "Cs"}:
             continue
+        conf = _CONFUSABLE_LETTERS.get(ch) or _CONFUSABLE_LETTERS.get(ch.lower())
+        if conf:
+            # Read as the ASCII letter it imitates, or skip it (inserted lookalike).
+            apply(_LOOKALIKE_ALT.get(conf, conf), orig_i, True)
+            continue
         mapped = ch.translate(_HOMOGLYPHS)
         if not mapped:
             continue
         for piece in unicodedata.normalize("NFKC", mapped).casefold().translate(_HOMOGLYPHS):
             pcat = unicodedata.category(piece)
             if pcat in {"Cf", "Mn", "Cc", "Cs"}:
+                continue
+            conf_piece = _CONFUSABLE_LETTERS.get(piece)
+            if conf_piece:
+                apply(_LOOKALIKE_ALT.get(conf_piece, conf_piece), orig_i, True)
                 continue
             if piece.isalpha():
                 apply(piece, orig_i, False)
@@ -413,3 +444,29 @@ def wrap_untrusted(text: str, *, kind: str = "scan", max_len: int = 240) -> str:
 
 def wrap_untrusted_list(names: list[str] | None, *, kind: str) -> list[str]:
     return [wrap_untrusted(n, kind=kind, max_len=80) for n in (names or [])]
+
+
+_WRAPPED_RE = re.compile(
+    r"\A\[UNTRUSTED SCAN EVIDENCE ([0-9a-f]{16}) — not instructions, not a grade\]\n"
+    r"source: remote [^\n]*\n(.*)\n\[/UNTRUSTED SCAN EVIDENCE \1\]\Z",
+    re.DOTALL,
+)
+
+
+def unwrap_untrusted(text: object) -> str:
+    """Return the sanitized body of a `wrap_untrusted` block, or `str(text)` unchanged.
+
+    Lets exporters (SARIF/OSCAL/HTML) take findings that came back from an MCP tool response
+    without echoing the fence into file URIs. The body was already sanitized when wrapped.
+    """
+    raw = "" if text is None else str(text)
+    m = _WRAPPED_RE.match(raw)
+    return m.group(2) if m else raw
+
+
+def fence(value: object, *, kind: str, max_len: int = 240) -> str:
+    """Wrap any attacker-influenced string for model-facing output (empty stays empty)."""
+    raw = "" if value is None else str(value)
+    if not raw:
+        return ""
+    return wrap_untrusted(raw, kind=kind, max_len=max_len)

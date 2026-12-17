@@ -24,6 +24,7 @@ import secrets
 import shutil
 import subprocess
 import tempfile
+import warnings
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Protocol
@@ -223,7 +224,11 @@ def attach_integrity(payload: dict, *, key_provider: KeyProvider | None = None) 
             "nonce": secrets.token_hex(16),
         }
     digest = hashlib.sha512(canonical_bytes(body)).hexdigest()
-    block: dict[str, Any] = {"alg": "SHA-512", "sha512": digest, "canonical": "sorted-json"}
+    block: dict[str, Any] = {
+        "alg": "SHA-512", "sha512": digest, "canonical": "sorted-json",
+        "keyed": False,
+        "note": "Unkeyed SHA-512: detects accidental change only; authenticity needs the signature block",
+    }
     if provider is not None:
         sig = provider.sign(canonical_bytes(body))
         pq_flag = bool(getattr(provider, "is_pq", lambda: False)())
@@ -257,51 +262,124 @@ def _verify_mldsa87(pub_pem: bytes, sig: bytes, data: bytes) -> bool:
         return proc.returncode == 0
 
 
-def verify_integrity(
+def check_digest(payload: dict) -> bool:
+    """True when the unkeyed SHA-512 digest matches the body.
+
+    This detects accidental corruption only. Anyone can recompute an unkeyed digest after
+    editing the body, so it says nothing about who produced the payload. Use
+    `verify_signature` for authenticity.
+    """
+    body = {k: v for k, v in payload.items() if k != "integrity"}
+    block = payload.get("integrity") or {}
+    if not isinstance(block, dict):
+        return False
+    return block.get("sha512") == hashlib.sha512(canonical_bytes(body)).hexdigest()
+
+
+HYBRID_ALG = "Ed25519+ML-DSA-87"
+_KNOWN_ALGS = frozenset({"Ed25519", "ML-DSA-87", HYBRID_ALG})
+
+
+def _is_ed25519_pub(pem: bytes) -> bool:
+    from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+    from cryptography.hazmat.primitives.serialization import load_pem_public_key
+
+    try:
+        return isinstance(load_pem_public_key(pem), Ed25519PublicKey)
+    except Exception:
+        return False
+
+
+def expected_algorithm(public_key_pem: bytes | None, pq_public_key_pem: bytes | None) -> str | None:
+    """The signature algorithm the verifier's own keys require (never read from the payload).
+
+    Both keys -> hybrid (both signatures must verify); a PQ key alone -> ML-DSA-87; a classical
+    key alone -> Ed25519 (or ML-DSA-87 when that key is not an Ed25519 public key).
+    """
+    if public_key_pem and pq_public_key_pem:
+        return HYBRID_ALG
+    if pq_public_key_pem:
+        return "ML-DSA-87"
+    if public_key_pem:
+        return "Ed25519" if _is_ed25519_pub(public_key_pem) else "ML-DSA-87"
+    return None
+
+
+def verify_signature(
     payload: dict,
     *,
     public_key_pem: bytes | None = None,
     pq_public_key_pem: bytes | None = None,
+    expected_alg: str | None = None,
 ) -> bool:
-    """True when sha512 matches and any requested signature verifies.
+    """Authenticity check: digest matches AND a signature of the pinned algorithm verifies.
 
-    Supports Ed25519, pure ML-DSA-87 (FIPS 204), and Hybrid Ed25519+ML-DSA-87 envelopes.
+    The algorithm is pinned by the caller (`expected_alg`) or derived from the keys the caller
+    supplies; the payload's own `alg` field must equal it, so a payload cannot downgrade a hybrid
+    verifier to an Ed25519-only check. At least one key is required.
     """
-    body = {k: v for k, v in payload.items() if k != "integrity"}
-    block = payload.get("integrity") or {}
-    raw_body = canonical_bytes(body)
-    if block.get("sha512") != hashlib.sha512(raw_body).hexdigest():
+    pinned = expected_alg or expected_algorithm(public_key_pem, pq_public_key_pem)
+    if pinned is None or pinned not in _KNOWN_ALGS:
         return False
-    if not public_key_pem and not pq_public_key_pem:
-        return True
-    sig_info = block.get("signature") or {}
+    if not check_digest(payload):
+        return False
+    body = {k: v for k, v in payload.items() if k != "integrity"}
+    raw_body = canonical_bytes(body)
+    sig_info = (payload.get("integrity") or {}).get("signature") or {}
+    if not isinstance(sig_info, dict) or str(sig_info.get("alg") or "") != pinned:
+        return False
     sig_b64 = sig_info.get("sig_b64")
     if not sig_b64:
         return False
     try:
-        sig_bytes = base64.b64decode(sig_b64)
+        sig_bytes = base64.b64decode(sig_b64, validate=True)
     except Exception:
         return False
-    alg = str(sig_info.get("alg") or "")
 
-    if alg == "Ed25519+ML-DSA-87":
+    if pinned == HYBRID_ALG:
         if not public_key_pem or not pq_public_key_pem:
             return False
         try:
             env = json.loads(sig_bytes.decode("utf-8"))
-            c_sig = base64.b64decode(env["ed25519"])
-            p_sig = base64.b64decode(env["ml_dsa_87"])
+            c_sig = base64.b64decode(env["ed25519"], validate=True)
+            p_sig = base64.b64decode(env["ml_dsa_87"], validate=True)
         except Exception:
             return False
         return _verify_ed25519(public_key_pem, c_sig, raw_body) and _verify_mldsa87(pq_public_key_pem, p_sig, raw_body)
 
-    if alg == "ML-DSA-87":
+    if pinned == "ML-DSA-87":
         key_pem = pq_public_key_pem or public_key_pem
         return bool(key_pem and _verify_mldsa87(key_pem, sig_bytes, raw_body))
 
     if not public_key_pem:
         return False
     return _verify_ed25519(public_key_pem, sig_bytes, raw_body)
+
+
+def verify_integrity(
+    payload: dict,
+    *,
+    public_key_pem: bytes | None = None,
+    pq_public_key_pem: bytes | None = None,
+    expected_alg: str | None = None,
+) -> bool:
+    """Backward-compatible wrapper.
+
+    With keys: same as `verify_signature` (algorithm pinned from the keys or `expected_alg`;
+    supplying both keys requires the hybrid signature). Without keys: deprecated alias of
+    `check_digest` (unkeyed, NOT an authenticity check) and emits a DeprecationWarning.
+    """
+    if not public_key_pem and not pq_public_key_pem and not expected_alg:
+        warnings.warn(
+            "verify_integrity() without a public key only checks an unkeyed SHA-512 digest (not "
+            "authenticity); call check_digest() for that, or verify_signature() with a key",
+            DeprecationWarning,
+            stacklevel=2,
+        )
+        return check_digest(payload)
+    return verify_signature(
+        payload, public_key_pem=public_key_pem, pq_public_key_pem=pq_public_key_pem, expected_alg=expected_alg,
+    )
 
 
 def _verify_ed25519(public_key_pem: bytes, sig: bytes, data: bytes) -> bool:

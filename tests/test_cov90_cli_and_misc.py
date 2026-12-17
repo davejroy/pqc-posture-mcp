@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import json
 from pathlib import Path
 
 import pytest
@@ -50,7 +51,13 @@ def test_scan_cli_baselines_excludes_and_modes(tmp_path: Path):
     out_sarif = tmp_path / "out.sarif"
     assert scan_cli.main([str(proj), "--format", "sarif", "--output", str(out_sarif)]) == 0
     keys = scan_cli._load_baseline_keys(out_sarif)
-    assert any(k.startswith("sarif:") for k in keys)
+    assert keys and not any(k.startswith("sarif:") for k in keys)  # pqcFindingKey/v2 fingerprints
+    legacy = json.loads(out_sarif.read_text(encoding="utf-8"))
+    for r in legacy["runs"][0]["results"]:
+        r["partialFingerprints"].pop("pqcFindingKey/v2", None)
+    out_sarif.write_text(json.dumps(legacy), encoding="utf-8")
+    keys = scan_cli._load_baseline_keys(out_sarif)
+    assert any(k.startswith("sarif:") for k in keys)  # legacy fallback keys on (uri, ruleId, startLine)
 
     # Invalid baseline files
     bad_base = tmp_path / "bad.json"
