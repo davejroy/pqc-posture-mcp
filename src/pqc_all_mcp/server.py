@@ -27,21 +27,22 @@ from pqc_skills_mcp.server import create_server as create_skills
 INSTRUCTIONS = """\
 Two toolsets in one server (Tyrvant Technologies pqc-posture-mcp v2.0.1).
 
-1. Posture & Mathematical Engine tools (pqc_*, zt_*): grade TLS/SSH/IKEv2 endpoints
-   for post-quantum key exchange, verify X.509 cert chains & FIPS 140-3 CMVP modules,
-   lint configs, answer from a dated facts register, manage a CycloneDX 1.6 CBOM,
-   and run mathematical Zero-Trust / PQC analysis (tropical attack-path routing,
-   min-cut PEP placement, 4D firewall verification, Mosca/knapsack migration planning,
-   and anytime-valid drift E-detectors). Read-only probes, private ranges only unless
-   allowlisted. Only test systems the user owns or is authorized in writing to test.
-2. Skills tools (skills_*): four assessment skills with 79 checks, reference docs,
+1. Posture & mathematical engine tools (pqc_<verb>_<noun>): grade TLS/SSH/IKEv2
+   endpoints for post-quantum key exchange (pqc_probe_network), verify X.509 cert
+   chains (pqc_inspect_certificates) and FIPS 140-3 CMVP modules (pqc_verify_compliance),
+   lint configs (pqc_lint_configuration), answer from a dated facts register, manage a
+   CycloneDX 1.6 CBOM (pqc_read_cbom / pqc_write_cbom), and run algorithmic Zero-Trust /
+   PQC analysis (pqc_verify_zero_trust: attack-path routing, min-cut PEP placement,
+   firewall rule-set checks; pqc_plan_migration: budget-aware heuristic planner;
+   pqc_watch_drift: anytime-valid drift detector). Read-only probes, private ranges only
+   unless allowlisted. Only test systems the user owns or is authorized in writing to test.
+2. Skills tools (pqc_skills_*): four assessment skills with 79 checks, reference docs,
    graph-aware BM25+PPR hybrid search, an exception register and fill-in templates.
 
-New users: read the getting-started doc first (skills_get_doc_section on
-getting-started-pqc-assessment), then ask the user which systems to grade.
+New users: read the getting-started doc first (pqc_skills_read kind=doc_section
+target=getting-started-pqc-assessment), then ask the user which systems to grade.
 Never ask for secrets. Bottom line last.
 """
-
 
 def create_server(auth: AuthProvider | None = None) -> FastMCP:
     mcp = FastMCP("pqc-all-mcp", instructions=INSTRUCTIONS, version=__version__, auth=auth,

@@ -193,7 +193,7 @@ Rate each: **Met / Partial / Not Met / N/A / Not Assessed**. Severity below Met:
 M-26-15 names four pillars for PQC in a zero trust architecture: Devices, Networks,
 Applications and Workloads, Data. Identity is not in Sec. 7; plan it from Sec. 3.C.3
 (GSA FICAM working group) and the M-22-09 Identity pillar. Call
-`skills_pqc_zt_touchpoints` for the full list with the evidence and check IDs.
+`pqc_skills_read` with `kind=touchpoints` for the full list with the evidence and check IDs.
 Short form:
 
 - **Devices:** device attestation moves to PQC; physical access systems come from the GSA APL.
