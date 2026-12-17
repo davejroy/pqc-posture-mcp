@@ -48,11 +48,27 @@ if ($BaseUrl -notmatch '^https://' -and $BaseUrl -notmatch '^http://(127\.0\.0\.
 $Wheel = "pqc_posture_mcp-$Version-py3-none-any.whl"
 # Pinned uv bootstrap: the version-specific installer from uv's GitHub release, checked by SHA-512.
 # That installer in turn checks the SHA-256 of the uv archive it downloads.
-$UvBootstrapVersion = '0.13.1'
+$UvBootstrapVersion = '0.13.17'
 $UvBootstrapUrl = "https://github.com/astral-sh/uv/releases/download/$UvBootstrapVersion/uv-installer.ps1"
-$UvBootstrapSha512 = '4ba4a63c340534dc3cf63255941dfcc33b2b3cd84125175e640035ff879fa81c772c5b8f2d1c8c90ed9aed3786a802a26d545438cec07c3913cafbd382efd2c1'
-# TLS 1.3 where the OS supports it (Windows 11 / Server 2022+); Windows PowerShell 5.1 defaults lower.
-try { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls13 } catch { [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12 }
+$UvBootstrapSha512 = '993a1a451fd0133f42868a76b58717f11b1b4718d60d9a4f9c710b2a5b1dcb592e6f248f094b3cbff9a3ed7787f0b7b2a40698082aa6f580f66fd756b1bb0601'
+# TLS floor 1.2, plus 1.3 where the OS has it (Windows 11 / Server 2022, build 20348+, and non-Windows).
+# Forcing 1.3 alone breaks Windows 10 / Server 2019, whose SChannel has no TLS 1.3.
+$TlsHas13 = ([Environment]::OSVersion.Platform -ne 'Win32NT') -or ([Environment]::OSVersion.Version.Build -ge 20348)
+$TlsProtocols = if ($TlsHas13) { @('Tls12', 'Tls13') } else { @('Tls12') }
+if ($PSVersionTable.PSEdition -ne 'Core') {
+  # Windows PowerShell 5.1 (.NET Framework) defaults lower; this applies to every web call in this session.
+  $sp = [Net.SecurityProtocolType]::Tls12
+  if ($TlsHas13 -and [enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) { $sp = $sp -bor [Net.SecurityProtocolType]::Tls13 }
+  [Net.ServicePointManager]::SecurityProtocol = $sp
+}
+function Get-Https([string]$Uri, [string]$OutFile) {
+  # PowerShell 7 ignores ServicePointManager, so pass the same floor per request.
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -SslProtocol $TlsProtocols
+  } else {
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+  }
+}
 $Exe = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { '.exe' } else { '' }
 
 function Say($m) { Write-Host $m }
@@ -94,7 +110,7 @@ if (-not $uv) {
   if ($DryRun) { Say "  would download, verify the SHA-512 of, and run: $UvBootstrapUrl"; $uv = 'uv' }
   else {
     $tmpuv = Join-Path ([IO.Path]::GetTempPath()) ("uv-install-" + [guid]::NewGuid() + '.ps1')
-    Invoke-WebRequest -UseBasicParsing -Uri $UvBootstrapUrl -OutFile $tmpuv
+    Get-Https $UvBootstrapUrl $tmpuv
     if ((Get-FileHash -Algorithm SHA512 $tmpuv).Hash.ToLower() -ne $UvBootstrapSha512) {
       Remove-Item $tmpuv -Force -ErrorAction SilentlyContinue
       throw 'Stopped: SHA-512 of the uv installer does not match the pinned value. Nothing was run.'
@@ -114,8 +130,8 @@ try {
   $wheelPath = Join-Path $tmp $Wheel
   if ($DryRun) { Say '  would verify GitHub build provenance and the SHA-512 of the wheel' }
   else {
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA512SUMS" -OutFile (Join-Path $tmp 'SHA512SUMS')
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Wheel" -OutFile $wheelPath
+    Get-Https "$BaseUrl/SHA512SUMS" (Join-Path $tmp 'SHA512SUMS')
+    Get-Https "$BaseUrl/$Wheel" $wheelPath
     $line = Get-Content (Join-Path $tmp 'SHA512SUMS') | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($Wheel) + '$') } | Select-Object -First 1
     if (-not $line) { throw "Stopped: SHA512SUMS has no entry for $Wheel." }
     $want = ($line -split '\s+')[0].ToLower()

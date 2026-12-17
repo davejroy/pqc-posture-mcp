@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import os
 import re
 import tomllib
 from pathlib import Path
@@ -105,3 +106,63 @@ def test_installers_pin_uv_bootstrap_and_https_only():
     assert "astral.sh/uv/install" not in sh + ps
     assert "--proto-redir '=https'" in sh and "--https-only" in sh
     assert "Trust:" in sh and "Trust:" in ps
+
+
+def test_ghcr_push_step_passes_its_tag_as_an_action_input():
+    """tags must sit under `with:`; under `env:` build-push-action pushes with no tag and the job fails."""
+    push = next(s for s in _wf("release.yml")["jobs"]["docker"]["steps"] if s.get("id") == "push")
+    assert push["with"]["tags"].startswith("ghcr.io/")
+    assert "tags" not in push.get("env", {})
+
+
+def test_publish_jobs_wait_on_an_approval_environment():
+    jobs = _wf("release.yml")["jobs"]
+    assert jobs["pypi"].get("environment") == "pypi"
+    assert jobs["docker"].get("environment") == "ghcr"
+
+
+def test_one_uv_version_everywhere():
+    """Dockerfiles, both installers and every setup-uv step use the same uv release."""
+    versions = set()
+    for f in ("Dockerfile", "deploy/fips/Dockerfile.fips"):
+        versions |= set(re.findall(r"ghcr\.io/astral-sh/uv:([0-9.]+)@sha256:[0-9a-f]{64}", (ROOT / f).read_text()))
+    versions |= set(re.findall(r'^UV_BOOTSTRAP_VERSION="([0-9.]+)"$', (ROOT / "installers/install.sh").read_text(), re.M))
+    versions |= set(re.findall(r"^\$UvBootstrapVersion = '([0-9.]+)'$", (ROOT / "installers/install.ps1").read_text(), re.M))
+    for wf in ("ci.yml", "release.yml"):
+        for job in _wf(wf)["jobs"].values():
+            for step in job.get("steps", []):
+                if str(step.get("uses", "")).startswith("astral-sh/setup-uv@"):
+                    versions.add(str((step.get("with") or {}).get("version")))
+    assert len(versions) == 1, versions
+
+
+def test_powershell_installer_keeps_tls12_floor():
+    ps = (ROOT / "installers" / "install.ps1").read_text()
+    assert "SecurityProtocol = [Net.SecurityProtocolType]::Tls13" not in ps  # 1.3 alone breaks Windows 10
+    assert "[Net.SecurityProtocolType]::Tls12" in ps and "-SslProtocol $TlsProtocols" in ps
+    assert "Invoke-WebRequest" not in ps.replace("Invoke-WebRequest -UseBasicParsing -Uri $Uri", "")
+
+
+def test_release_signing_requires_cosign():
+    sh = (ROOT / "scripts" / "release_sign_publish.sh").read_text()
+    assert 'command -v cosign >/dev/null || die' in sh
+    assert "skipping Sigstore check" not in sh
+
+
+def test_compose_trusts_one_proxy_address_not_a_network():
+    compose = (ROOT / "compose.yaml").read_text()
+    env = (ROOT / ".env.example").read_text()
+    assert "PROXY_SUBNET" not in compose + env
+    assert compose.count("MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}") == 3
+    value = re.search(r"^PROXY_TRUSTED_IP=(\S+)$", env, re.M)
+    assert value and "/" not in value.group(1)
+
+
+def test_tests_never_touch_the_real_cbom_store(tmp_path_factory):
+    """conftest points PQC_DATA_DIR at a per-test temp dir, so stored scans on the
+    maintainer's machine cannot change tool results (test_cnsa_platform scored 80, not 100)."""
+    from pqc_posture_mcp import store
+
+    data = Path(os.environ["PQC_DATA_DIR"])
+    assert data.is_relative_to(tmp_path_factory.getbasetemp())
+    assert store.default_dir() == data

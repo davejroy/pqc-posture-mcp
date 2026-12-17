@@ -3,9 +3,9 @@
 #   PQC_IMAGE=ghcr.io/davejroy/pqc-posture-mcp:v2.0.1@sha256:<digest from the release job summary>
 #   docker compose up -d --no-build
 # Every server sits behind Traefik (tls option m2m@file, internal allow-list). No ports are published.
-# PROXY_SUBNET is the CIDR of the Docker network Traefik shares with these containers
-# (docker network inspect "$PROXY_NETWORK" --format '{{(index .IPAM.Config 0).Subnet}}'); uvicorn trusts
-# X-Forwarded-For only from it, so rate limits and audit lines see the real client, not Traefik.
+# PROXY_TRUSTED_IP is Traefik's own fixed address on $PROXY_NETWORK (one IP, not the network's CIDR, so no
+# other container on that network can fake X-Forwarded-For). uvicorn trusts X-Forwarded-For only from it,
+# so rate limits and audit lines see the real client, not Traefik. Unset falls back to 127.0.0.1 (trust none).
 name: pqc-mcp
 
 x-hardening: &hardening
@@ -34,7 +34,7 @@ services:
       PQC_DATA_DIR: /data
       PQC_ALLOWED_TARGETS: ${PQC_ALLOWED_TARGETS:-}
       PQC_SSH_NEGOTIATE: ${PQC_SSH_NEGOTIATE:-1}
-      MCP_FORWARDED_ALLOW_IPS: ${PROXY_SUBNET:-127.0.0.1}
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
     volumes:
       - ./secrets/pqc-tokens.json:/etc/pqc-mcp/pqc-tokens.json:ro
       - pqc-data:/data
@@ -62,7 +62,7 @@ services:
       MCP_TOKENS_FILE: /etc/pqc-mcp/skills-tokens.json
       MCP_ALLOWED_HOSTS: ${SKILLS_HOSTNAME}
       SKILLS_REQUIRE_MANIFEST: "1"
-      MCP_FORWARDED_ALLOW_IPS: ${PROXY_SUBNET:-127.0.0.1}
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
     volumes:
       - ./secrets/skills-tokens.json:/etc/pqc-mcp/skills-tokens.json:ro
     healthcheck:
@@ -95,7 +95,7 @@ services:
       MCP_PATH: /pqc/mcp
       MCP_TOKENS_FILE: /etc/pqc-mcp/remote-tokens.json
       MCP_ALLOWED_HOSTS: ${REMOTE_HOSTNAME:-pqc-remote.example.internal}
-      MCP_FORWARDED_ALLOW_IPS: ${PROXY_SUBNET:-127.0.0.1}
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
       # MCP_PUBLIC_READONLY: "1"   # public read-only mode; remove MCP_TOKENS_FILE and the secret mount too
     volumes:
       - ./secrets/remote-tokens.json:/etc/pqc-mcp/remote-tokens.json:ro
