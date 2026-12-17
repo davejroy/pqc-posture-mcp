@@ -1,0 +1,4 @@
+# PEP 517 build backend for the container image wheel (hash-locked; consumed by uv build --build-constraints).
+# Regenerate with:
+#   uv pip compile requirements/build-backend.in --generate-hashes --universal -o requirements/build-backend.txt
+hatchling>=1.27

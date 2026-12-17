@@ -50,7 +50,8 @@ case "$cmd" in
   verify)
     pub="${1:?usage: verify PUB SHA512SUMS [SIG]}"; sums="${2:?usage: verify PUB SHA512SUMS [SIG]}"
     sig="${3:-$sums.mldsa87.sig}"
-    "$OPENSSL" pkey -pubin -in "$pub" -noout -text 2>/dev/null | grep -q "ML-DSA-87" || die "$pub is not an ML-DSA-87 public key"
+    keytext="$("$OPENSSL" pkey -pubin -in "$pub" -noout -text 2>/dev/null)" || die "$pub is not a readable public key"
+    [[ "$keytext" == *"ML-DSA-87"* ]] || die "$pub is not an ML-DSA-87 public key"
     "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey "$pub" -in "$sums" -sigfile "$sig"
     ( cd "$(dirname "$sums")" && sha512sum -c --quiet "$(basename "$sums")" )
     echo "ML-DSA-87 signature and every SHA-512 checksum verified"
