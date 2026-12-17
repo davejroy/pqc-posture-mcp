@@ -50,6 +50,16 @@ def test_sshd_classical_kex_flagged():
     assert r["grade"] == "H768" and {"SSH-02", "SSH-04"} <= rules(r)
 
 
+def test_sshd_classical_only_fails_profile_t():
+    r = lint_config("sshd", "KexAlgorithms curve25519-sha256,diffie-hellman-group14-sha256\n", profile="T")
+    assert r["grade"] == "C" and "SSH-07" in rules(r) and r["verdict"] == "fail"
+
+
+def test_sshd_hybrid_passes_profile_t_without_ssh07():
+    r = lint_config("sshd", "KexAlgorithms mlkem768x25519-sha256,curve25519-sha256\n", profile="T")
+    assert r["grade"] == "H768" and "SSH-07" not in rules(r)
+
+
 def test_swanctl_reference_form_is_s():
     cfg = """connections {
   core {

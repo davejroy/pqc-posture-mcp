@@ -153,6 +153,8 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         classical = [k for k in kex if k.startswith(("curve25519", "ecdh-", "diffie-hellman"))]
         if classical and profile == "S":
             f.append(Finding("SSH-02", "high", f"classical KEX enabled ({', '.join(classical)})", "Remove classical KEX; SSH only inside the IPsec core"))
+        if grade == "C" and profile != "S":
+            f.append(Finding("SSH-07", "high", "no post-quantum KEX enabled", "Add mlkem768x25519-sha256 first in KexAlgorithms (OpenSSH 9.9+)"))
         if grade == "HX":
             f.append(Finding("SSH-03", "medium", "only sntrup761 hybrid (not NIST)", "Prefer mlkem768x25519-sha256 (OpenSSH 9.9+)"))
         if grade in ("H768", "HX") and profile == "S":
