@@ -8,7 +8,7 @@
 # hashes, installed with pip --require-hashes --no-deps), so the image runs exactly the
 # dependency set CI tested. The build backend (hatchling) is hash-locked too
 # (requirements/build-backend.txt). Nothing is resolved live.
-FROM ghcr.io/astral-sh/uv:0.13.1@sha256:4a1f3666816dafadd20ceb71eac9a7d56d7ef30279f7d64048519ab901ada336 AS uv
+FROM ghcr.io/astral-sh/uv:0.13.17@sha256:8378047194bd6f361220fb1a9af9cebb3f348ae967f2c7d5997d47fc3dd64fe9 AS uv
 
 FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS build
 # Reproducible wheel timestamps; CI passes the commit time (default: 1980-01-01, the zip epoch).

@@ -34,6 +34,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         with:
@@ -75,6 +77,8 @@ jobs:
         with:
           python-version: "3.12"  # requirements/ci-tools.txt is compiled for 3.12
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - name: Install CI tools (hash-locked)
         run: |
           python -m venv "$RUNNER_TEMP/tools"
@@ -114,6 +118,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - name: Check OpenSSL version
         run: |
           if ! command -v openssl >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq openssl; fi

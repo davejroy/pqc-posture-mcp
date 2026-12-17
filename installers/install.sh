@@ -36,9 +36,9 @@ case "$VERSION" in @*) VERSION="${PQC_VERSION:-}" ;; esac
 BASE_URL="${PQC_BASE_URL:-https://github.com/$REPO/releases/download/v$VERSION}"
 # Pinned uv bootstrap: the version-specific installer from uv's GitHub release, checked by SHA-512.
 # That installer in turn checks the SHA-256 of the uv archive it downloads.
-UV_BOOTSTRAP_VERSION="0.13.1"
+UV_BOOTSTRAP_VERSION="0.13.17"
 UV_BOOTSTRAP_URL="https://github.com/astral-sh/uv/releases/download/$UV_BOOTSTRAP_VERSION/uv-installer.sh"
-UV_BOOTSTRAP_SHA512="c931bbaa44f30108b0ea15936f3579f4fb8077217d64652445975fe247e2a4077467f96119b04ee02ae68efcdcadd2f79ac84cbc82c003147fb134a8e6336148"
+UV_BOOTSTRAP_SHA512="e742d26f89455aa53ac50f9dd7ebec614e3ace590f88d77780a6b9fd3e18650cd1608eda49f57a8698c9afe8f543890d78fedcb5492a80d0e450894028e7e668"
 CLIENT="auto"; TARGETS=""; FIPS=0; FIPS_STRICT=0; REQUIRE_ATTESTATION=0; DRY=0; UNINSTALL=0; UV_INSTALL=1
 
 say() { printf '%s\n' "$*"; }

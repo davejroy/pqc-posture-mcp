@@ -12,9 +12,10 @@
 #   KEY   offline ML-DSA-87 private key (scripts/pqc_sign.sh keygen); never commit or upload it
 #
 # Steps: download SHA512SUMS (+ its Sigstore bundle) from the draft -> verify the Sigstore bundle was made
-# by this repo's release workflow for TAG (if cosign is installed) -> check every listed asset against
-# SHA512SUMS -> sign with ML-DSA-87 -> verify with keys/pqc-release-mldsa87.pub -> upload the .sig and
-# .pub -> publish. Needs: gh (authenticated), OpenSSL 3.5+, sha512sum; optional cosign.
+# by this repo's release workflow for TAG -> check every listed asset against SHA512SUMS -> sign with
+# ML-DSA-87 -> verify with keys/pqc-release-mldsa87.pub -> upload the .sig and .pub -> publish.
+# Needs: gh (authenticated), cosign, OpenSSL 3.5+, sha512sum. There is no skip: without the Sigstore check
+# a swapped SHA512SUMS on the draft would get your offline signature.
 set -euo pipefail
 
 REPO="${PQC_REPO:-davejroy/pqc-posture-mcp}"
@@ -28,6 +29,7 @@ tag="${1:-}"; key="${2:-}"; publish=1
 [[ -f "$key" ]] || die "private key not found: $key"
 [[ -f "$PUB" ]] || die "missing $PUB (see keys/README.md: commit the public key first)"
 command -v gh >/dev/null || die "gh (GitHub CLI) is required"
+command -v cosign >/dev/null || die "cosign is required to verify the release workflow's Sigstore bundle before signing"
 
 draft="$(gh release view "$tag" --repo "$REPO" --json isDraft --jq .isDraft)" || die "release $tag not found"
 [[ "$draft" == "true" ]] || die "release $tag is already published (immutable); cannot attach a signature"
@@ -35,14 +37,10 @@ draft="$(gh release view "$tag" --repo "$REPO" --json isDraft --jq .isDraft)" ||
 work="$(mktemp -d)"; trap 'rm -rf "$work"' EXIT
 gh release download "$tag" --repo "$REPO" --dir "$work" --pattern 'SHA512SUMS' --pattern 'SHA512SUMS.sigstore.json'
 
-if command -v cosign >/dev/null; then
-  cosign verify-blob "$work/SHA512SUMS" --bundle "$work/SHA512SUMS.sigstore.json" \
-    --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
-    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
-    || die "Sigstore bundle for SHA512SUMS did not verify; not signing"
-else
-  echo "note: cosign not installed; skipping Sigstore check of SHA512SUMS (install it for a stronger check)" >&2
-fi
+cosign verify-blob "$work/SHA512SUMS" --bundle "$work/SHA512SUMS.sigstore.json" \
+  --certificate-identity "https://github.com/$REPO/.github/workflows/release.yml@refs/tags/$tag" \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  || die "Sigstore bundle for SHA512SUMS did not verify; not signing"
 
 # Check every asset listed in SHA512SUMS before putting a signature over it.
 gh release download "$tag" --repo "$REPO" --dir "$work" --skip-existing
@@ -56,6 +54,7 @@ gh release upload "$tag" --repo "$REPO" "$work/SHA512SUMS.mldsa87.sig" "$work/pq
 if [[ "$publish" == 1 ]]; then
   gh release edit "$tag" --repo "$REPO" --draft=false
   echo "published $tag with SHA512SUMS.mldsa87.sig"
+  echo "next: approve the waiting pypi and ghcr deployments of the release run for $tag (Actions tab)"
 else
   echo "uploaded SHA512SUMS.mldsa87.sig to draft $tag (not published: --no-publish)"
 fi

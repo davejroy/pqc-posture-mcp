@@ -26,6 +26,13 @@ published). Attach the ML-DSA-87 signature, then publish:
 scripts/release_sign_publish.sh v2.0.1 /path/to/offline/volume/release-mldsa87.key
 ```
 
+The script needs `gh`, `cosign` and OpenSSL 3.5+. It refuses to sign unless the Sigstore bundle on
+SHA512SUMS was made by this repo's release workflow for that tag.
+
+The PyPI and GHCR jobs wait on the `pypi` and `ghcr` GitHub environments. Give each a required reviewer
+once (Settings > Environments), then approve both waiting deployments in the release run only after the
+script has published the signed release. A PyPI upload cannot be taken back.
+
 ## Users: verify a release
 
 ```sh
