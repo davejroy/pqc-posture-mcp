@@ -90,7 +90,7 @@ pqc-setup install --client print    # Print copy-paste JSON / TOML / CLI snippet
 | **Windows PowerShell** | `irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 \| iex` |
 | **Claude Code Plugin** | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` *(requires [`uv`](https://docs.astral.sh/uv/getting-started/installation/): the plugin starts its MCP server with `uvx`)* |
 | **FIPS 140-3 Host / VM** | `pqc-setup install --client <client> --fips --fips-strict` — see [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) |
-| **Docker / Kubernetes / Air-Gapped** | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` (or pin by digest) — see [`DEPLOY.md`](DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md) |
+| **Docker / Kubernetes / Air-Gapped** | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.2` (or pin by digest) — see [`DEPLOY.md`](DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md) |
 
 Verify any install with `pqc-setup doctor` (or `pqc-setup doctor --fips` on a FIPS 140-3 VM).
 
@@ -240,7 +240,7 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 | **Remote MCP (`pqc-remote-mcp`)** | Zero-network read-only Streamable HTTP server — self-hostable today; a Tyrvant-hosted endpoint is planned | [DEPLOY.md](DEPLOY.md) |
 | **Privacy Policy** | Stateless zero-retention data handling policy | [PRIVACY.md](PRIVACY.md) |
 | **PyPI** | Official Python package (`uv tool install pqc-posture-mcp`) | [pypi.org/project/pqc-posture-mcp](https://pypi.org/project/pqc-posture-mcp/) |
-| **GHCR Container** | Build-provenance-attested Docker image (`:v2.0.1`) | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
+| **GHCR Container** | Build-provenance-attested Docker image (`:v2.0.2`) | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
 | **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |
 | **Hugging Face Space** | Live zero-install browser interactive demo | [huggingface.co/spaces/kilroyisalive/pqc-posture-mcp](https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp) |
 | **OpenSSF Best Practices** | Silver Badge (achieved 2026-12-16; Silver `55/55`, Passing `67/67` criteria, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |

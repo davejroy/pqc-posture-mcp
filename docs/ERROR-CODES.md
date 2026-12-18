@@ -86,7 +86,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 ### `PQC-E401` — OpenSSL 3.5+ not detected for live ML-KEM TLS handshakes
 - **Cause:** Neither `openssl` 3.5+ on `PATH` nor a Python linked against OpenSSL 3.5+ (`PQC_HANDSHAKE_PYTHON`) was detected on the local host.
 - **Impact:** Offline tools (CBOM, config linting, certificate inspection, CNSA 2.0 compliance checks, all Zero-Trust / PQC math solvers, and SSH probes) work 100% normally. Only **live ML-KEM-768/1024 TLS 1.3 handshakes** require OpenSSL 3.5+.
-- **Fix:** Install OpenSSL 3.5+ on `PATH`, set `PQC_HANDSHAKE_PYTHON` to a Python 3.15+ / OpenSSL 3.5+ binary, or run the official GHCR container image (`ghcr.io/davejroy/pqc-posture-mcp:v2.0.1`).
+- **Fix:** Install OpenSSL 3.5+ on `PATH`, set `PQC_HANDSHAKE_PYTHON` to a Python 3.15+ / OpenSSL 3.5+ binary, or run the official GHCR container image (`ghcr.io/davejroy/pqc-posture-mcp:v2.0.2`).
 
 ### `PQC-E402` — FIPS 140-3 host posture not active
 - **Cause:** `PQC_FIPS_STRICT=1` or `pqc-setup doctor --fips` was requested on a host without an active OS/OpenSSL FIPS 140-3 provider.

@@ -168,7 +168,13 @@ def test_report_has_all_sections_and_footers():
 
 
 def test_report_snapshot():
-    md = render(title="Example gap report")["markdown"].replace(__version__, "{{VERSION}}")
+    # Bounded match: a bare replace would also hit 192.0.2.x (TEST-NET-1) when the
+    # version is 2.0.2.
+    md = re.sub(
+        rf"(?<![\d.]){re.escape(__version__)}(?![\d.])",
+        "{{VERSION}}",
+        render(title="Example gap report")["markdown"],
+    )
     if os.environ.get("UPDATE_SNAPSHOT") == "1" or not SNAP.exists():
         SNAP.write_text(md, encoding="utf-8")
     assert md == SNAP.read_text(encoding="utf-8")

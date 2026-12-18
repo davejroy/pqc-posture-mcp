@@ -37,7 +37,7 @@ What is signed or attested today (exactly what `.github/workflows/release.yml` p
 |---|---|
 | Git tags `v2.0.1` and later | SSH-signed (Ed25519) by the maintainer. Earlier tags are unsigned. GitHub may show the tag as "Unverified" until the signing key/email is registered on the maintainer's account; verify locally with the allowed-signers file below. |
 | PyPI wheel / sdist and `SHA512SUMS` | GitHub build-provenance (SLSA v1) and CycloneDX SBOM attestations; Sigstore Cosign keyless signatures (`*.sig`, `*.pem`, `*.sigstore.json`). |
-| GHCR image `ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` | GitHub build-provenance attestation only (no Cosign signature on the image yet). |
+| GHCR image `ghcr.io/davejroy/pqc-posture-mcp:v2.0.2` | GitHub build-provenance attestation only (no Cosign signature on the image yet). |
 | `SHA512SUMS.mldsa87.sig` (when attached) | ML-DSA-87 signature made offline by the maintainer with `scripts/pqc_sign.sh`. |
 
 ```bash
@@ -45,10 +45,10 @@ What is signed or attested today (exactly what `.github/workflows/release.yml` p
 cat > allowed_signers <<'SIGNERS'
 info@tyrvant.com namespaces="git" <maintainer ssh-ed25519 public key>
 SIGNERS
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2.0.1
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2.0.2
 
 # 2. Verify GitHub SLSA build provenance and SBOM attestation (Python package)
-gh attestation verify dist/pqc_posture_mcp-2.0.1-py3-none-any.whl --owner davejroy
+gh attestation verify dist/pqc_posture_mcp-2.0.2-py3-none-any.whl --owner davejroy
 
 # 3. Verify the Sigstore Cosign keyless signature on SHA512SUMS
 cosign verify-blob --bundle SHA512SUMS.sigstore.json \
@@ -57,7 +57,7 @@ cosign verify-blob --bundle SHA512SUMS.sigstore.json \
   SHA512SUMS
 
 # 4. Verify the container image's build provenance
-gh attestation verify oci://ghcr.io/davejroy/pqc-posture-mcp:v2.0.1 --owner davejroy
+gh attestation verify oci://ghcr.io/davejroy/pqc-posture-mcp:v2.0.2 --owner davejroy
 
 # 5. Verify repository file manifest integrity (SHA-512)
 python scripts/make_manifest.py --check .
