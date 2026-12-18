@@ -47,12 +47,13 @@ class CapabilityRule:
 
 
 _CAP_RULES: tuple[CapabilityRule, ...] = (
-    CapabilityRule("openssl", re.compile(r"(?i)(?:^|[/:])openssl(?:-libs)?$"), "OpenSSL", (3, 5, 0), (3, 5, 0), "openssl-35",
+    CapabilityRule("openssl", re.compile(r"(?i)(?:^|[/:])(?:openssl(?:-libs)?|libssl(?:\d+(?:\.\d+)*(?:t64)?)?|libssl-dev|libcrypto\d+(?:\.\d+)*)$"), "OpenSSL", (3, 5, 0), (3, 5, 0), "openssl-35",
                    "Upgrade to OpenSSL 3.5+ (Debian 13 / Ubuntu 26.04) and set Groups = MLKEM1024:SecP384r1MLKEM1024 explicitly."),
-    CapabilityRule("go", re.compile(r"(?i)(?:^|[/:])(?:go|golang)$"), "Go toolchain", (1, 24, 0), (1, 27, 0), "go-tls",
-                   "Upgrade to Go 1.26+ (SecP384r1MLKEM1024 default) or Go 1.27+ (tls.MLKEM1024 & crypto/mldsa)."),
+    CapabilityRule("go", re.compile(r"(?i)(?:^|[/:])(?:go|golang|golang/stdlib)$"), "Go toolchain", (1, 24, 0), (1, 27, 0), "go-tls",
+                   "Go 1.24+ enables X25519MLKEM768 by default; upgrade to Go 1.26+ for SecP384r1MLKEM1024 and Go 1.27+ for tls.MLKEM1024 & crypto/mldsa."),
     CapabilityRule("node", re.compile(r"(?i)(?:^|[/:])node(?:js)?$"), "Node.js", (22, 20, 0), (22, 20, 0), "runtimes",
-                   "Upgrade to Node 22.20 LTS+ (ships OpenSSL 3.5.2) and configure ecdhCurve for MLKEM1024."),
+                   "Upgrade to Node 22.20+ (22.x LTS) or 24.5+ (24.x LTS), which bundle OpenSSL 3.5, and configure ecdhCurve for MLKEM1024. "
+                   "Odd-numbered and pre-22 release lines are EOL without OpenSSL 3.5."),
     CapabilityRule("openssh", re.compile(r"(?i)(?:^|[/:])openssh(?:-server|-client)?$"), "OpenSSH", (9, 9, 0), None, "openssh-106",
                    "Upgrade to OpenSSH 10.x for mlkem768x25519-sha256 and keep SSH inside the IPsec ML-KEM-1024 core (exception E-04).",
                    exception_id="E-04"),
@@ -90,6 +91,31 @@ _CAP_RULES: tuple[CapabilityRule, ...] = (
 
 
 _EPOCH_RE = re.compile(r"^\d+:")
+_PRERELEASE_RE = re.compile(r"(?i)(?<=[~\-._\d])(?:alpha|beta|rc|pre|preview|dev)(?=\d|[._-]|$)")
+
+# Node.js bundles OpenSSL per release line: OpenSSL 3.5 landed in 22.20.0 (22.x LTS) and 24.5.0 (24.x LTS);
+# 25+ ship it from the first release. Odd-numbered (21, 23) and pre-22 lines are EOL without OpenSSL 3.5.
+_NODE_LINE_MIN: dict[int, tuple[int, ...]] = {22: (22, 20, 0), 24: (24, 5, 0)}
+_NODE_FIRST_READY_MAJOR = 25
+
+
+def _is_prerelease(raw: str) -> bool:
+    """True for pre-release builds (`3.5.0~alpha1`, `3.5.0-rc1`, `1.24rc2`), which sort below the release."""
+    return bool(_PRERELEASE_RE.search(_EPOCH_RE.sub("", (raw or "").strip())))
+
+
+def _effective_min(rule: CapabilityRule, minimum: tuple[int, ...] | None, vtuple: tuple[int, ...]) -> tuple[int, ...] | None:
+    """Per-release-line minimum: Node.js gets OpenSSL 3.5 at a different patch level on each LTS line."""
+    if rule.id != "node" or minimum is None:
+        return minimum
+    major = vtuple[0]
+    if major >= _NODE_FIRST_READY_MAJOR:
+        return (major, 0, 0)
+    return _NODE_LINE_MIN.get(major, (major + 1, 0, 0))  # unsupported line: never meets the minimum
+
+
+def _below(vtuple: tuple[int, ...], minimum: tuple[int, ...], prerelease: bool) -> bool:
+    return vtuple < minimum or (prerelease and vtuple[: len(minimum)] == minimum)
 
 
 def _parse_version(raw: str) -> tuple[int, ...] | None:
@@ -97,6 +123,10 @@ def _parse_version(raw: str) -> tuple[int, ...] | None:
         return None
     # Strip Debian/Ubuntu/RPM epoch prefixes (e.g. "1:10.0p1-7+deb13u4" -> "10.0p1-7+deb13u4")
     cleaned = _EPOCH_RE.sub("", raw.strip())
+    # Drop a pre-release suffix so `1.24rc2` parses as 1.24.0, not 1.24.2 (ordering handled by _is_prerelease)
+    pre = _PRERELEASE_RE.search(cleaned)
+    if pre:
+        cleaned = cleaned[: pre.start()]
     nums = re.findall(r"\d+", cleaned)
     if not nums:
         return None
@@ -197,7 +227,8 @@ def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S", max_bytes: i
                 continue
             fact_ids.add(rule.fact_id)
             vtuple = _parse_version(comp["version"])
-            dedup_key = (rule.id, vtuple, comp["version"] if vtuple is None else "")
+            pre = _is_prerelease(comp["version"])
+            dedup_key = (rule.id, vtuple, comp["version"] if (vtuple is None or pre) else "")
             if dedup_key in seen_lib_ver:
                 break
             seen_lib_ver.add(dedup_key)
@@ -207,11 +238,11 @@ def analyze_sbom(sbom: str | dict[str, Any], *, profile: str = "S", max_bytes: i
                 status, sev = "BLOCKER", "high"
             elif vtuple is None:
                 status, sev = "VERSION_UNKNOWN", "medium"
-            elif rule.min_pqc and vtuple < rule.min_pqc:
+            elif (min_pqc := _effective_min(rule, rule.min_pqc, vtuple)) and _below(vtuple, min_pqc, pre):
                 status, sev = "BLOCKER", "high"
             elif profile == "S" and rule.min_cnsa2 is None:
                 status, sev = "ECOSYSTEM_CEILING", "medium"
-            elif profile == "S" and rule.min_cnsa2 and vtuple < rule.min_cnsa2:
+            elif profile == "S" and (min_cnsa := _effective_min(rule, rule.min_cnsa2, vtuple)) and _below(vtuple, min_cnsa, pre):
                 status, sev = "HYBRID_ONLY", "medium"
             else:
                 status, sev = "PQC_READY", "info"
