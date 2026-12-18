@@ -160,10 +160,18 @@ def tls_servers(test_cert):
                 port = free_port()
                 p = launch(port, groups)
                 procs.append(p)
-                if _wait_port(port) and p.poll() is None:
-                    ports[label] = port
-                    break
+                if _wait_port(port):
+                    # A connect can reach another process that took the port first, before
+                    # this server hits its bind error. Give a loser time to exit.
+                    time.sleep(0.2)
+                    if p.poll() is None:
+                        ports[label] = port
+                        break
                 p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
             else:
                 pytest.fail(f"test TLS server {label} did not start")
         yield ports
