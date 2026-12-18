@@ -27,13 +27,16 @@ def test_secret_scan_still_detects(text):
                                   "secret = pass:insta # can be used for both client and server side",
                                   "secret = $insta::secret # pass:insta", "password = env:DB_PASSWORD",
                                   "secret = file:/run/secrets/cmp_secret", "passwd = stdin",
-                                  "secret = pass:insta\r\n", "[insta]\r\nsecret = pass:insta\r\nrecipient = x\r\n"])
+                                  "secret = pass:insta\r\n", "passwd = stdin\r\n", "password = env:DB_PASSWORD  # from vault",
+                                  "secret = file:~/secrets/cmp.key\r\n", "[insta]\r\nsecret = pass:insta\r\nrecipient = x\r\n"])
 def test_secret_scan_ignores_placeholders(text):
     assert not contains_secret(text)
 
 
 @pytest.mark.parametrize("text", ["secret = pass:Sup3rLongRealPassphrase", "password = hunter2hunter2",
-                                  "password = $ecretPassw0rd"])
+                                  "password = $ecretPassw0rd", "token: file:AbCdEf123456",
+                                  "password = stdin-Hunter2Hunter2", "secret = $a::RealLongSecret!x",
+                                  "token = env:abc/RealLongSecret", "secret = fd:3Hunter2Hunter2"])
 def test_secret_scan_still_flags_literal_values(text):
     assert contains_secret(text)
 
