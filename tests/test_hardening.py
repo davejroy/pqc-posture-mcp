@@ -36,7 +36,8 @@ def test_secret_scan_ignores_placeholders(text):
 @pytest.mark.parametrize("text", ["secret = pass:Sup3rLongRealPassphrase", "password = hunter2hunter2",
                                   "password = $ecretPassw0rd", "token: file:AbCdEf123456",
                                   "password = stdin-Hunter2Hunter2", "secret = $a::RealLongSecret!x",
-                                  "token = env:abc/RealLongSecret", "secret = fd:3Hunter2Hunter2"])
+                                  "token = env:abc/RealLongSecret", "secret = fd:3Hunter2Hunter2",
+                                  "secret = pass:abc\\#defghijk", "secret = pass:abc\\ defghijk"])
 def test_secret_scan_still_flags_literal_values(text):
     assert contains_secret(text)
 

@@ -164,8 +164,13 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         from fnmatch import fnmatchcase
         op, names = kex[0][0], [kex[0][1:], *kex[1:]]
         names = [n for n in names if n]
+        if op in "+^" and any(c in n for n in names for c in "*?"):
+            # sshd only takes wildcards with '-'. With '+' or '^' it rejects the line and does not start.
+            f.append(Finding("SSH-01", "high", f"KexAlgorithms uses a wildcard with '{op}': sshd only accepts wildcards with '-' and would refuse this config",
+                             "KexAlgorithms mlkem768x25519-sha256"))
+            return "FAIL", f
         def expand(pats: list[str]) -> list[str]:
-            # Wildcards select from the known names; a plain name is kept even if it is not known.
+            # Only reached for '-' wildcards or plain names; a plain name is kept even if it is not known.
             out: list[str] = []
             for n in pats:
                 hits = [k for k in _OPENSSH10_DEFAULT_KEX + _OPENSSH_OTHER_KEX if fnmatchcase(k, n)] if any(c in n for c in "*?") else [n]
