@@ -1,6 +1,6 @@
 # CI tool versions. Regenerate the hash-locked file with:
 #   uv pip compile requirements/ci-tools.in --generate-hashes --python-version 3.12 --python-platform x86_64-manylinux_2_28 -o requirements/ci-tools.txt
-ruff==0.17.6
+ruff==0.17.7
 zizmor==1.33.1
 actionlint-py==1.7.12.25
 pip-audit==2.10.1
