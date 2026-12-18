@@ -139,22 +139,41 @@ def tls_servers(test_cert):
     }
     procs, ports = [], {}
     cert, key = test_cert
-    for label, groups in specs.items():
-        port = free_port()
+
+    def launch(port: int, groups: str) -> subprocess.Popen:
         if py:
-            p = subprocess.Popen([py, str(HERE / "tls_test_server.py"), str(port), groups, cert, key],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            p = subprocess.Popen(
-                [openssl, "s_server", "-accept", f"127.0.0.1:{port}", "-cert", cert, "-key", key,
-                 "-tls1_3", "-groups", groups, "-quiet"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-            )
-        procs.append(p)
-        ports[label] = port
+            return subprocess.Popen([py, str(HERE / "tls_test_server.py"), str(port), groups, cert, key],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.Popen(
+            [openssl, "s_server", "-accept", f"127.0.0.1:{port}", "-cert", cert, "-key", key,
+             "-tls1_3", "-groups", groups, "-quiet"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        )
+
     try:
-        for port in ports.values():
-            assert _wait_port(port), "test TLS server did not start"
+        # Start servers one at a time and wait for each to bind before picking
+        # the next port. free_port() releases its socket, so picking every port
+        # up front can hand two servers the same port; the loser exits, and its
+        # label then probes the winner (seen in CI: H1024 graded as S).
+        for label, groups in specs.items():
+            for _attempt in range(5):
+                port = free_port()
+                p = launch(port, groups)
+                procs.append(p)
+                if _wait_port(port):
+                    # A connect can reach another process that took the port first, before
+                    # this server hits its bind error. Give a loser time to exit.
+                    time.sleep(0.2)
+                    if p.poll() is None:
+                        ports[label] = port
+                        break
+                p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            else:
+                pytest.fail(f"test TLS server {label} did not start")
         yield ports
     finally:
         for p in procs:
