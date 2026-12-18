@@ -36,9 +36,9 @@
 
 | Platform | Verified Score / Status | Link |
 |---|---|---|
-| **OpenSSF Best Practices** | **Silver Badge** (achieved 2026-12-16) | [Project #18029](https://www.bestpractices.dev/projects/18029) |
+| **OpenSSF Best Practices** | **Silver Badge** (achieved 2026-12-16; Silver `55/55` and Passing `67/67` criteria met) | [Project #18029](https://www.bestpractices.dev/projects/18029) |
 | **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · `0` Open Issues · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
-| **Codecov** | **`89%` (`88.56%`) Statement Coverage** (Linux/macOS/Windows CI, `545+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
+| **Codecov** | **`88.58%` line coverage on `main`** (2026-12-17; live figure in the badge above. Linux/macOS/Windows CI, `580+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
 | **Glama MCP Directory** | **TDQS Grade `A` · `4.6 / 5.0` (`92%`) · `15/15` All-A Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness · `4/5` Disambiguation · License `A` · Quality `A` · Maintenance `B` · Profile `100%`) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | **`Verified` · `Featured` · Owner-Claimed** (`v2.0.1`, unified tool surface synced) | [MCP.so Listing](https://mcp.so/servers/pqc-posture-mcp) |
 | **OpenSSF Scorecard** | **`7.9 / 10` overall** (2026-12-16; live score in the viewer) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
@@ -243,7 +243,7 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 | **GHCR Container** | Build-provenance-attested Docker image (`:v2.0.1`) | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
 | **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |
 | **Hugging Face Space** | Live zero-install browser interactive demo | [huggingface.co/spaces/kilroyisalive/pqc-posture-mcp](https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp) |
-| **OpenSSF Best Practices** | Silver Badge (achieved 2026-12-16, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |
+| **OpenSSF Best Practices** | Silver Badge (achieved 2026-12-16; Silver `55/55`, Passing `67/67` criteria, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |
 | **OpenSSF Scorecard** | Automated continuous supply-chain security score | [scorecard.dev (davejroy/pqc-posture-mcp)](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
 | **Glama MCP Directory** | Approved MCP directory listing & container inspection | [glama.ai/mcp/servers/@davejroy/pqc-posture-mcp](https://glama.ai/mcp/servers/@davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | Community MCP server catalog listing | [mcp.so/servers/pqc-posture-mcp](https://mcp.so/servers/pqc-posture-mcp) |
