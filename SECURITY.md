@@ -43,7 +43,7 @@ What is signed or attested today (exactly what `.github/workflows/release.yml` p
 ```bash
 # 1. Verify an SSH-signed release tag (v2.0.1+) against an allowed-signers file
 cat > allowed_signers <<'SIGNERS'
-info@tyrvant.com namespaces="git" <maintainer ssh-ed25519 public key>
+info@tyrvant.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ39aIfCjT3vr4eN8QOmmk2OucIycZD9f0VnxFOT4Ula
 SIGNERS
 git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2.0.2
 
@@ -63,9 +63,11 @@ gh attestation verify oci://ghcr.io/davejroy/pqc-posture-mcp:v2.0.2 --owner dave
 python scripts/make_manifest.py --check .
 ```
 
-The maintainer's SSH public key is published in this section (replace the placeholder above with the
-key line shown here) and on the maintainer's GitHub profile under *SSH signing keys*:
+The maintainer's SSH signing key (also listed on the maintainer's GitHub profile under *SSH signing keys*):
 
 ```text
-<maintainer ssh-ed25519 public key>
+ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ39aIfCjT3vr4eN8QOmmk2OucIycZD9f0VnxFOT4Ula
 ```
+
+Fingerprint: `SHA256:XfAqb8iw0GidIfgCGztkum0VycwMflnXgzVj4kYtXH0`. A good result reads
+`Good "git" signature for info@tyrvant.com with ED25519 key SHA256:XfAqb8iw0GidIfgCGztkum0VycwMflnXgzVj4kYtXH0`.
