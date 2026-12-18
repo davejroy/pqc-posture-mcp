@@ -17,7 +17,7 @@ Three flavors, any major AI client (**Claude Code, OpenAI Codex CLI, Google Gemi
 | 3 | **Claude Desktop Bundle (`.mcpb`)** | Double-click GUI install for Claude Desktop | Download `pqc-all-<version>.mcpb` from Releases and double-click. |
 | 4 | **Claude Code Plugin** | Claude Code users wanting bundled skills + MCP | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` (requires `uv`: the plugin starts its MCP server with `uvx`) |
 | 5 | **FIPS 140-3 Host / VM / Container** | FedRAMP, CMMC 2.0, DoD, and SC-13 workloads | Pass `--fips --fips-strict` and use OS system Python (`--python-preference only-system`). See [FIPS-140-3-INSTALL.md](FIPS-140-3-INSTALL.md). |
-| 6 | **Docker / Kubernetes / Air-Gapped** | Shared team servers & SIEM/mTLS deployments | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` — see [`DEPLOY.md`](../DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](ENTERPRISE-INTEGRATION.md). |
+| 6 | **Docker / Kubernetes / Air-Gapped** | Shared team servers & SIEM/mTLS deployments | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.2` — see [`DEPLOY.md`](../DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](ENTERPRISE-INTEGRATION.md). |
 
 ## 3. Connect Your Chosen AI Client
 
