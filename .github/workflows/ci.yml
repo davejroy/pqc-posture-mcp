@@ -27,16 +27,16 @@ jobs:
           - os: windows-latest
             python: "3.13"
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.13.17"  # same uv as the Dockerfiles and installers
-      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         with:
           go-version: "stable"
@@ -60,7 +60,7 @@ jobs:
       # upload never fails CI. Coverage is also imported by SonarCloud (sonar.python.coverage.reportPaths).
       - name: Upload coverage to Codecov (pinned SHA)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
+        uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
           fail_ci_if_error: false
@@ -98,10 +98,10 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - name: Fail if MANIFEST.sha512 does not match the repo
@@ -114,7 +114,7 @@ jobs:
       image: python:3.14-slim-trixie@sha256:03d49e06b761277805c529646a538515c22d7b1e2240fc62b704b0e027a2ae2e
     timeout-minutes: 20
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -129,3 +129,47 @@ jobs:
         run: |
           uv sync --frozen --extra test
           uv run pytest -q -rs tests/test_probes.py tests/test_posture_server.py tests/test_adversarial.py tests/test_cert_backslide.py tests/test_math_engine.py tests/test_redteam_math.py
+
+  docker-build:
+    # Builds both images on every PR so a broken Dockerfile shows up here, not at release time.
+    # Nothing is pushed and no registry login happens; the images only live on the runner.
+    name: docker build (${{ matrix.image }}, no push)
+    runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - image: main
+            file: Dockerfile
+            python: python
+          - image: fips
+            file: deploy/fips/Dockerfile.fips
+            python: python3
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - name: Build (load locally, no push)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          file: ${{ matrix.file }}
+          push: false
+          load: true
+          # Attestations are for the release job; a check-only build skips them.
+          provenance: false
+          sbom: false
+          tags: pqc-posture-mcp:ci-${{ matrix.image }}
+      - name: Smoke test the image (non-root user, packages import)
+        env:
+          IMAGE: pqc-posture-mcp:ci-${{ matrix.image }}
+          PY: ${{ matrix.python }}
+        run: |
+          user="$(docker image inspect --format '{{.Config.User}}' "$IMAGE")"
+          echo "image user: ${user:-<unset>}"
+          case "$user" in ""|root|0|0:*|root:*) echo "::error::$IMAGE runs as root"; exit 1;; esac
+          docker run --rm --network none "$IMAGE" "$PY" -c "import pqc_posture_mcp, pqc_skills_mcp; print('imports OK')"
