@@ -60,8 +60,8 @@ Use the unified 15-tool v2.0.0 surface (`pqc_<verb>_<noun>`):
   facts_freshness, exceptions, zt_touchpoints) and `pqc_generate_report` (gap_report, evidence_pack);
 - CycloneDX 1.6 CBOM & analytics: `pqc_read_cbom` (list, export, diversity, compare, history)
   and `pqc_write_cbom` (add_asset, record_probe, remove_asset);
-- formal Zero-Trust & PQC math solvers: `pqc_verify_zero_trust` (topology, segmentation, firewall),
-  `pqc_plan_migration` (stochastic Mosca + DAG scheduler), `pqc_watch_drift` (anytime-valid
+- algorithmic Zero-Trust & PQC solvers: `pqc_verify_zero_trust` (topology, segmentation, firewall),
+  `pqc_plan_migration` (budget-aware heuristic planner: stochastic Mosca + DAG scheduler), `pqc_watch_drift` (anytime-valid
   Page/CUSUM e-detector), and `pqc_check_health` (zero-network diagnostics).
 Grades: S pure ML-KEM-1024 > H1024 > H768 > HX (sntrup761) > CPSK > C > FAIL / UNVERIFIED.
 UNVERIFIED = post-quantum key exchange advertised but not confirmed by a completed handshake on
@@ -1097,11 +1097,12 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
     def pqc_assess_endpoint(host: str, port: str = "443", protocol: str = "tls") -> str:
         return (
             f"Assess {protocol} on {host}:{port} against the strict reference profile S.\n"
-            f"1. Run pqc_probe_{'ssh' if protocol == 'ssh' else 'tls'} (starttls=postgres for 5432).\n"
-            "2. Explain the grade with pqc://grades and the matching pqc_get_profile row.\n"
+            f"1. Run pqc_probe_network protocol={'ssh' if protocol == 'ssh' else 'tls'} (starttls=postgres for 5432).\n"
+            "2. Explain the grade with pqc://grades and the matching pqc_verify_compliance check=profile row.\n"
             "3. If below S, give the exact config change (ask for the current config with keys REDACTED, "
-            "then pqc_lint_config), or name the exception (pqc_get_exception) that applies and its exit trigger.\n"
-            "4. Offer pqc_cbom_record_probe to store the result.\n"
+            "then pqc_lint_configuration), or name the exception (pqc_verify_compliance check=exceptions) "
+            "that applies and its exit trigger.\n"
+            "4. Offer pqc_write_cbom action=record_probe to store the result.\n"
             "Rules: never ask for keys, PSKs or passwords; propose changes, do not apply them; one change at a time; "
             "end with a bottom line."
         )
@@ -1111,9 +1112,10 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         return (
             f"Produce a post-quantum gap report for these endpoints: {targets}\n"
             "1. Build the target list ({host, port, protocol}) from the text; ask only if a port is unclear.\n"
-            "2. Run pqc_probe_many. Show legend_markdown, gap_summary.fix_order and blocked_by_ecosystem.\n"
-            f"3. Run pqc_gap_report with profile {profile} and show the markdown as is.\n"
-            "4. Offer pqc_cbom_record_probe for each endpoint.\n"
+            "2. Run pqc_probe_network protocol=many. Show legend_markdown, gap_summary.fix_order and "
+            "blocked_by_ecosystem.\n"
+            f"3. Run pqc_generate_report kind=gap_report with profile {profile} and show the markdown as is.\n"
+            "4. Offer pqc_write_cbom action=record_probe for each endpoint.\n"
             "Rules: FAIL and UNVERIFIED are not classical or insecure; never recommend an upgrade where gap.blocked is true; "
             "propose changes, never apply them; end with the bottom line."
         )
@@ -1123,8 +1125,8 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         return (
             f"Review the planned build of '{component}' against the strict reference profile. {description}\n"
             "For each function it uses (tls, ipsec, ssh, signatures, symmetric, hash, pki, tokens, data-at-rest): "
-            "state the S-profile requirement from pqc_get_profile, whether the component can meet it "
-            "(check pqc_search_facts for product support), and the exception if not. Then list the CBOM assets it "
+            "state the S-profile requirement from pqc_verify_compliance check=profile, whether the component "
+            "can meet it (check pqc_verify_compliance check=facts_search for product support), and the exception if not. Then list the CBOM assets it "
             "will add, the probes that prove it after build, and open questions. Use SHA-512 for any new manifests "
             "or hashes. Bottom line last."
         )

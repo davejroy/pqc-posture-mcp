@@ -81,7 +81,7 @@ Unified 14-tool v2.0.0 read-only surface (`pqc_<verb>_<noun>`):
   SARIF/OSCAL/HTML/SVG), `pqc_analyze_sbom`, and `pqc_generate_remediation`.
 - Standards & reporting: `pqc_verify_compliance` (offline CMVP, KMS agility, profile, facts,
   exceptions) and `pqc_generate_report` (inline gap report).
-- Formal Zero-Trust & PQC math solvers: `pqc_verify_zero_trust` (topology, segmentation,
+- Algorithmic Zero-Trust & PQC solvers: `pqc_verify_zero_trust` (topology, segmentation,
   firewall) and `pqc_analyze_posture` (migration, drift, diversity, compare).
 - Assessment skills, 79 checks, docs & templates: `pqc_skills_list`, `pqc_skills_read`,
   `pqc_skills_search`, and `pqc_skills_render_template`.

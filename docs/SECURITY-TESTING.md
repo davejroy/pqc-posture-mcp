@@ -12,11 +12,13 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 - **Weekly and on demand**: `oss-security-scan.yml` (Trivy vulnerability/secret/misconfig scan,
   Semgrep CE static analysis, zizmor workflow auditing, and Gitleaks) plus `pqc-dogfood.yml`
   (running this repository's own `action.yml` to upload SARIF 2.1.0 and CycloneDX 1.6 CBOM) and
-  `cflite.yml` (ClusterFuzzLite continuous Atheris fuzzing of parsers and math solvers).
+  `cflite.yml` (ClusterFuzzLite Atheris fuzzing of parsers and math solvers: 30-second code-change runs on PRs/pushes, plus a weekly scheduled run).
 - **Facts freshness**: `facts-freshness.yml` checks that the verified PQC facts register stays
-  current on a monthly schedule.
-- **Releases**: `release.yml` builds reproducible wheels/sdists, SHA-512 checksums, CycloneDX SBOMs,
-  SLSA build provenance attestations, and ML-DSA-87 signatures on GitHub-hosted runners.
+  current on a weekly schedule (Mondays).
+- **Releases**: `release.yml` builds wheels/sdists from the hash-locked `uv.lock` (bit-for-bit reproducibility
+  is not yet verified), SHA-512 checksums, CycloneDX SBOMs, SLSA build provenance attestations and
+  Sigstore Cosign keyless signatures on GitHub-hosted runners; the ML-DSA-87 signature over
+  `SHA512SUMS` is made offline by the maintainer (`scripts/pqc_sign.sh`) and attached afterwards.
 
 ## Test layers
 
@@ -32,10 +34,10 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 | Threat model traceability | every T-01..T-50 row has a source, a status and verified evidence | Must pass | SSDF PW.1; CIS 16.14; ISO 27001 A.8.27 |
 | SAST | Ruff (Bandit rule set `S`, bugbear, async), Semgrep CE (`--error`) | Must pass | SSDF PW.7; CIS 16.12; ISO 27001 A.8.28 |
 | Workflow security | SHA-pinned actions, least-privilege `GITHUB_TOKEN`, no `pull_request_target` | Must pass | OWASP CICD-SEC-3, 4, 5, 8; SLSA |
-| Dependencies | pip-audit / Dependabot weekly updates | Must pass | SSDF PW.4, RV.1; CIS 16.4, 16.5; OWASP LLM03, MCP04 |
+| Dependencies | pip-audit (run in CI, `ci.yml`) / Dependabot weekly updates | Must pass | SSDF PW.4, RV.1; CIS 16.4, 16.5; OWASP LLM03, MCP04 |
 | Secrets, vulns, misconfig | Trivy fs (`HIGH,CRITICAL`) | Must pass | SSDF RV.1; CIS 16.2 |
 | SBOM | CycloneDX 1.6 on releases, attested | Recorded | SSDF PS.3; CIS 16.4; EO 14028 |
-| Release integrity | SHA-512 checksums, SLSA provenance, SBOM attestation, ML-DSA-87 signature | Recorded | SSDF PS.2, PS.3; SLSA; CNSA 2.0 |
+| Release integrity | SHA-512 checksums, SLSA provenance, SBOM attestation, Sigstore Cosign keyless signatures, offline ML-DSA-87 signature | Recorded | SSDF PS.2, PS.3; SLSA; CNSA 2.0 |
 
 ## CNSA 2.0 status
 

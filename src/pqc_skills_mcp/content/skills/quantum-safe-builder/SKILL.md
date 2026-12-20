@@ -81,12 +81,12 @@ lsb_release -ds; swanctl --version 2>/dev/null; ssh -V
    - Side-effecting tools need a human approval step. Chat notifications carry "pending" pings only, never content.
    - Remote MCP servers get no Q-sensitive data.
 10. **Verify.**
-    - Probe the new endpoints (`pqc_probe_tls` / `pqc_probe_ssh`, or `openssl s_client -groups`). Target: S for m2m, H1024 for UIs.
+    - Probe the new endpoints (`pqc_probe_network` with `protocol=tls` / `protocol=ssh`, or `openssl s_client -groups`). Target: S for m2m, H1024 for UIs.
     - SSH KEX check.
     - `swanctl --list-sas` if the component crosses sites.
     - Restore test if it holds data.
     - Signature verification test, including a tampered-file negative test.
-11. **Record.** Add the CBOM row (`pqc_cbom_record_probe` or the `cbom_row` template), any exception rows (with ID, compensating control, trigger), the firewall change log and the probe output.
+11. **Record.** Add the CBOM row (`pqc_write_cbom` with `action=record_probe`, or the `cbom_row` template), any exception rows (with ID, compensating control, trigger), the firewall change log and the probe output.
 12. **Rollback plan.** The previous image or compose file, the snapshot ID, and the rule to remove. Written before the change.
 
 ## Build card template
