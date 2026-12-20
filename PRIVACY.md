@@ -4,7 +4,9 @@
 **Operator:** Tyrvant Technologies LLC (`https://tyrvant.com`)
 **Contact:** `info@tyrvant.com`
 
-This Privacy Policy applies to the open-source **`pqc-posture-mcp`** software suite and the public read-only remote MCP endpoint hosted by Tyrvant Technologies LLC at **`https://mcp.tyrvant.com/pqc/mcp`** (the "Remote MCP Service").
+This Privacy Policy applies to the open-source **`pqc-posture-mcp`** software suite and to any public read-only remote MCP endpoint that Tyrvant Technologies LLC operates for `pqc-remote-mcp` (the "Remote MCP Service").
+
+> **Status:** a Tyrvant-hosted Remote MCP Service is **planned but not live yet**; there is no public endpoint URL today. `pqc-remote-mcp` is self-hostable now (see [`DEPLOY.md`](DEPLOY.md)). Sections 2–4 describe how the hosted service will handle data once it launches; when you self-host, you are the operator and your own policy applies.
 
 ---
 
@@ -13,11 +15,11 @@ This Privacy Policy applies to the open-source **`pqc-posture-mcp`** software su
 When you run `pqc-posture-mcp` locally (via `uvx`, PyPI, Docker, Claude Desktop `.mcpb`, or the Claude Code plugin):
 - **Zero telemetry:** The software contains no analytics, phone-home beacons, or usage tracking.
 - **Local storage only:** Any CBOM or probe history you record is stored exclusively on your own machine under `PQC_DATA_DIR`.
-- **Network traffic:** Live network probes (`pqc_probe_*`) connect only to targets you explicitly authorize and allowlist.
+- **Network traffic:** Live network probes (`pqc_probe_network`, live-mode `pqc_inspect_certificates`) connect only to targets you explicitly authorize and allowlist.
 
 ---
 
-## 2. Public Remote Read-Only MCP Service (`https://mcp.tyrvant.com/pqc/mcp`)
+## 2. Public Remote Read-Only MCP Service (planned)
 
 ### What Data Is Processed
 - **Tool inputs only:** The Remote MCP Service receives only the structured arguments sent in an MCP tool call (for example, firewall rules, network topology graphs, redacted configuration snippets, public X.509 PEM certificates, or standards search queries).
@@ -33,9 +35,9 @@ When you run `pqc-posture-mcp` locally (via `uvx`, PyPI, Docker, Claude Desktop 
 
 ---
 
-## 3. Optional Release Notification Sign-Up (`https://mcp.tyrvant.com/`)
+## 3. Optional Release Notification Sign-Up (planned)
 
-If you voluntarily submit your email address to the Tyrvant MCP Registry release notification list on `https://mcp.tyrvant.com/`:
+If a release notification list is offered and you voluntarily submit your email address to it:
 - **Purpose:** We use your email address solely to notify you about new open-source MCP server releases, security advisories, and major updates from Tyrvant Technologies LLC.
 - **No sale or sharing:** We never sell, rent, or share subscriber email addresses with third parties or advertisers.
 - **Retention & Opt-Out:** You may unsubscribe or request immediate deletion at any time by using the opt-out link or emailing `info@tyrvant.com`.
@@ -44,11 +46,11 @@ If you voluntarily submit your email address to the Tyrvant MCP Registry release
 
 ## 4. Security & Disclosure
 
-- All traffic to `https://mcp.tyrvant.com` is encrypted in transit using HTTPS (TLS 1.3).
+- All traffic to a Tyrvant-hosted Remote MCP Service will be encrypted in transit using HTTPS (TLS 1.3).
 - Security vulnerabilities may be reported in accordance with [`SECURITY.md`](SECURITY.md) or by emailing `info@tyrvant.com`.
 
 ---
 
 ## 5. Changes to This Policy
 
-We may update this Privacy Policy as new public MCP servers are added to `https://mcp.tyrvant.com`. Material changes will be reflected by updating the effective date above and committed publicly in this repository.
+We may update this Privacy Policy as hosted public MCP services are launched. Material changes will be reflected by updating the effective date above and committed publicly in this repository.

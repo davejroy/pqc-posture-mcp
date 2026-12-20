@@ -39,7 +39,7 @@ pqc-setup install          # Auto-detects Claude, Codex, Gemini & Cursor (or pas
 pqc-setup doctor           # Verify installation & SHA-512 skills manifest
 ```
 
-See [`docs/QUICKSTART.md`](docs/QUICKSTART.md), [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](docs/GOVERNMENT-ADOPTION-GUIDE.md), [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md), and [`docs/MATHEMATICAL-FOUNDATIONS.md`](docs/MATHEMATICAL-FOUNDATIONS.md).
+See [`docs/QUICKSTART.md`](QUICKSTART.md), [`docs/GOVERNMENT-ADOPTION-GUIDE.md`](GOVERNMENT-ADOPTION-GUIDE.md), [`docs/FIPS-140-3-INSTALL.md`](FIPS-140-3-INSTALL.md), and [`docs/MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md).
 
 ---
 **Provided to you from daveroythecyberguy at Tyrvant Technologies LLC | [tyrvant.com](https://tyrvant.com) | [info@tyrvant.com](mailto:info@tyrvant.com) | [daveroythecyberguy.com](https://daveroythecyberguy.com)**

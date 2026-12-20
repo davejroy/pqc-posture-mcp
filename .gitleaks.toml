@@ -43,3 +43,14 @@ paths = [
 regexes = [
   '''(?:X25519|X448|Ed25519|Ed448)PrivateKey\.generate''',
 ]
+
+[[allowlists]]
+description = "Published SHA256 fingerprint of the maintainer's public Ed25519 tag-signing key (public value, not a secret)"
+condition = "AND"
+regexTarget = "line"
+paths = [
+  '''^SECURITY\.md$''',
+]
+regexes = [
+  '''SHA256:XfAqb8iw0GidIfgCGztkum0VycwMflnXgzVj4kYtXH0''',
+]
