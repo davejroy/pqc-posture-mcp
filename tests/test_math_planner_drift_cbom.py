@@ -147,3 +147,20 @@ def test_drift_parameter_bounds_and_timestamp_key() -> None:
     r = drift.evaluate_drift_stream([{"grade": "C", "timestamp": "2026-01-01"}] * 5)
     assert r["status"] == "alarm" and r["first_alarm_at"] == "2026-01-01"
     assert "not a per-run false-alarm probability" in r["alpha_semantics"].lower()
+
+
+async def test_plan_migration_from_store_disambiguates_shared_location(tmp_path):
+    from fastmcp import Client, FastMCP
+    from pqc_posture_mcp.store import Store
+    from pqc_posture_mcp.tools_math import register
+
+    st = Store(tmp_path / "cbom.db")
+    st.upsert_asset({"name": "TLS-1.3", "location": "192.0.2.10:443", "algorithm": "x25519", "grade": "C"})
+    st.upsert_asset({"name": "X509-Leaf", "location": "192.0.2.10:443", "algorithm": "RSA-2048", "grade": "C"})
+    mcp = FastMCP("test-math")
+    register(mcp, st)
+    async with Client(mcp) as c:
+        res = await c.call_tool("pqc_plan_migration", {"budget_hours": 24.0})
+    data = res.data if hasattr(res, "data") else res
+    assert data["scheduled_count"] == 2
+    assert len({a["id"] for a in data["schedule"]}) == 2

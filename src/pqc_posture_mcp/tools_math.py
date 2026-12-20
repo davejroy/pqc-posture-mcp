@@ -141,17 +141,32 @@ def register(mcp: FastMCP, db: Store) -> None:
             stored = db.list_assets()
             if not stored:
                 raise ToolError("no assets supplied and CBOM store is empty; pass assets or record probes first")
-            assets = [
-                {
-                    "id": a.get("location") or a.get("name") or a.get("id"),
-                    "grade": a.get("grade") or "C",
-                    "effort_hours": 8.0,
-                    "migration_years": 1.0,
-                    "shelf_life_years": 7.0,
-                    "impact": 10.0,
-                }
-                for a in stored
-            ]
+            base_counts: dict[str, int] = {}
+            for a in stored:
+                base = str(a.get("location") or a.get("name") or a.get("id") or "")
+                base_counts[base] = base_counts.get(base, 0) + 1
+            seen_ids: set[str] = set()
+            assets = []
+            for idx, a in enumerate(stored):
+                base = str(a.get("location") or a.get("name") or a.get("id") or f"asset-{idx + 1}")
+                if base_counts.get(base, 0) > 1:
+                    suffix = a.get("name") or a.get("id") or str(idx + 1)
+                    aid = f"{base}#{suffix}" if str(suffix) != base else f"{base}#{a.get('id') or idx + 1}"
+                else:
+                    aid = base
+                if aid in seen_ids:
+                    aid = f"{aid}#{a.get('id') or idx + 1}"
+                seen_ids.add(aid)
+                assets.append(
+                    {
+                        "id": aid,
+                        "grade": a.get("grade") or "C",
+                        "effort_hours": 8.0,
+                        "migration_years": 1.0,
+                        "shelf_life_years": 7.0,
+                        "impact": 10.0,
+                    }
+                )
         try:
             return migration_planner.plan_migration(
                 assets,
