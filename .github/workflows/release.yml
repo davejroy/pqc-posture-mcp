@@ -29,6 +29,8 @@ jobs:
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - name: Tag must match the package version
         run: |
           v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
@@ -117,7 +119,10 @@ jobs:
   pypi:
     needs: build
     runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
-    environment: pypi   # create this GitHub environment and add a PyPI trusted publisher for it
+    # Approval gate: give the "pypi" environment a required reviewer (Settings > Environments) and add a
+    # PyPI trusted publisher for it. Approve only after scripts/release_sign_publish.sh has added the
+    # ML-DSA-87 signature and published the release; a PyPI upload cannot be taken back.
+    environment: pypi
     permissions:
       id-token: write
     steps:
@@ -132,6 +137,9 @@ jobs:
   docker:
     needs: build
     runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
+    # Approval gate: give the "ghcr" environment a required reviewer (Settings > Environments). Approve only
+    # after the signed release is published, so no image ships ahead of the offline signature.
+    environment: ghcr
     permissions:
       contents: read
       packages: write
@@ -158,10 +166,10 @@ jobs:
           provenance: mode=max
           sbom: true
           build-args: SOURCE_DATE_EPOCH=${{ steps.sde.outputs.epoch }}
-        env:
-          SOURCE_DATE_EPOCH: ${{ steps.sde.outputs.epoch }}
           # Version tag only, no mutable "latest" tag. Deploy by digest (printed in the job summary).
           tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.sde.outputs.epoch }}
       - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-name: ghcr.io/${{ github.repository }}
