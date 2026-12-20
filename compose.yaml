@@ -1,6 +1,6 @@
 # docker compose up -d --build                        (builds the image locally from uv.lock)
 # or pull the signed release instead of building: set PQC_IMAGE to the GHCR version tag pinned by digest,
-#   PQC_IMAGE=ghcr.io/davejroy/pqc-posture-mcp:v2.0.1@sha256:<digest from the release job summary>
+#   PQC_IMAGE=ghcr.io/davejroy/pqc-posture-mcp:v2.0.2@sha256:<digest from the release job summary>
 #   docker compose up -d --no-build
 # Every server sits behind Traefik (tls option m2m@file, internal allow-list). No ports are published.
 # PROXY_TRUSTED_IP is Traefik's own fixed address on $PROXY_NETWORK (one IP, not the network's CIDR, so no
@@ -24,7 +24,7 @@ x-hardening: &hardening
 services:
   pqc-posture-mcp:
     <<: *hardening
-    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.1}
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.2}
     build: .
     command: ["pqc-posture-mcp"]
     environment:
@@ -55,7 +55,7 @@ services:
 
   pqc-skills-mcp:
     <<: *hardening
-    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.1}
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.2}
     command: ["pqc-skills-mcp"]
     environment:
       MCP_PORT: "8712"
@@ -88,7 +88,7 @@ services:
   pqc-remote-mcp:
     <<: *hardening
     profiles: ["remote"]
-    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.1}
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.0.2}
     command: ["pqc-remote-mcp"]
     environment:
       MCP_PORT: "8713"
