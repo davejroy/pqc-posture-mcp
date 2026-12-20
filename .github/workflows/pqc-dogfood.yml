@@ -30,7 +30,9 @@ jobs:
         with:
           path: "src"
           profile: "S"
-          fail-on: "none"
+          # Regression gate: today's self-scan scores 60/100 (the HIGH findings are the intentional
+          # no-verify probe sockets that must read expired/self-signed certs). Fail if readiness drops.
+          fail-on: "score:60"
           sarif-file: "pqc-dogfood.sarif"
           cbom-file: "pqc-dogfood-cbom.json"
           upload-sarif: "true"

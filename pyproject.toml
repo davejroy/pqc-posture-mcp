@@ -19,7 +19,7 @@ keywords = [
   "cyclonedx", "zero-trust", "nist-800-207", "cmmc", "fedramp", "owasp", "fastmcp", "tyrvant",
 ]
 classifiers = [
-  "Development Status :: 5 - Production/Stable",
+  "Development Status :: 4 - Beta",
   "Programming Language :: Python :: 3",
   "Programming Language :: Python :: 3.12",
   "Programming Language :: Python :: 3.13",
@@ -30,7 +30,7 @@ classifiers = [
 dependencies = [
   "fastmcp>=4.2.7,<5.0",
   "pyyaml>=6.0",
-  "cryptography>=42.0",
+  "cryptography>=44.0.1",  # CVE-2024-26130 (42.0.4), CVE-2024-12797 (44.0.1)
   "cyclonedx-python-lib[json-validation]>=8",
 ]
 
@@ -77,11 +77,86 @@ target-version = "py312"
 line-length = 120
 
 [tool.ruff.lint]
-select = ["E4", "E7", "E9", "F"]
+# B = flake8-bugbear, S = flake8-bandit (security). Pre-existing findings are suppressed per file below
+# (each one reviewed); new code in any other file gets the full rule set.
+select = ["E4", "E7", "E9", "F", "B", "S"]
 ignore = ["F601"]  # Intentional Unicode homoglyph mapping tables in scope.py
+
+[tool.ruff.lint.per-file-ignores]
+# Tests: plain asserts, argv-list subprocess calls, synthetic secrets/bind addresses, broad pytest.raises.
+"tests/**" = ["S101", "S603", "S104", "S105", "B017"]
+# Maintainer scripts: argv-list subprocess calls to git/gh/uv found on PATH (no shell).
+"scripts/**" = ["S603", "S607"]
+# argv-list subprocess calls (no shell) to openssl / ssh resolved via shutil.which.
+"src/pqc_posture_mcp/integrity.py" = ["S603"]
+"src/pqc_posture_mcp/ssh_probe.py" = ["S603"]
+"src/pqc_posture_mcp/tls_handshake.py" = ["S603", "S110"]
+# Best-effort cleanup / optional platform probes where failure must stay silent. Follow-up: log at debug.
+"src/pqc_mcp_common/audit.py" = ["S110"]
+"src/pqc_mcp_common/fips.py" = ["S110"]
+"src/pqc_mcp_common/runner.py" = ["S110"]
+# Fixed https CMVP URL. Follow-up: assert the scheme before urlopen.
+"src/pqc_posture_mcp/cmvp.py" = ["S310"]
+# "secret_warning" is a user-facing message key, not a credential.
+"src/pqc_posture_mcp/tools_gap.py" = ["S105"]
+"src/pqc_remote_mcp/server.py" = ["S105"]
+# Follow-ups for the owning modules (behaviour-preserving fixes, left to avoid cross-PR conflicts):
+"src/pqc_posture_mcp/codescan_ast.py" = ["B905"]  # zip() without strict=
+"src/pqc_posture_mcp/scheduler.py" = ["B007"]     # unused loop variable
+"src/pqc_posture_mcp/store.py" = ["B904"]         # raise ... from inside except
+"src/pqc_posture_mcp/zt_graph.py" = ["B023"]      # closure over loop variable (called inside the loop)
 
 [tool.mypy]
 python_version = "3.12"
+# Modules that type-check cleanly today (CI runs plain `uv run mypy`). Add a module here once it passes;
+# remaining modules are a tracked follow-up.
+files = [
+  "src/pqc_all_mcp/__init__.py",
+  "src/pqc_all_mcp/server.py",
+  "src/pqc_mcp_common/__init__.py",
+  "src/pqc_mcp_common/auth.py",
+  "src/pqc_mcp_common/brand.py",
+  "src/pqc_mcp_common/errors.py",
+  "src/pqc_mcp_common/http_guard.py",
+  "src/pqc_mcp_common/runner.py",
+  "src/pqc_mcp_common/secrets.py",
+  "src/pqc_mcp_common/zt_pqc.py",
+  "src/pqc_posture_mcp/__init__.py",
+  "src/pqc_posture_mcp/cbom.py",
+  "src/pqc_posture_mcp/cert_strength.py",
+  "src/pqc_posture_mcp/certs.py",
+  "src/pqc_posture_mcp/cnsa_score.py",
+  "src/pqc_posture_mcp/codescan.py",
+  "src/pqc_posture_mcp/codescan_ast.py",
+  "src/pqc_posture_mcp/codescan_docs.py",
+  "src/pqc_posture_mcp/codescan_rules.py",
+  "src/pqc_posture_mcp/codescan_structured.py",
+  "src/pqc_posture_mcp/deadline.py",
+  "src/pqc_posture_mcp/drift.py",
+  "src/pqc_posture_mcp/evidence_pack.py",
+  "src/pqc_posture_mcp/exporters.py",
+  "src/pqc_posture_mcp/fw_verify.py",
+  "src/pqc_posture_mcp/integrity.py",
+  "src/pqc_posture_mcp/migration_planner.py",
+  "src/pqc_posture_mcp/remediate.py",
+  "src/pqc_posture_mcp/sbom_bridge.py",
+  "src/pqc_posture_mcp/scan_cli.py",
+  "src/pqc_posture_mcp/scheduler.py",
+  "src/pqc_posture_mcp/ssh_probe.py",
+  "src/pqc_posture_mcp/standards.py",
+  "src/pqc_posture_mcp/tls_versions.py",
+  "src/pqc_posture_mcp/tools_math.py",
+  "src/pqc_posture_mcp/tools_v2.py",
+  "src/pqc_posture_mcp/untrusted.py",
+  "src/pqc_posture_mcp/zt_graph.py",
+  "src/pqc_remote_mcp/__init__.py",
+  "src/pqc_remote_mcp/server.py",
+  "src/pqc_setup/__init__.py",
+  "src/pqc_setup/__main__.py",
+  "src/pqc_setup/cli.py",
+  "src/pqc_skills_mcp/__init__.py",
+  "src/pqc_skills_mcp/content.py",
+]
 ignore_missing_imports = true
 warn_unused_ignores = true
 no_implicit_optional = true

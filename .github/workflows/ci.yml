@@ -5,6 +5,7 @@ on:
   pull_request:
     types: [opened, synchronize, ready_for_review]
   workflow_dispatch:
+  workflow_call:  # release.yml gates every publish job on this whole workflow
 permissions:
   contents: read
 # Actions are pinned to full commit SHAs for supply-chain integrity; Dependabot keeps them current.
@@ -33,6 +34,8 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         with:
@@ -43,22 +46,52 @@ jobs:
         run: uv run python -c "from pathlib import Path; from pqc_skills_mcp.content import verify_manifest; ok, probs = verify_manifest(Path('src/pqc_skills_mcp/content')); assert ok, probs; print('MANIFEST OK')"
       - name: Verify plugin copy in sync
         run: uv run python scripts/build_plugin.py --check
-      - name: Lint (ruff) and type-check new/auditor modules (mypy)
+      - name: Lint (ruff incl. bugbear + bandit rules) and type-check (mypy, module list in pyproject.toml)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: |
-          uv run ruff check src/ tests/
-          uv run mypy src/pqc_posture_mcp/codescan.py src/pqc_posture_mcp/codescan_rules.py src/pqc_posture_mcp/codescan_ast.py src/pqc_posture_mcp/codescan_structured.py src/pqc_posture_mcp/codescan_docs.py src/pqc_posture_mcp/cnsa_score.py src/pqc_posture_mcp/exporters.py src/pqc_posture_mcp/sbom_bridge.py src/pqc_posture_mcp/remediate.py src/pqc_posture_mcp/scan_cli.py
+          uv run ruff check src/ tests/ scripts/
+          uv run mypy
       - name: Run pytest
         run: uv run pytest -q -rs
       - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+      # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
+      # upload never fails CI. Coverage is also imported by SonarCloud (sonar.python.coverage.reportPaths).
       - name: Upload coverage to Codecov (pinned SHA)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         uses: codecov/codecov-action@0fb7174895f61a3b6b78fc075e0cd60383518dac # v5
         with:
           files: ./coverage.xml
           fail_ci_if_error: false
+
+  supply-chain:
+    name: pip-audit, actionlint, shellcheck (hash-locked tools)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"  # requirements/ci-tools.txt is compiled for 3.12
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
+      - name: Install CI tools (hash-locked)
+        run: |
+          python -m venv "$RUNNER_TEMP/tools"
+          "$RUNNER_TEMP/tools/bin/python" -m pip install --require-hashes --no-deps --no-cache-dir -r requirements/ci-tools.txt
+          echo "$RUNNER_TEMP/tools/bin" >> "$GITHUB_PATH"
+      - name: pip-audit the locked runtime + test dependencies (uv.lock export)
+        run: |
+          uv export --frozen --extra test --no-emit-project --format requirements-txt -o "$RUNNER_TEMP/locked.txt"
+          pip-audit --strict --require-hashes --disable-pip -r "$RUNNER_TEMP/locked.txt"
+      - name: actionlint (GitHub workflows; shellcheck on run blocks)
+        run: actionlint -color
+      - name: shellcheck (installers and maintainer scripts)
+        run: shellcheck installers/install.sh scripts/*.sh
 
   manifest:
     name: SHA-512 manifest in sync
@@ -85,6 +118,8 @@ jobs:
         with:
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - name: Check OpenSSL version
         run: |
           if ! command -v openssl >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq openssl; fi

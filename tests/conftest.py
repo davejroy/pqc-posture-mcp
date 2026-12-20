@@ -85,6 +85,14 @@ def _openssl35_cli() -> str | None:
     return None
 
 
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(tmp_path_factory, monkeypatch):
+    """Keep every test off the real CBOM store (~/.local/share/pqc-posture-mcp or $PQC_DATA_DIR).
+    Tools such as pqc_score_readiness merge stored scans by default, so a maintainer's own data would
+    change results (a score of 80 instead of 100). Tests that need a store set PQC_DATA_DIR themselves."""
+    monkeypatch.setenv("PQC_DATA_DIR", str(tmp_path_factory.mktemp("pqc-data", numbered=True) / "store"))
+
+
 @pytest.fixture(scope="session", autouse=True)
 def _handshake_python():
     """Grades S and H1024 need a completed handshake. Point the probe at the OpenSSL 3.5 Python
