@@ -2,6 +2,8 @@
 # SPDX-License-Identifier: Apache-2.0
 """Config lint rules."""
 
+import pytest
+
 from pqc_posture_mcp.lint import lint_config
 
 
@@ -50,6 +52,16 @@ def test_sshd_classical_kex_flagged():
     assert r["grade"] == "H768" and {"SSH-02", "SSH-04"} <= rules(r)
 
 
+def test_sshd_classical_only_fails_profile_t():
+    r = lint_config("sshd", "KexAlgorithms curve25519-sha256,diffie-hellman-group14-sha256\n", profile="T")
+    assert r["grade"] == "C" and "SSH-07" in rules(r) and r["verdict"] == "fail"
+
+
+def test_sshd_hybrid_passes_profile_t_without_ssh07():
+    r = lint_config("sshd", "KexAlgorithms mlkem768x25519-sha256,curve25519-sha256\n", profile="T")
+    assert r["grade"] == "H768" and "SSH-07" not in rules(r)
+
+
 def test_swanctl_reference_form_is_s():
     cfg = """connections {
   core {
@@ -85,3 +97,32 @@ def test_secret_detected_and_not_echoed():
     r = lint_config("wireguard", f"[Interface]\nPrivateKey = {key}\n[Peer]\nPublicKey = abc\n")
     assert r["secrets_detected"] and r["findings"][0]["rule"] == "SECRET-00"
     assert key not in str(r)
+
+
+@pytest.mark.parametrize("line", ["KexAlgorithms -diffie-hellman-group14-sha256",
+                                  "KexAlgorithms +diffie-hellman-group14-sha256",
+                                  "KexAlgorithms ^curve25519-sha256"])
+def test_sshd_kex_modifiers_keep_default_pq(line):
+    r = lint_config("sshd", line + "\n", profile="T", role="server")
+    rules = {x["rule"] for x in r["findings"]}
+    assert r["grade"] == "H768" and "SSH-07" not in rules and "SSH-01" in rules and r["verdict"] == "pass"
+
+
+def test_sshd_kex_minus_removing_all_pq_fails_profile_t():
+    r = lint_config("sshd", "KexAlgorithms -mlkem*,sntrup*\n", profile="T", role="server")
+    assert r["grade"] == "C" and "SSH-07" in {x["rule"] for x in r["findings"]} and r["verdict"] == "fail"
+
+
+def test_sshd_kex_minus_everything_is_flagged_not_graded():
+    r = lint_config("sshd", "KexAlgorithms -*\n", profile="T", role="server")
+    assert r["grade"] == "FAIL" and r["verdict"] == "fail"
+    assert any(x["rule"] == "SSH-01" and x["severity"] == "high" and "empty" in x["message"] for x in r["findings"])
+
+
+@pytest.mark.parametrize("line", ["KexAlgorithms ^curve*", "KexAlgorithms +diffie-hellman-group1*",
+                                  "KexAlgorithms ^mlkem*", "KexAlgorithms +curve25519-sha256,ecdh-?ha2*"])
+def test_sshd_kex_wildcard_with_plus_or_caret_is_invalid(line):
+    # sshd only takes wildcards with '-'; with '+' or '^' it refuses the config and does not start.
+    r = lint_config("sshd", line + "\n", profile="T", role="server")
+    assert r["grade"] == "FAIL" and r["verdict"] == "fail"
+    assert any(x["rule"] == "SSH-01" and x["severity"] == "high" and "wildcard" in x["message"] for x in r["findings"])

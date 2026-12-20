@@ -8,8 +8,16 @@ updates:
     directory: "/requirements"
     schedule:
       interval: "weekly"
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
   - package-ecosystem: "docker"
     directory: "/"
+    schedule:
+      interval: "weekly"
+  - package-ecosystem: "docker"
+    directory: "/deploy/fips"
     schedule:
       interval: "weekly"
   - package-ecosystem: "github-actions"

@@ -2,6 +2,17 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## 2.0.2 (2026-12-18): Lint, Secret-Scan and Test Fixes from the Dogfood Run ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47), [#48](https://github.com/davejroy/pqc-posture-mcp/pull/48), [#54](https://github.com/davejroy/pqc-posture-mcp/pull/54), [#55](https://github.com/davejroy/pqc-posture-mcp/pull/55), [#57](https://github.com/davejroy/pqc-posture-mcp/pull/57))
+
+- **sshd lint, Profile T ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47)):** An `sshd_config` whose `KexAlgorithms` left only classical key exchange used to pass Profile T. It now fails with `SSH-07`. The `+`, `-` and `^` modifiers are resolved against the OpenSSH 10.x default list, and a list that resolves to nothing is graded `FAIL` with a high `SSH-01` finding.
+- **Secret scan ([#48](https://github.com/davejroy/pqc-posture-mcp/pull/48)):** The stock Ubuntu `openssl.cnf` no longer raises a false secret hit. OpenSSL references (`$section::name`, `env:`, `fd:`, `file:`, `stdin`, short `pass:` values) are skipped only when the reference is the whole value, so a real secret that starts with one of those words is still flagged.
+- **Review follow-ups ([#57](https://github.com/davejroy/pqc-posture-mcp/pull/57)):** A `KexAlgorithms` line that uses a wildcard with `+` or `^` (for example `^curve*`) is now graded `FAIL` with a high `SSH-01` finding, because sshd rejects that line and will not start. Wildcards are still allowed with `-`. The secret scan no longer treats a `pass:` value with a backslash as short, so `pass:abc\#defghijk` is flagged again; OpenSSL reads an escaped space or `#` as part of the passphrase.
+- **README ratings ([#54](https://github.com/davejroy/pqc-posture-mcp/pull/54)):** Ratings rows refreshed from the Dec 18 re-score.
+- **Test reliability ([#55](https://github.com/davejroy/pqc-posture-mcp/pull/55)):** The TLS test servers no longer race for a port, which had made some grading tests flaky in CI.
+- **Version:** bumped to `2.0.2` across the package, plugin manifests, `server.json`, man pages and container tags in the docs.
+
+---
+
 ## 2.0.1 (2026-12-16) — SonarQube Cloud `A/A/A/A` Hardening, `80%` Coverage, Codecov, `CODE_OF_CONDUCT.md` & SSH-Signed Release Tags ([#27](https://github.com/davejroy/pqc-posture-mcp/pull/27), [#28](https://github.com/davejroy/pqc-posture-mcp/pull/28), [#29](https://github.com/davejroy/pqc-posture-mcp/pull/29), [#30](https://github.com/davejroy/pqc-posture-mcp/pull/30), [#31](https://github.com/davejroy/pqc-posture-mcp/pull/31))
 
 - **SonarQube Cloud `A/A/A/A` & `Quality Gate: PASSED` (`0` open issues):** Hardened regexes across `remediate.py`, `codescan_structured.py`, `lint.py`, `certs.py`, `http_guard.py`, `secrets.py`, and `content.py` against super-linear backtracking; replaced sleep polling in `scheduler.py` with `asyncio.Condition`; removed dead branch in `tls_handshake.py`; escaped Trojan-Source bidi literals in `governance.py`; tightened `.clusterfuzzlite/Dockerfile`, `deploy/fips/Dockerfile.fips` (`--only-binary :all:`), and `deploy/kubernetes/pqc-mcp.yaml` (`ephemeral-storage` limits + pinned tag); added `.sonarcloud.properties`.

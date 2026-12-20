@@ -36,12 +36,12 @@
 
 | Platform | Verified Score / Status | Link |
 |---|---|---|
-| **OpenSSF Best Practices** | **Silver Badge** (achieved 2026-12-16) | [Project #18029](https://www.bestpractices.dev/projects/18029) |
+| **OpenSSF Best Practices** | **Silver Badge** (achieved 2026-12-16; Silver `55/55` and Passing `67/67` criteria met) | [Project #18029](https://www.bestpractices.dev/projects/18029) |
 | **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · `0` Open Issues · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
-| **Codecov** | **`89%` (`88.56%`) Statement Coverage** (Linux/macOS/Windows CI, `545+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
-| **Glama MCP Directory** | **TDQS Grade `A` · `4.6 / 5.0` (`92%`) · `15/15` All-A Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness · `4/5` Disambiguation · License `A` · Quality `A` · Maintenance `B` · Profile `100%`) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
+| **Codecov** | **`88.63%` line coverage on `main`** (2026-12-17; live figure in the badge above. Linux/macOS/Windows CI, `580+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
+| **Glama MCP Directory** | **TDQS Grade `A` · `4.6 / 5.0` (`92%`) · `15/15` All-A Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness · `4/5` Disambiguation · License `A` · Quality `A` · Activity `Maintained` · Profile `100%`) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | **`Verified` · `Featured` · Owner-Claimed** (`v2.0.1`, unified tool surface synced) | [MCP.so Listing](https://mcp.so/servers/pqc-posture-mcp) |
-| **OpenSSF Scorecard** | **`7.9 / 10` overall** (2026-12-16; live score in the viewer) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
+| **OpenSSF Scorecard** | **`7.9 / 10` overall** (2026-12-18; live score in the viewer) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
 | **Supply Chain & Signing** | **`0` Dependabot Alerts · Google `deps.dev` `0` Advisories + PEP 740 · `v2.0.1`+ tags SSH-signed (verify with the allowed-signers file), Immutable Releases, Sigstore-signed + provenance-attested PyPI artifacts, provenance-attested GHCR image** | [SECURITY.md](SECURITY.md) |
 
 # pqc-posture-mcp
@@ -90,7 +90,7 @@ pqc-setup install --client print    # Print copy-paste JSON / TOML / CLI snippet
 | **Windows PowerShell** | `irm https://github.com/davejroy/pqc-posture-mcp/releases/latest/download/install-all.ps1 \| iex` |
 | **Claude Code Plugin** | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` *(requires [`uv`](https://docs.astral.sh/uv/getting-started/installation/): the plugin starts its MCP server with `uvx`)* |
 | **FIPS 140-3 Host / VM** | `pqc-setup install --client <client> --fips --fips-strict` — see [`docs/FIPS-140-3-INSTALL.md`](docs/FIPS-140-3-INSTALL.md) |
-| **Docker / Kubernetes / Air-Gapped** | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` (or pin by digest) — see [`DEPLOY.md`](DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md) |
+| **Docker / Kubernetes / Air-Gapped** | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.0.2` (or pin by digest) — see [`DEPLOY.md`](DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](docs/ENTERPRISE-INTEGRATION.md) |
 
 Verify any install with `pqc-setup doctor` (or `pqc-setup doctor --fips` on a FIPS 140-3 VM).
 
@@ -240,10 +240,10 @@ Need a live PQC/Zero-Trust assessment, enterprise deployment, or custom MCP inte
 | **Remote MCP (`pqc-remote-mcp`)** | Zero-network read-only Streamable HTTP server — self-hostable today; a Tyrvant-hosted endpoint is planned | [DEPLOY.md](DEPLOY.md) |
 | **Privacy Policy** | Stateless zero-retention data handling policy | [PRIVACY.md](PRIVACY.md) |
 | **PyPI** | Official Python package (`uv tool install pqc-posture-mcp`) | [pypi.org/project/pqc-posture-mcp](https://pypi.org/project/pqc-posture-mcp/) |
-| **GHCR Container** | Build-provenance-attested Docker image (`:v2.0.1`) | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
+| **GHCR Container** | Build-provenance-attested Docker image (`:v2.0.2`) | [ghcr.io/davejroy/pqc-posture-mcp](https://github.com/davejroy/pqc-posture-mcp/pkgs/container/pqc-posture-mcp) |
 | **Official MCP Registry** | Canonical `io.github.davejroy/pqc-posture-mcp` listing | [registry.modelcontextprotocol.io](https://registry.modelcontextprotocol.io/v0/servers?search=pqc-posture-mcp) |
 | **Hugging Face Space** | Live zero-install browser interactive demo | [huggingface.co/spaces/kilroyisalive/pqc-posture-mcp](https://huggingface.co/spaces/kilroyisalive/pqc-posture-mcp) |
-| **OpenSSF Best Practices** | Silver Badge (achieved 2026-12-16, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |
+| **OpenSSF Best Practices** | Silver Badge (achieved 2026-12-16; Silver `55/55`, Passing `67/67` criteria, Project `#18029`) | [bestpractices.dev/en/projects/18029](https://www.bestpractices.dev/en/projects/18029) |
 | **OpenSSF Scorecard** | Automated continuous supply-chain security score | [scorecard.dev (davejroy/pqc-posture-mcp)](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
 | **Glama MCP Directory** | Approved MCP directory listing & container inspection | [glama.ai/mcp/servers/@davejroy/pqc-posture-mcp](https://glama.ai/mcp/servers/@davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | Community MCP server catalog listing | [mcp.so/servers/pqc-posture-mcp](https://mcp.so/servers/pqc-posture-mcp) |
