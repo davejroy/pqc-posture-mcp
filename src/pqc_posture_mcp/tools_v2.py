@@ -23,6 +23,7 @@ from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field, ValidationError, validate_call
 
+from pqc_posture_mcp import scheduler
 from pqc_posture_mcp.untrusted import sanitize_text
 
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
@@ -179,12 +180,16 @@ def register(
         if protocol == "many":
             if not targets:
                 raise ToolError("targets is required when protocol='many'")
-            return await _probe_call(
-                handlers["pqc_probe_many"],
-                targets=targets,
-                authorized_to_scan=authorized_to_scan,
-                timeout_s=timeout_s,
-            )
+            tok = scheduler.SHARED_PROBE_SEMAPHORE.set(_probe_semaphore())
+            try:
+                return await _call(
+                    handlers["pqc_probe_many"],
+                    targets=targets,
+                    authorized_to_scan=authorized_to_scan,
+                    timeout_s=timeout_s,
+                )
+            finally:
+                scheduler.SHARED_PROBE_SEMAPHORE.reset(tok)
         if not host:
             raise ToolError(f"host is required when protocol='{protocol}'")
         if protocol == "tls":

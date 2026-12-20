@@ -17,6 +17,8 @@ Mathematical design:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from contextvars import ContextVar
 import ipaddress
 import math
 import time
@@ -165,6 +167,11 @@ class AimdConcurrencyGovernor:
         return out
 
 
+SHARED_PROBE_SEMAPHORE: ContextVar[asyncio.Semaphore | None] = ContextVar(
+    "pqc_shared_probe_semaphore", default=None
+)
+
+
 async def run_scheduled_batch_async(
     targets: list[Any],
     worker: Callable[[Any], dict[str, Any]],
@@ -186,6 +193,8 @@ async def run_scheduled_batch_async(
     slot_ready = asyncio.Condition()
     results: list[dict[str, Any] | None] = [None] * len(targets)
 
+    shared_sem = SHARED_PROBE_SEMAPHORE.get()
+
     async def _run_one(job: ScheduledJob) -> None:
         async with slot_ready:
             await slot_ready.wait_for(lambda: gov.can_admit(job.subnet))
@@ -193,9 +202,14 @@ async def run_scheduled_batch_async(
         async with sem:
             timed_out = False
             try:
-                res = await asyncio.to_thread(worker, targets[job.index])
-                errs = " ".join(str(e).lower() for e in (res.get("errors") or []))
-                timed_out = res.get("grade") == "FAIL" and ("timeout" in errs or "timed out" in errs)
+                async with (shared_sem if shared_sem is not None else contextlib.nullcontext()):
+                    res = await asyncio.to_thread(worker, targets[job.index])
+                explicit_timeout = res.pop("_timed_out", None) if isinstance(res, dict) else None
+                if explicit_timeout is not None:
+                    timed_out = bool(explicit_timeout)
+                else:
+                    errs = " ".join(str(e).lower() for e in (res.get("errors") or []))
+                    timed_out = res.get("grade") == "FAIL" and ("timeout" in errs or "timed out" in errs)
                 results[job.index] = res
             finally:
                 async with slot_ready:

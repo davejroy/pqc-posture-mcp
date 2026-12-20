@@ -498,9 +498,15 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
                 db.add_history({"target": f"{host}:{r['port']}", **_summary(r)})
                 return _summary(r)
             except (ScopeError, ToolError, ValueError, TypeError) as exc:
-                return fail(generic_probe_error(str(exc)))
+                raw_msg = str(exc)
+                res = fail(generic_probe_error(raw_msg))
+                raw_lo = raw_msg.lower()
+                res["_timed_out"] = "timeout" in raw_lo or "timed out" in raw_lo
+                return res
             except Exception as exc:
-                return fail(f"target error ({type(exc).__name__})")
+                res = fail(f"target error ({type(exc).__name__})")
+                res["_timed_out"] = isinstance(exc, TimeoutError)
+                return res
 
         # Async scheduler: each probe runs in a worker thread, so the server event loop stays free.
         results, sched_telemetry = await scheduler.run_scheduled_batch_async(

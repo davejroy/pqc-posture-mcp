@@ -367,13 +367,17 @@ def _untestable_group(host: str, port: int, group: str, *, sni: str | None,
     try:
         advertised, detail, suite_name = _hrr_probe(
             host, port, group, sni=sni, starttls=starttls, deadline=deadline)
-    except Exception:  # noqa: BLE001 - any doubt (incl. connect failure) keeps the group untestable
+    except (TimeoutError, OSError):
+        return GroupResult(group, False, "timeout", verification="timeout")
+    except Exception:  # noqa: BLE001 - any other doubt keeps the group untestable
         return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
     if advertised:
         return GroupResult(
             group, False, f"advertised, unverified ({detail}); {pq_untestable_detail()}", suite_name,
             advertised=True, verification="untestable", evidence={"hrr": True})
-    if detail == "timeout" or detail.startswith("no-tls13:") or detail == "malformed ServerHello":
+    if detail == "timeout":
+        return GroupResult(group, False, "timeout", verification="timeout")
+    if detail.startswith("no-tls13:") or detail == "malformed ServerHello":
         return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
     # Alert, "server picked <other>", or no TLS 1.3: the server declined the group itself.
     return GroupResult(group, False, detail, suite_name, verification="rejected")
@@ -513,6 +517,7 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
               starttls: str | None = None, groups: list[str] | None = None,
               timeout: float = 5.0, _allow_sni_discovery: bool = True) -> TlsProbeResult:
     start = time.monotonic()
+    restricted_groups = groups is not None
     groups = groups or DEFAULT_ORDER
     results: list[GroupResult] = []
     errors: list[str] = []
@@ -608,7 +613,7 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
         r.detail.startswith(("alert:", "server did not negotiate TLS 1.3", "ServerHello without extensions"))
         for r in results)
     if (grade == "FAIL" and not accepted and not tls13 and not untestable and answered_no_tls13
-            and not errors and not overall.expired()):
+            and not restricted_groups and not errors and not overall.expired()):
         legacy = _legacy_versions(host, port, sni=sni, starttls=starttls,
                                   timeout=min(timeout, max(overall.remaining(), 0.5)))
     if legacy:

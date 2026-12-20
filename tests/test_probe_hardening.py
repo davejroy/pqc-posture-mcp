@@ -619,3 +619,62 @@ async def test_health_reports_ssh_client_and_pq_testability(store, monkeypatch):
     assert d["ssh_client"] is False and d["ssh_negotiate_requested"] is True and d["ssh_negotiate_ready"] is False
     assert d["status"] != "ok"
     assert "pq_tls_testable" in d and any(x["id"] == "ssh_negotiate" and x["status"] == "warn" for x in d["checks"])
+
+
+def test_restricted_groups_does_not_claim_legacy_only(monkeypatch):
+    monkeypatch.setattr(
+        tls_probe,
+        "probe_group",
+        lambda host, port, group, **kw: tls_probe.GroupResult(
+            group, False, "alert:handshake_failure", verification="rejected"
+        ),
+    )
+    called = []
+    monkeypatch.setattr(tls_probe, "_legacy_versions", lambda *a, **k: (called.append(True) or ["TLS1.2"]))
+    r = tls_probe.probe_tls("127.0.0.1", 443, groups=["MLKEM1024"], timeout=1.0, _allow_sni_discovery=False)
+    assert r.grade == "FAIL"
+    assert not called
+    assert not any("legacy TLS only" in n for n in r.notes)
+    # Full default group set (groups=None) still detects legacy TLS 1.2-only endpoints as Grade C.
+    r_full = tls_probe.probe_tls("127.0.0.1", 443, groups=None, timeout=1.0, _allow_sni_discovery=False)
+    assert r_full.grade == "C" and called and any("legacy TLS only" in n for n in r_full.notes)
+
+
+def test_untestable_group_timeout_returns_timeout_verification(monkeypatch):
+    monkeypatch.setattr(tls_probe, "_hrr_probe", lambda *a, **k: (False, "timeout", None))
+    t = tls_probe._untestable_group("127.0.0.1", 1, "MLKEM1024", sni=None, starttls=None,
+                                    deadline=tls_probe.Deadline.after(1))
+    assert t.verification == "timeout"
+    monkeypatch.setattr(tls_probe, "_hrr_probe", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("hang")))
+    t2 = tls_probe._untestable_group("127.0.0.1", 1, "MLKEM1024", sni=None, starttls=None,
+                                     deadline=tls_probe.Deadline.after(1))
+    assert t2.verification == "timeout"
+
+
+async def test_shared_probe_semaphore_caps_batch_workers():
+    from pqc_posture_mcp import scheduler
+
+    active = 0
+    peak = 0
+    lock = threading.Lock()
+
+    def worker(t):
+        nonlocal active, peak
+        with lock:
+            active += 1
+            peak = max(peak, active)
+        time.sleep(0.05)
+        with lock:
+            active -= 1
+        return {"host": t["host"], "grade": "FAIL", "errors": ["target unreachable (connection failed, timed out or filtered)"], "_timed_out": False}
+
+    targets = [{"host": f"192.0.2.{i}", "port": 443} for i in range(1, 5)]
+    tok = scheduler.SHARED_PROBE_SEMAPHORE.set(asyncio.Semaphore(1))
+    try:
+        results, telemetry = await scheduler.run_scheduled_batch_async(targets, worker, max_workers=4)
+    finally:
+        scheduler.SHARED_PROBE_SEMAPHORE.reset(tok)
+    assert peak == 1
+    assert all("_timed_out" not in r for r in results)
+    subnet_stats = next(iter(telemetry["subnets"].values()))
+    assert subnet_stats["timeouts"] == 0
