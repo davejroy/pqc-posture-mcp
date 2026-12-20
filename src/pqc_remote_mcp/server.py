@@ -512,18 +512,10 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             )
         except codescan.CodeScanError as exc:
             raise ToolError(str(exc)) from exc
-        out = {
-            "files_scanned": res.files_scanned,
-            "bytes_scanned": res.bytes_scanned,
-            **codescan.summarize(res),
-            "findings": res.findings,
-            "dependencies": res.dependencies,
-            "skipped": res.skipped[:50],
-            "truncated": res.truncated,
-            "fact_ids": ["omb-m2615", "cnsa2-algorithms", "nist-sp800-52r2"],
-        }
+        # Repository-derived strings are fenced as UNTRUSTED SCAN EVIDENCE (LLM01).
+        out = codescan.mcp_payload(res)
+        out["fact_ids"] = ["omb-m2615", "cnsa2-algorithms", "nist-sp800-52r2"]
         if res.secrets_found:
-            out["secrets_found"] = res.secrets_found
             out["secret_warning"] = (
                 "Private key or hardcoded secret material is present in the submitted source/config. "
                 "Rotate those keys and remove them from history. Their contents were not echoed."
