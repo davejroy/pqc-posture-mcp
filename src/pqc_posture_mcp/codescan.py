@@ -484,6 +484,8 @@ def read_regular_file(p: Path) -> str:
             data = fh.read(MAX_TOTAL_BYTES + 1)
     finally:
         os.close(fd)
+    if len(data) > MAX_TOTAL_BYTES:
+        raise CodeScanError(f"file exceeds {MAX_TOTAL_BYTES}-byte total limit")
     return data.decode("utf-8", errors="replace")
 
 
@@ -531,6 +533,9 @@ def collect_tree(
                     _skip(skips, counter, rel, f"over the {MAX_TOTAL_BYTES}-byte total limit", coverage=True)
                     continue
                 content = read_regular_file(p)
+            except CodeScanError:
+                _skip(skips, counter, rel, f"over the {MAX_TOTAL_BYTES}-byte total limit", coverage=True)
+                continue
             except OSError as exc:
                 _skip(skips, counter, rel, f"unreadable: {type(exc).__name__}", coverage=True)
                 continue

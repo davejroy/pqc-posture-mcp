@@ -366,3 +366,19 @@ def test_wrap_unwrap_roundtrip():
     w = untrusted.wrap_untrusted("src/a b.py", kind="file path", max_len=300)
     assert untrusted.unwrap_untrusted(w) == "src/a b.py"
     assert untrusted.unwrap_untrusted("plain") == "plain"
+
+
+def test_oversized_multibyte_single_file_marks_coverage_gap(tmp_path):
+    from pqc_posture_mcp import scan_cli
+
+    big = tmp_path / "big_utf8.py"
+    # 3-byte UTF-8 char repeated so byte length > MAX_TOTAL_BYTES while char count < MAX_TOTAL_BYTES
+    pad_chars = (codescan.MAX_TOTAL_BYTES // 3) + 10_000
+    big.write_text("# " + ("\u2603" * pad_chars) + "\nimport hashlib\nhashlib.md5(b'x')\n", encoding="utf-8")
+    assert big.stat().st_size > codescan.MAX_TOTAL_BYTES
+    with pytest.raises(codescan.CodeScanError):
+        codescan.read_regular_file(big)
+    collected = scan_cli._collect_local(big)
+    assert len(collected) == 1 and collected[0].get("coverage") is True and "skipped" in collected[0]
+    res = codescan.scan_files(collected)
+    assert res["truncated"] is True

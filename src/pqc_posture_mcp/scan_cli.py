@@ -200,6 +200,12 @@ def _collect_local(
                 return []
         try:
             content = codescan.read_regular_file(resolved)
+        except codescan.CodeScanError:
+            return [{
+                "path": resolved.name,
+                "skipped": f"over the {codescan.MAX_TOTAL_BYTES}-byte total limit",
+                "coverage": True,
+            }]
         except OSError as exc:
             raise codescan.CodeScanError(f"Cannot read {target}: {exc}") from exc
         return [{"path": resolved.name, "content": content}]
