@@ -409,9 +409,9 @@ def plan_migration(
             if best_exact is None or g > best_exact[0] or (g == best_exact[0] and hrs < best_exact[1]):
                 best_exact = (g, hrs, members)
         if best_exact is not None and best_exact[0] / _RISK_SCALE > retired_risk + 1e-9:
-            members = set(best_exact[2])
+            best_members = set(best_exact[2])
             schedule, selected, covered_flows, spent_hours, retired_risk = _build_schedule(
-                [a for a in topo if a in members])
+                [a for a in topo if a in best_members])
             chosen_strategy = "exact_enumeration"
             optimality = "exact_optimum (heuristic result was suboptimal)"
         else:

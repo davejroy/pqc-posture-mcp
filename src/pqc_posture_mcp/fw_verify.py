@@ -457,11 +457,18 @@ def _eval_flow(parsed: list[ParsedRule], boxes: tuple[Box, ...], budget: _Budget
 def _fmt_addr(version: int, lo: int, hi: int) -> str:
     if lo == 0 and hi == _vmax(version):
         return "any" if version == 4 else "::/0"
-    cls = ipaddress.IPv4Address if version == 4 else ipaddress.IPv6Address
-    nets = list(ipaddress.summarize_address_range(cls(lo), cls(hi)))
+    if version == 4:
+        a_lo, a_hi = ipaddress.IPv4Address(lo), ipaddress.IPv4Address(hi)
+        nets: list[ipaddress.IPv4Network | ipaddress.IPv6Network] = list(
+            ipaddress.summarize_address_range(a_lo, a_hi)
+        )
+    else:
+        a_lo6, a_hi6 = ipaddress.IPv6Address(lo), ipaddress.IPv6Address(hi)
+        nets = list(ipaddress.summarize_address_range(a_lo6, a_hi6))
     if len(nets) == 1:
         n = nets[0]
         return str(n.network_address) if n.num_addresses == 1 else str(n)
+    cls = ipaddress.IPv4Address if version == 4 else ipaddress.IPv6Address
     return f"{cls(lo)}-{cls(hi)}"
 
 
