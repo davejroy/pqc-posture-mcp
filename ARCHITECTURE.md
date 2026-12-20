@@ -48,7 +48,7 @@ flowchart TB
   - *Mathematical Solvers:* `zt_graph.py`, `fw_verify.py`, `migration_planner.py`, `drift.py`, `tools_math.py`.
 - **`src/pqc_skills_mcp/`**: Read-only skills/docs server (`server.py`), SHA-512 manifest & BM25+PPR+RRF graph retriever (`content.py`), secret-refusing template renderer (`templates.py`), bundled verified content (`content/`).
 - **`src/pqc_all_mcp/`**: Single-process combined server (`19` core unified tools; `23` including 4 compat aliases) mounting `pqc-posture-mcp` + `pqc-skills-mcp` with unified tool-surface pinning.
-- **`src/pqc_remote_mcp/`**: Stateless, zero-network read-only Streamable HTTP server (`14` unified tools) for public/hosted MCP deployment (`https://mcp.tyrvant.com/pqc/mcp`).
+- **`src/pqc_remote_mcp/`**: Stateless, zero-network read-only Streamable HTTP server (`14` unified tools) for self-hosted public MCP deployment (a Tyrvant-hosted endpoint is planned; no public URL yet).
 - **`src/pqc_setup/`**: Cross-platform installer & `pqc-setup doctor` CLI.
 - **CI/CD & IDE Manifests:** Composite GitHub Action (`action.yml`), self-dogfooding workflow (`.github/workflows/pqc-dogfood.yml`), and Google Gemini CLI extension manifest (`gemini-extension.json`).
 

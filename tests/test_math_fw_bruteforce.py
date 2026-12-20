@@ -88,7 +88,7 @@ def first_match(rules: list[dict], pkt: tuple, skip: int | None = None) -> str |
 
 @pytest.mark.parametrize("seed", [1, 2, 3])
 def test_firewall_verifier_matches_bruteforce(seed: int) -> None:
-    rng = random.Random(seed)
+    rng = random.Random(seed)  # noqa: S311 - deterministic test fixture RNG
     for _ in range(70):
         n = rng.randint(2, 6)
         rules = [

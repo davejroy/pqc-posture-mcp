@@ -90,7 +90,7 @@ def _reach(adj: dict[str, set[str]], s: str) -> set[str]:
 
 
 def test_walk_weakest_link_matches_bruteforce_and_bounds_simple_paths() -> None:
-    rng = random.Random(7)
+    rng = random.Random(7)  # noqa: S311 - deterministic test fixture RNG
     grades = ["C", "HX", "H768", "S"]
     for _ in range(150):
         names = [f"n{i}" for i in range(rng.randint(3, 6))]
@@ -128,7 +128,7 @@ def test_walk_weakest_link_matches_bruteforce_and_bounds_simple_paths() -> None:
 
 
 def test_pep_cut_is_minimum_cardinality_bruteforce() -> None:
-    rng = random.Random(11)
+    rng = random.Random(11)  # noqa: S311 - deterministic test fixture RNG
     for _ in range(60):
         names = [f"n{i}" for i in range(5)]
         flows = []
@@ -156,7 +156,7 @@ def test_pep_cut_is_minimum_cardinality_bruteforce() -> None:
 
 
 def test_large_topology_is_bounded() -> None:
-    rng = random.Random(3)
+    rng = random.Random(3)  # noqa: S311 - deterministic test fixture RNG
     fl = [{"src": f"n{rng.randrange(500)}", "dst": f"n{rng.randrange(500)}", "sensitivity": rng.random() * 10 + 0.1}
           for _ in range(5000)]
     fl = [f for f in fl if f["src"] != f["dst"]]

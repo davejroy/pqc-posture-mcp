@@ -112,7 +112,7 @@ def _brute_optimum(assets: list[dict], budget: float) -> float:
 
 
 def test_planner_small_instances_are_optimal_bruteforce() -> None:
-    rng = random.Random(9)
+    rng = random.Random(9)  # noqa: S311 - deterministic test fixture RNG
     for _ in range(40):
         n = rng.randint(2, 8)
         assets = []

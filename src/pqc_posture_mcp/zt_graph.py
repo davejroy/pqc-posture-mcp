@@ -294,7 +294,8 @@ def _walk_weakest_link(
     cur = weakest.src
     while cur != source:
         pe = fwd[cur]
-        assert pe is not None
+        if pe is None:
+            break
         prefix.append(pe)
         cur = pe.src
     prefix.reverse()
@@ -302,7 +303,8 @@ def _walk_weakest_link(
     cur = weakest.dst
     while cur != target:
         se = rev[cur]
-        assert se is not None
+        if se is None:
+            break
         suffix.append(se)
         cur = se.dst
     walk = prefix + [weakest] + suffix

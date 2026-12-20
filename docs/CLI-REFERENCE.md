@@ -15,7 +15,7 @@ Installing `pqc-posture-mcp` (via `uv tool install pqc-posture-mcp` or `pip inst
 | `pqc-all-mcp` | MCP Server (19 core / 23 compat tools) | Combined single-process MCP server (15 unified `pqc_<verb>_<noun>` posture/auditor/math tools + 4 `pqc_skills_*` tools). Default recommended server. |
 | `pqc-posture-mcp` | MCP Server (15 tools) | Unified 15-tool `pqc_<verb>_<noun>` server for live probes, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM store, CMVP, KMS, and 7 math solvers. |
 | `pqc-skills-mcp` | MCP Server (4 core / 8 compat tools) | Offline zero-network Zero-Trust & PQC assessment skills (`pqc_skills_*`), 79 checks, exception register, templates, and BM25+PPR+RRF search. |
-| `pqc-remote-mcp` | MCP Server (14 tools) | Stateless, zero-network read-only Streamable HTTP server for public/hosted remote MCP deployments (`https://mcp.tyrvant.com/pqc/mcp`). |
+| `pqc-remote-mcp` | MCP Server (14 tools) | Stateless, zero-network read-only Streamable HTTP server for public/hosted remote MCP deployments (self-hosted; a Tyrvant-hosted endpoint is planned). |
 
 ---
 
@@ -129,7 +129,7 @@ All MCP servers default to **stdio** transport and **RFC 1918 / loopback private
 | `PQC_BRAND` | `Tyrvant Technologies LLC` | Report branding override (`none` to disable). |
 | `PQC_FIPS_MODE` / `PQC_FIPS_STRICT` | `0` / `0` | Enable FIPS 140-3 posture checks (`PQC_FIPS_STRICT=1` fails closed on non-FIPS hosts). |
 | `PQC_SSH_NEGOTIATE` / `PQC_SSH_NEGOTIATE_TIMEOUT` | `0` / `5` | Set `1` on Linux to perform wire-level `SSH_MSG_NEWKEYS` negotiation verification. |
-| `PQC_ENABLE_ACK_BACKSLIDE` | `0` | Set `1` in stdio sessions to expose `pqc_cbom_ack_backslide` (HTTP requires `pqc:ack_backslide` token scope). |
+| `PQC_ENABLE_ACK_BACKSLIDE` | `0` | Set `1` in stdio sessions to expose `pqc_acknowledge_backslide` (HTTP requires `pqc:ack_backslide` token scope). |
 | `PQC_RESULT_SIGNING_KEY` | unset | Path to Ed25519 PEM private key for signing probe/CBOM results. |
 | `PQC_RESULT_PQ_SIGNING_KEY` | unset | Path to FIPS 204 ML-DSA-87 key for post-quantum result signing. |
 | `PQC_HANDSHAKE_PYTHON` | unset | Optional path to Python 3.15+ / OpenSSL 3.5+ binary for live ML-KEM TLS handshakes. |
