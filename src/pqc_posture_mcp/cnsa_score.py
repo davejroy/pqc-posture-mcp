@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import datetime as dt
 import html
+import re
 from typing import Any
 
 from pqc_posture_mcp import standards
@@ -62,6 +63,41 @@ def threat_mapping(rule_id: str, category: str) -> dict[str, str]:
     return dict(CATEGORY_THREAT_FALLBACK.get(category, CATEGORY_THREAT_FALLBACK["weak"]))
 
 
+# Rule-ID token -> pillar. Rule IDs are split on '-'/'_' and matched token-by-token (never by
+# substring), so e.g. `sbom-kafka-client` is not charged to key establishment for containing "ka".
+# Multi-token entries match a contiguous run of tokens. First matching pillar wins.
+_PILLAR_TOKENS: tuple[tuple[str, tuple[tuple[str, ...], ...]], ...] = (
+    ("protocol_floor", (("tls",), ("ssl",), ("openapi", "http"), ("docker", "openssl30"))),
+    ("signatures", (("jwt",), ("sig",), ("ed25519",), ("ed448",), ("ecdsa",), ("x509",),
+                    ("pem", "classical"), ("pem", "weak"), ("hashmldsa",))),
+    ("symmetric_and_hash", (("md5",), ("sha1",), ("des",), ("rc4",), ("blowfish",), ("ecb",), ("cbc",),
+                            ("aes128",), ("kdf",), ("cipher",), ("unencrypted",))),
+    ("key_establishment", (("rsa",), ("ec",), ("ecdh",), ("dh",), ("x25519",), ("x448",), ("kpg",), ("kp",),
+                           ("ka",), ("kms",), ("classical",), ("mlkem", "512"), ("combiner",),
+                           ("withdrawn",), ("unapproved",))),
+)
+_AGILITY_TOKENS = frozenset({"sbom", "agility", "gha", "docker", "secret"})
+
+
+def _rule_tokens(rule_id: str) -> list[str]:
+    return [t for t in re.split(r"[-_./\s]+", rule_id.lower()) if t]
+
+
+def rule_pillar(rule_id: str, category: str = "") -> str:
+    """Map a finding rule ID to its CNSA 2.0 pillar by exact token match (not substring)."""
+    toks = _rule_tokens(rule_id)
+    if toks and toks[0] in _AGILITY_TOKENS and not (toks[0] == "docker" and "openssl30" in toks):
+        return "agility_and_hygiene"
+    for pillar, needles in _PILLAR_TOKENS:
+        for needle in needles:
+            k = len(needle)
+            if any(tuple(toks[i:i + k]) == needle for i in range(len(toks) - k + 1)):
+                return pillar
+    if category == "quantum-vulnerable":
+        return "key_establishment"
+    return "agility_and_hygiene"
+
+
 def _letter_grade(score: int) -> str:
     if score >= 95:
         return "A+"
@@ -74,6 +110,9 @@ def _letter_grade(score: int) -> str:
     if score >= 60:
         return "D"
     return "F"
+
+
+_NA_COLOR = "#6B7280"  # neutral grey: not graded
 
 
 def _badge_color(score: int) -> str:
@@ -95,11 +134,19 @@ def score_posture(
     sbom_summary: dict[str, Any] | None = None,
     profile: str = "S",
     today: dt.date | None = None,
+    files_scanned: int | None = None,
+    coverage_truncated: bool = False,
 ) -> dict[str, Any]:
     """Compute a deterministic 0-100 CNSA 2.0 readiness scorecard across 5 pillars.
 
     Each pillar is scored 0..20 (total 0..100). Test and doc-snippet findings are excluded
     from penalty deductions so repository fixtures do not distort production readiness.
+
+    No evidence is not a pass: with no findings, no secrets, no CBOM assets, no SBOM components
+    and no positive `files_scanned`, the result is grade "N/A" (score 0,
+    `evidence_status="insufficient"`), never A+. A truncated scan (`coverage_truncated`) is
+    penalized and labelled `evidence_status="partial"`. CBOM assets with no grade are counted
+    in `ungraded_assets` and penalized.
     """
     today = today or standards._today()
     prod_findings = [
@@ -133,21 +180,12 @@ def score_posture(
         if cat == "pqc-ready":
             continue
 
-        if any(k in rule for k in ("tls", "openapi-http", "docker-openssl30")):
-            pts = 10 if sev == "high" else (5 if sev == "medium" else 2)
-            deduct("protocol_floor", pts, f"{rule}: {alg}")
-        elif any(k in rule for k in ("jwt", "sig", "ed25519", "ecdsa", "pem-classical", "pem-weak", "hashmldsa")):
-            pts = 10 if sev == "high" else (5 if sev == "medium" else 2)
-            deduct("signatures", pts, f"{rule}: {alg}")
-        elif any(k in rule for k in ("md5", "sha1", "des", "rc4", "blowfish", "ecb", "cbc", "aes128", "kdf", "cipher", "unencrypted")):
-            pts = 10 if sev == "high" else (5 if sev == "medium" else 2)
-            deduct("symmetric_and_hash", pts, f"{rule}: {alg}")
-        elif any(k in rule for k in ("rsa", "ec", "dh", "x25519", "kpg", "ka", "kms", "classical", "mlkem-512", "x25519-fips", "naive-combiner", "withdrawn", "unapproved")):
-            pts = 10 if sev == "high" else (5 if sev == "medium" else 2)
-            deduct("key_establishment", pts, f"{rule}: {alg}")
-        else:
+        pillar = rule_pillar(rule, cat)
+        if pillar == "agility_and_hygiene":
             pts = 8 if sev == "high" else (4 if sev == "medium" else 2)
-            deduct("agility_and_hygiene", pts, f"{rule}: {alg}")
+        else:
+            pts = 10 if sev == "high" else (5 if sev == "medium" else 2)
+        deduct(pillar, pts, f"{rule}: {alg}")
 
     # Committed private keys / hardcoded secrets are an immediate severe hygiene deduction.
     if secrets:
@@ -171,32 +209,67 @@ def score_posture(
         if blockers:
             deduct("agility_and_hygiene", min(12, blockers * 4), f"{blockers} SBOM crypto library version blocker(s)")
 
-    total = sum(p["score"] for p in pillars.values())
-    grade = _letter_grade(total)
+    # CBOM assets with no grade are unmeasured; report and penalize them instead of ignoring.
+    ungraded = [a for a in assets if isinstance(a, dict) and not str(a.get("grade") or "").strip()]
+    if ungraded:
+        deduct("agility_and_hygiene", min(6, 2 * len(ungraded)), f"{len(ungraded)} CBOM asset(s) have no grade")
+
+    sbom_components = 0
+    if isinstance(sbom_summary, dict):
+        try:
+            sbom_components = int(sbom_summary.get("total_components") or 0)
+        except (TypeError, ValueError):
+            sbom_components = 0
+    has_evidence = bool(
+        [f for f in (findings or []) if isinstance(f, dict)]
+        or secrets or assets or sbom_components > 0 or (files_scanned or 0) > 0
+    )
+    if coverage_truncated and has_evidence:
+        deduct("agility_and_hygiene", 10, "scan coverage incomplete (files skipped or truncated)")
+        evidence_status = "partial"
+    else:
+        evidence_status = "complete" if has_evidence else "insufficient"
+
+    if not has_evidence:
+        for p in pillars.values():
+            p["score"] = 0
+            p["issues"] = ["no evidence: nothing was scanned or recorded"]
+        total = 0
+        grade = "N/A"
+    else:
+        total = sum(p["score"] for p in pillars.values())
+        grade = _letter_grade(total)
 
     deadlines = []
     for d in DEADLINES:
         target_date = dt.date.fromisoformat(d["date"])
         days_left = (target_date - today).days
-        at_risk = total < (90 if profile == "S" else 75)
+        if not has_evidence:
+            status = "UNKNOWN"
+        else:
+            status = "AT_RISK" if total < (90 if profile == "S" else 75) else "ON_TRACK"
         deadlines.append({
             **d,
             "days_remaining": days_left,
-            "status": "AT_RISK" if at_risk else "ON_TRACK",
+            "status": status,
         })
 
+    message = f"{total}/100 ({grade})" if has_evidence else "N/A (no evidence)"
     return {
         "profile": profile,
         "score": total,
         "max_score": 100,
         "grade": grade,
+        "evidence_status": evidence_status,
+        "files_scanned": files_scanned,
+        "ungraded_assets": len(ungraded),
         "pillars": pillars,
         "deadlines": deadlines,
         "shields_badge": {
             "schemaVersion": 1,
             "label": f"CNSA 2.0 ({profile})",
-            "message": f"{total}/100 ({grade})",
-            "color": _badge_color(total).lstrip("#"),
+            "message": message,
+            "color": (_badge_color(total) if has_evidence else _NA_COLOR).lstrip("#"),
         },
         "fact_ids": ["cnsa2-algorithms", "cnsa2-dates", "eo14412", "eo14306", "omb-m2615"],
     }
@@ -205,10 +278,18 @@ def score_posture(
 def render_badge_svg(score_data: dict[str, Any]) -> str:
     """Render a self-contained, dark-mode-legible Tyrvant Navy & Gold SVG badge (XSS-safe)."""
     profile = html.escape(str(score_data.get("profile", "S")), quote=True)
-    score = int(score_data.get("score", 0))
-    grade = html.escape(str(score_data.get("grade", "F")), quote=True)
-    right_bg = _badge_color(score)
-    right_txt = f"{score}/100 ({grade})"
+    try:
+        score = int(score_data.get("score") or 0)
+    except (TypeError, ValueError):
+        score = 0
+    raw_grade = str(score_data.get("grade", "F"))
+    grade = html.escape(raw_grade, quote=True)
+    if raw_grade == "N/A" or score_data.get("evidence_status") == "insufficient":
+        right_bg = _NA_COLOR
+        right_txt = "N/A (no evidence)"
+    else:
+        right_bg = _badge_color(score)
+        right_txt = f"{score}/100 ({grade})"
     return (
         '<svg xmlns="http://www.w3.org/2000/svg" width="210" height="28" role="img" '
         f'aria-label="CNSA 2.0 Profile {profile}: {right_txt}">'

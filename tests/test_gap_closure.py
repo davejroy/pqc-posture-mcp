@@ -506,7 +506,10 @@ def test_evidence_pack(monkeypatch):
     rows = {r["id"]: r for r in out["json"]["requirements"]}
     assert rows["M2615-KEX"]["status"] == "gap" and "1 of 2" in rows["M2615-KEX"]["seen"]
     assert rows["M2615-SIG"]["status"] == "gap"
-    assert rows["TLS13-2030"]["status"] == "evidence"
+    # A caller-supplied claim is not tool-measured evidence: it is labelled, not promoted.
+    assert rows["TLS13-2030"]["status"] == "attested"
+    assert rows["TLS13-2030"]["provenance"] == "caller-supplied"
+    assert "[caller-supplied, unverified]" in rows["TLS13-2030"]["seen"]
     assert rows["EO14412-FAR"]["status"] == "no_evidence"
     md = out["markdown"]
     assert "not a compliance attestation" in md and "Tyrvant Technologies" in md and out["sha512"] in md
