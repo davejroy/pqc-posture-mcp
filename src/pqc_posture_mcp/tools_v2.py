@@ -21,7 +21,7 @@ from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
-from pydantic import Field, ValidationError, validate_call
+from pydantic import ConfigDict, Field, ValidationError, validate_call
 
 from pqc_posture_mcp import scheduler
 from pqc_posture_mcp.untrusted import sanitize_text
@@ -61,7 +61,7 @@ class HandlerCollector:
 
 def _validated(fn: Callable[..., Any]) -> Callable[..., Any]:
     try:
-        return validate_call(fn, config={"arbitrary_types_allowed": True})
+        return validate_call(config=ConfigDict(arbitrary_types_allowed=True))(fn)
     except Exception:  # noqa: BLE001 - an unvalidatable signature keeps the raw handler
         return fn
 
