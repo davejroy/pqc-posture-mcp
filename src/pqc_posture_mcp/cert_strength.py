@@ -239,8 +239,11 @@ def posture_from_probe(
     lbl = (cert_label or "unparsed").lower()
     sig = _SIG_AXIS.get(lbl, 0)
     sym = 2 if aes256 is True else (1 if aes256 is False else 0)
-    # CNSA 2.0 compliance axis: SLH-DSA is explicitly NOT approved for NSS!
-    if g == "S" and lbl != "slh-dsa" and (sig in (0, 6)):
+    # CNSA 2.0 compliance axis (fail closed): strict compliance needs a pure ML-KEM-1024 grade, a
+    # positively identified ML-DSA-87 leaf (sig level 6 and NOT SLH-DSA, which CNSA 2.0 does not
+    # approve for NSS TLS), and AES-256 confirmed. Unknown/unparsed/weak certificates (sig level 0)
+    # or unconfirmed AES-256 can only reach the partial level.
+    if g == "S" and sig == 6 and lbl != "slh-dsa" and aes256 is True:
         cnsa2 = 2
     elif g in ("S", "H1024") and lbl != "slh-dsa":
         cnsa2 = 1
