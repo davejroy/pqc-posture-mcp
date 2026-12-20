@@ -367,17 +367,13 @@ def _untestable_group(host: str, port: int, group: str, *, sni: str | None,
     try:
         advertised, detail, suite_name = _hrr_probe(
             host, port, group, sni=sni, starttls=starttls, deadline=deadline)
-    except (TimeoutError, OSError):
-        return GroupResult(group, False, "timeout", verification="timeout")
-    except Exception:  # noqa: BLE001 - any other doubt keeps the group untestable
+    except Exception:  # noqa: BLE001 - any doubt (incl. connect failure) keeps the group untestable (B-2)
         return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
     if advertised:
         return GroupResult(
             group, False, f"advertised, unverified ({detail}); {pq_untestable_detail()}", suite_name,
             advertised=True, verification="untestable", evidence={"hrr": True})
-    if detail == "timeout":
-        return GroupResult(group, False, "timeout", verification="timeout")
-    if detail.startswith("no-tls13:") or detail == "malformed ServerHello":
+    if detail == "timeout" or detail.startswith("no-tls13:") or detail == "malformed ServerHello":
         return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
     # Alert, "server picked <other>", or no TLS 1.3: the server declined the group itself.
     return GroupResult(group, False, detail, suite_name, verification="rejected")

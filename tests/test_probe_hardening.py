@@ -640,15 +640,15 @@ def test_restricted_groups_does_not_claim_legacy_only(monkeypatch):
     assert r_full.grade == "C" and called and any("legacy TLS only" in n for n in r_full.notes)
 
 
-def test_untestable_group_timeout_returns_timeout_verification(monkeypatch):
+def test_untestable_group_timeout_preserves_b2_untestable(monkeypatch):
     monkeypatch.setattr(tls_probe, "_hrr_probe", lambda *a, **k: (False, "timeout", None))
     t = tls_probe._untestable_group("127.0.0.1", 1, "MLKEM1024", sni=None, starttls=None,
                                     deadline=tls_probe.Deadline.after(1))
-    assert t.verification == "timeout"
+    assert t.verification == "untestable"
     monkeypatch.setattr(tls_probe, "_hrr_probe", lambda *a, **k: (_ for _ in ()).throw(TimeoutError("hang")))
     t2 = tls_probe._untestable_group("127.0.0.1", 1, "MLKEM1024", sni=None, starttls=None,
                                      deadline=tls_probe.Deadline.after(1))
-    assert t2.verification == "timeout"
+    assert t2.verification == "untestable"
 
 
 async def test_shared_probe_semaphore_caps_batch_workers():
