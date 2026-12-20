@@ -119,5 +119,5 @@ def test_drift_gate_counts_unverified_as_non_compliant():
 def test_cnsa_score_deducts_like_fail():
     u = cnsa_score.score_posture(cbom_assets=[{"name": "x", "grade": "UNVERIFIED"}])
     f = cnsa_score.score_posture(cbom_assets=[{"name": "x", "grade": "FAIL"}])
-    clean = cnsa_score.score_posture(cbom_assets=[])
+    clean = cnsa_score.score_posture(cbom_assets=[{"name": "x", "grade": "S"}])
     assert u["score"] == f["score"] < clean["score"]
