@@ -381,4 +381,4 @@ def test_oversized_multibyte_single_file_marks_coverage_gap(tmp_path):
     collected = scan_cli._collect_local(big)
     assert len(collected) == 1 and collected[0].get("coverage") is True and "skipped" in collected[0]
     res = codescan.scan_files(collected)
-    assert res["truncated"] is True
+    assert res.truncated is True
