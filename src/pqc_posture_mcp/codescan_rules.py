@@ -18,6 +18,9 @@ Scholarly & Standards References (see docs/MATHEMATICAL-FOUNDATIONS.md):
 from __future__ import annotations
 
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -206,7 +209,7 @@ def classify_context(path: str, default: str = "code") -> str:
 
 
 def parse_inline_suppression(line: str) -> set[str] | None:
-    """Return set of suppressed rule IDs (empty set = suppress all), or None if no directive."""
+    """Return set of suppressed rule IDs (empty set = bare directive), or None if no directive."""
     m = _SUPPRESS_RE.search(line)
     if not m:
         return None
@@ -216,10 +219,43 @@ def parse_inline_suppression(line: str) -> set[str] | None:
     return {tok.strip().lower() for tok in raw.split(",") if tok.strip()}
 
 
+# Suppression policy for the current scan (set by `codescan.scan_files`, read by every parser).
+# A bare `pqc-scan: ignore` (no rule IDs) no longer hides findings unless the operator opts in,
+# and a CI gate can turn off in-tree inline ignores entirely so a PR author cannot hide findings.
+_INLINE_IGNORES: ContextVar[bool] = ContextVar("pqc_inline_ignores", default=True)
+_ALLOW_BARE_IGNORE: ContextVar[bool] = ContextVar("pqc_allow_bare_ignore", default=False)
+
+
+@contextmanager
+def suppression_policy(*, inline_ignores: bool = True, allow_bare: bool = False) -> Iterator[None]:
+    """Scope the inline-suppression policy for one scan."""
+    t1 = _INLINE_IGNORES.set(bool(inline_ignores))
+    t2 = _ALLOW_BARE_IGNORE.set(bool(allow_bare))
+    try:
+        yield
+    finally:
+        _INLINE_IGNORES.reset(t1)
+        _ALLOW_BARE_IGNORE.reset(t2)
+
+
 def is_rule_suppressed(suppressed: set[str] | None, rule_id: str) -> bool:
-    if suppressed is None:
+    """True only for an inline directive that names this rule (or a bare one when allowed)."""
+    if suppressed is None or not _INLINE_IGNORES.get():
         return False
-    return len(suppressed) == 0 or rule_id.lower() in suppressed
+    if len(suppressed) == 0:
+        return _ALLOW_BARE_IGNORE.get()
+    return rule_id.lower() in suppressed
+
+
+def bare_ignore_lines(text: str) -> list[int]:
+    """Line numbers carrying a bare `pqc-scan: ignore` with no rule IDs (reported as warnings)."""
+    out: list[int] = []
+    if "pqc-scan" not in text.lower():
+        return out
+    for i, ln in enumerate(text.splitlines(), 1):
+        if parse_inline_suppression(ln) == set():
+            out.append(i)
+    return out
 
 
 def make_finding(
@@ -344,15 +380,58 @@ def is_scannable_file(path: str) -> bool:
     return classify_file(path) is not None
 
 
+_REGEX_PREFIX_CHARS = frozenset("(,=:[!&|?{};+-*%<>~^")
+_REGEX_PREFIX_WORDS = ("return", "typeof", "case", "in", "of", "delete", "void", "throw", "new", "yield", "await")
+
+
+def _js_regex_end(raw: str, i: int, buf: list[str]) -> int:
+    """If raw[i] == '/' opens a JS regex literal, return the index after its closing '/', else -1."""
+    prev = "".join(buf).rstrip()
+    if prev:
+        last = prev[-1]
+        if last not in _REGEX_PREFIX_CHARS:
+            word = re.search(r"[A-Za-z_$][A-Za-z0-9_$]*$", prev)
+            if not (word and word.group(0) in _REGEX_PREFIX_WORDS):
+                return -1
+    n = len(raw)
+    j = i + 1
+    if j >= n or raw[j] in "/*":
+        return -1
+    in_class = False
+    while j < n:
+        c = raw[j]
+        if c == "\\":
+            j += 2
+            continue
+        if in_class:
+            if c == "]":
+                in_class = False
+        elif c == "[":
+            in_class = True
+        elif c == "/":
+            j += 1
+            while j < n and (raw[j].isalnum() or raw[j] in "_$"):
+                j += 1  # flags
+            return j
+        j += 1
+    return -1
+
+
 def strip_comments_for_lang(text: str, lang: str) -> list[tuple[int, str, str]]:
     """Return [(line_no, code_only_line, raw_line)] with comments stripped for algorithm matching.
 
     Secrets are still checked against `raw_line` by callers. Linear-time single pass.
+    JS regex literals (e.g. `/\\/*/`) and strings never open a comment, JS/Go backtick strings may
+    span lines, and an unterminated `/*` never hides the rest of the file: from the unmatched
+    opener to EOF the raw lines are scanned instead (fail open toward detection).
     """
     c_style = lang in {"java", "go", "js", "c", "rust", "csharp", "swift", "php"}
     hash_style = lang in {"python", "ruby", "shell", "php", "yaml", "toml", "terraform", "dockerfile"}
+    multiline_backtick = lang in {"js", "go"}
     out: list[tuple[int, str, str]] = []
     in_block = False
+    block_open_idx = -1
+    in_str: str | None = None
 
     for lineno, raw in enumerate(text.splitlines(), 1):
         if not c_style and not hash_style:
@@ -361,7 +440,8 @@ def strip_comments_for_lang(text: str, lang: str) -> list[tuple[int, str, str]]:
         buf: list[str] = []
         i = 0
         n = len(raw)
-        in_str: str | None = None
+        if in_str is not None and in_str != "`":
+            in_str = None
         while i < n:
             ch = raw[i]
             nxt = raw[i + 1] if i + 1 < n else ""
@@ -383,21 +463,39 @@ def strip_comments_for_lang(text: str, lang: str) -> list[tuple[int, str, str]]:
                 i += 1
                 continue
             if ch in ("'", '"', "`"):
+                if ch == "'" and lang == "rust" and re.match(r"'[A-Za-z_][A-Za-z0-9_]*(?!')", raw[i:]):
+                    buf.append(ch)  # Rust lifetime / label, not a char literal
+                    i += 1
+                    continue
                 in_str = ch
                 buf.append(ch)
                 i += 1
                 continue
+            if lang == "js" and ch == "/" and nxt not in ("/", "*"):
+                end = _js_regex_end(raw, i, buf)
+                if end > 0:
+                    buf.append(raw[i:end])
+                    i = end
+                    continue
             if c_style and ch == "/" and nxt == "/":
                 break
             if c_style and ch == "/" and nxt == "*":
                 in_block = True
+                block_open_idx = len(out)
                 i += 2
                 continue
             if hash_style and ch == "#":
                 break
             buf.append(ch)
             i += 1
+        if in_str == "`" and not multiline_backtick:
+            in_str = None
         out.append((lineno, "".join(buf), raw))
+    if in_block and block_open_idx >= 0:
+        # Unterminated block comment: do not let it blind the scanner for the rest of the file.
+        for k in range(block_open_idx, len(out)):
+            ln, _code, raw_ln = out[k]
+            out[k] = (ln, raw_ln, raw_ln)
     return out
 
 
@@ -421,6 +519,8 @@ RULES: tuple[Rule, ...] = (
     _r("java-weak-hash", ["java"], r"MessageDigest\.getInstance\(\s*\"(MD5|MD4|SHA-?1)\"", "weak", "MD5/SHA-1", "high", _WEAK, cwe="CWE-328"),
     _r("java-weak-tls", ["java"], r"SSLContext\.getInstance\(\s*\"(SSLv[23]|TLSv1(\.1)?)\"", "weak", "Legacy TLS", "high", _TLS_OLD, cwe="CWE-327", fact_id="nist-sp800-52r2"),
     _r("java-cbc", ["java"], r"Cipher\.getInstance\(\s*\"AES/CBC/", "weak", "AES-CBC", "medium", _CBC, cwe="CWE-327"),
+    _r("java-cipher-default-ecb", ["java"], r"Cipher\.getInstance\(\s*\"(AES|DES|DESede|Blowfish|RC2)\"\s*[,)]", "weak", "ECB mode (provider default)", "high",
+       "A bare cipher name (no /mode/padding) defaults to ECB in the JCE. Use \"AES/GCM/NoPadding\" with a 256-bit key.", cwe="CWE-327"),
 
     # Go
     _r("go-rsa", ["go"], r"\brsa\.(GenerateKey|EncryptOAEP|EncryptPKCS1v15|SignPKCS1v15|SignPSS)\b", "quantum-vulnerable", "RSA", "high", _QV, cwe="CWE-327", fact_id="omb-m2615"),
@@ -433,6 +533,10 @@ RULES: tuple[Rule, ...] = (
     _r("go-tls-legacy", ["go"], r"MinVersion\s*:\s*tls\.Version(SSL30|TLS10|TLS11)\b", "weak", "Legacy TLS", "high", _TLS_OLD, cwe="CWE-327", fact_id="nist-sp800-52r2"),
     _r("go-tls-12-floor", ["go"], r"MinVersion\s*:\s*tls\.VersionTLS12\b", "cnsa-gap", "TLS 1.2", "medium", _TLS_12, cwe="CWE-327", fact_id="eo14306"),
     _r("go-tls-noverify", ["go"], r"InsecureSkipVerify\s*:\s*true\b", "weak", "TLS verify disabled", "high", _TLS_NOVERIFY, cwe="CWE-295"),
+    _r("go-tls-classical-curves", ["go"], r"CurvePreferences\s*:\s*\[\]tls\.CurveID\s*\{(?![^}]*MLKEM)[^}]*\}", "quantum-vulnerable", "Classical TLS groups", "high",
+       "CurvePreferences lists only classical groups (X25519/P-256/...). Add tls.X25519MLKEM768 or an ML-KEM-1024 group (Go 1.24+).", cwe="CWE-327", fact_id="rfc10024"),
+    _r("go-x509-classical-sig", ["go"], r"\bx509\.CreateCertificate(?:Request)?\(", "quantum-vulnerable", "X.509 classical signature", "medium",
+       "Certificate issued with the signer's classical key (RSA/ECDSA/Ed25519). Plan an ML-DSA-87 CA hierarchy (FIPS 204).", cwe="CWE-327", fact_id="eo14412"),
 
     # JavaScript / TypeScript / Node
     _r("node-kp", ["js"], r"generateKeyPair(Sync)?\(\s*['\"](rsa|rsa-pss|ec|ed25519|ed448|x25519|x448|dsa|dh)['\"]", "quantum-vulnerable", "RSA/ECC", "high", _QV, cwe="CWE-327", fact_id="omb-m2615"),
