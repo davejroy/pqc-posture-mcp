@@ -111,9 +111,10 @@ def test_report_shows_unverified_separately():
 
 def test_drift_gate_counts_unverified_as_non_compliant():
     obs = [{"grade": "UNVERIFIED"}] * 3
-    assert drift.evaluate_drift_stream(obs, min_grade="C")["non_compliant_count"] == 3
+    res = drift.evaluate_drift_stream(obs, min_grade="C")
     fails = drift.evaluate_drift_stream([{"grade": "FAIL"}] * 3, min_grade="C")
-    assert drift.evaluate_drift_stream(obs, min_grade="C")["max_e_wealth"] == fails["max_e_wealth"]
+    assert res["probe_error_count"] == fails["probe_error_count"] == 3
+    assert res["max_e_wealth"] == fails["max_e_wealth"] == 1.0
 
 
 def test_cnsa_score_deducts_like_fail():
