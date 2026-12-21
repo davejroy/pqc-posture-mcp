@@ -21,8 +21,10 @@ The file is re-read when its modification time changes, so a rotation does not
 need a restart. Unknown, expired or short tokens are rejected with no detail
 returned to the caller.
 
-Revocation: MCP_TOKENS_FAIL_CLOSED=1 (the default) treats a missing tokens file
-as empty, so deleting it revokes every token. Set MCP_TOKENS_FAIL_CLOSED=0 to
+Revocation: MCP_TOKENS_FAIL_CLOSED=1 (the default) treats a missing, empty or
+unparseable tokens file as empty, so deleting or blanking it revokes every
+token, and an unreadable denylist rejects every token. A bad file is parsed and
+logged once per change, not on every request. Set MCP_TOKENS_FAIL_CLOSED=0 to
 keep the last good set (availability). Also put SHA-512 hashes in
 MCP_TOKEN_DENYLIST_FILE (JSON `{"sha512": ["…"]}`) to revoke without rewriting
 the allow list. An empty `tokens: []` after a successful load is revocation.
@@ -50,6 +52,7 @@ log = logging.getLogger("pqc_mcp.auth")
 
 MIN_TOKEN_LEN = 32  # gen_token.py issues 64 url-safe chars (384 bits)
 _HEX512 = re.compile(r"^[0-9a-f]{128}$")
+_MISSING = (-1, -1, -1)  # stamp recorded while the tokens file is absent
 
 
 def hash_token(token: str) -> str:
@@ -141,6 +144,7 @@ class HashedTokenVerifier(TokenVerifier):
         self._deny_path = Path(deny) if deny else None
         self._deny_mtime: tuple[int, int, int] | None = None
         self._denied: frozenset[str] = frozenset()
+        self._deny_broken = False
         self._reload(force=True)
         self._reload_denylist(force=True)
         if not self._entries:
@@ -153,23 +157,34 @@ class HashedTokenVerifier(TokenVerifier):
         except FileNotFoundError:
             if force:
                 raise
+            if self._mtime == _MISSING:
+                return  # already handled and logged
             if self._fail_closed:
                 log.error("tokens file %s disappeared; fail-closed, all tokens revoked", self.path)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path only, never token values)
                 with self._lock:
                     self._entries = []
-                    self._mtime = None
+                    self._mtime = _MISSING
                 return
+            self._mtime = _MISSING
             log.error("tokens file %s disappeared; keeping the last good set", self.path)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path only, never token values)
             return
         if not force and stamp == self._mtime:
             return
         with self._lock:
+            if not force and stamp == self._mtime:
+                return
             try:
                 entries = load_entries(self.path)
-            except (ValueError, json.JSONDecodeError) as exc:
+            except (ValueError, OSError) as exc:  # JSONDecodeError and UnicodeDecodeError are ValueErrors
                 if force:
                     raise
-                log.error("tokens file %s is invalid (%s); keeping the last good set", self.path, exc)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path/parse error only, never token values)
+                # Remember the stamp of the bad file so it is parsed and logged once, not per request.
+                self._mtime = stamp
+                if self._fail_closed:
+                    self._entries = []
+                    log.error("tokens file %s is invalid (%s); fail-closed, all tokens revoked until it is fixed", self.path, type(exc).__name__)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path and exception type only)
+                else:
+                    log.error("tokens file %s is invalid (%s); keeping the last good set (MCP_TOKENS_FAIL_CLOSED=0)", self.path, type(exc).__name__)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path and exception type only)
                 return
             self._entries, self._mtime = entries, stamp
             log.info("loaded %d token hash(es) from %s", len(entries), self.path)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs count and file path only)
@@ -181,24 +196,39 @@ class HashedTokenVerifier(TokenVerifier):
             st = self._deny_path.stat()
             stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
         except FileNotFoundError:
-            if force:
-                self._denied = frozenset()
+            if self._fail_closed and (self._deny_broken or self._denied):
+                # A denylist that existed and vanished cannot prove tokens are not revoked.
+                self._deny_broken = True
+                self._deny_mtime = None
+                return
+            self._denied = frozenset()
+            self._deny_mtime = None
+            self._deny_broken = False
             return
         if not force and stamp == self._deny_mtime:
             return
         try:
             self._denied = load_denylist(self._deny_path)
             self._deny_mtime = stamp
-        except (ValueError, json.JSONDecodeError) as exc:
+            self._deny_broken = False
+        except (ValueError, OSError) as exc:
             if force:
                 raise
-            log.error("token denylist %s is invalid (%s); keeping the last good set", self._deny_path, exc)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path/parse error only)
+            self._deny_mtime = stamp  # parse and log a bad file once, not on every request
+            if self._fail_closed:
+                # A revocation list that cannot be read cannot prove any token is not revoked.
+                self._deny_broken = True
+                log.error("token denylist %s is invalid (%s); fail-closed, rejecting every token until it is fixed", self._deny_path, type(exc).__name__)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path and exception type only)
+            else:
+                log.error("token denylist %s is invalid (%s); keeping the last good set", self._deny_path, type(exc).__name__)  # nosemgrep: python.lang.security.audit.logging.logger-credential-leak.python-logger-credential-disclosure (logs file path and exception type only)
 
     async def verify_token(self, token: str) -> AccessToken | None:
         if not token or len(token) < MIN_TOKEN_LEN:
             return None
         self._reload()
         self._reload_denylist()
+        if self._deny_broken:
+            return None
         digest = hash_token(token)
         if any(hmac.compare_digest(digest, d) for d in self._denied):
             log.warning("rejected a denylisted bearer token")
