@@ -48,9 +48,9 @@ if ($BaseUrl -notmatch '^https://' -and $BaseUrl -notmatch '^http://(127\.0\.0\.
 $Wheel = "pqc_posture_mcp-$Version-py3-none-any.whl"
 # Pinned uv bootstrap: the version-specific installer from uv's GitHub release, checked by SHA-512.
 # That installer in turn checks the SHA-256 of the uv archive it downloads.
-$UvBootstrapVersion = '0.13.17'
+$UvBootstrapVersion = '0.14.0'
 $UvBootstrapUrl = "https://github.com/astral-sh/uv/releases/download/$UvBootstrapVersion/uv-installer.ps1"
-$UvBootstrapSha512 = '993a1a451fd0133f42868a76b58717f11b1b4718d60d9a4f9c710b2a5b1dcb592e6f248f094b3cbff9a3ed7787f0b7b2a40698082aa6f580f66fd756b1bb0601'
+$UvBootstrapSha512 = 'ef4cb941eadd8adcfe2f66e056cd1a39fd3e2c547aa617107bebaca8fa164291e37b57db1cae1302f78f9ff801922c0a336535c59204e1ccf3b1bcc5e4a31721'
 # TLS floor 1.2, plus 1.3 where the OS has it (Windows 11 / Server 2022, build 20348+, and non-Windows).
 # Forcing 1.3 alone breaks Windows 10 / Server 2019, whose SChannel has no TLS 1.3.
 $TlsHas13 = ([Environment]::OSVersion.Platform -ne 'Win32NT') -or ([Environment]::OSVersion.Version.Build -ge 20348)
