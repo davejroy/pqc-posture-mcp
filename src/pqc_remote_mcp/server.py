@@ -81,7 +81,7 @@ Unified 14-tool v2.0.0 read-only surface (`pqc_<verb>_<noun>`):
   SARIF/OSCAL/HTML/SVG), `pqc_analyze_sbom`, and `pqc_generate_remediation`.
 - Standards & reporting: `pqc_verify_compliance` (offline CMVP, KMS agility, profile, facts,
   exceptions) and `pqc_generate_report` (inline gap report).
-- Formal Zero-Trust & PQC math solvers: `pqc_verify_zero_trust` (topology, segmentation,
+- Algorithmic Zero-Trust & PQC solvers: `pqc_verify_zero_trust` (topology, segmentation,
   firewall) and `pqc_analyze_posture` (migration, drift, diversity, compare).
 - Assessment skills, 79 checks, docs & templates: `pqc_skills_list`, `pqc_skills_read`,
   `pqc_skills_search`, and `pqc_skills_render_template`.
@@ -355,11 +355,11 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
     def pqc_compare_posture(
         previous_grade: Annotated[
             str,
-            Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)"),
+            Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)"),
         ],
         current_grade: Annotated[
             str,
-            Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)"),
+            Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)"),
         ],
         previous_cert: Annotated[
             str | None,
@@ -512,18 +512,10 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             )
         except codescan.CodeScanError as exc:
             raise ToolError(str(exc)) from exc
-        out = {
-            "files_scanned": res.files_scanned,
-            "bytes_scanned": res.bytes_scanned,
-            **codescan.summarize(res),
-            "findings": res.findings,
-            "dependencies": res.dependencies,
-            "skipped": res.skipped[:50],
-            "truncated": res.truncated,
-            "fact_ids": ["omb-m2615", "cnsa2-algorithms", "nist-sp800-52r2"],
-        }
+        # Repository-derived strings are fenced as UNTRUSTED SCAN EVIDENCE (LLM01).
+        out = codescan.mcp_payload(res)
+        out["fact_ids"] = ["omb-m2615", "cnsa2-algorithms", "nist-sp800-52r2"]
         if res.secrets_found:
-            out["secrets_found"] = res.secrets_found
             out["secret_warning"] = (
                 "Private key or hardcoded secret material is present in the submitted source/config. "
                 "Rotate those keys and remove them from history. Their contents were not echoed."

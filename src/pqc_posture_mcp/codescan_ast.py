@@ -62,6 +62,9 @@ _PQ_COMBINE_RIGHT = re.compile(r"(?i)(ecdh|x25519|classical|ecc)")
 _KDF_FUNCS = {"hkdf", "kdf", "sha384", "sha512", "sha256", "derive", "pbkdf2_hmac"}
 
 
+_CLASSICAL_KEX_CIPHER_RE = re.compile(r"(?i)(?:^|[:\s,+!-])(?:ECDHE|EECDH|DHE|EDH|kRSA|kECDHE|kDHE|AES\d*-GCM-SHA\d+|AES\d*-SHA\d*)(?:[-:\s,]|$)")
+
+
 def _dotted(node: ast.AST) -> str:
     if isinstance(node, ast.Name):
         return node.id
@@ -226,6 +229,7 @@ def scan_python_ast(
 
     # Track imported module/symbol aliases (alias -> canonical full name).
     imports: dict[str, str] = {}
+    fn_aliases: set[str] = set()
 
     def _canonical(name: str) -> str:
         if not name:
@@ -272,6 +276,15 @@ def scan_python_ast(
             val = _resolve(stmt.value, env)
             for tgt in stmt.targets:
                 if isinstance(tgt, ast.Name):
+                    # `gen = rsa.generate_private_key` makes `gen(...)` an alias of the API.
+                    if isinstance(stmt.value, ast.Attribute) or (isinstance(stmt.value, ast.Name) and val is None):
+                        dotted = _canonical(_dotted(stmt.value))
+                        if "." in dotted:
+                            imports[tgt.id] = dotted
+                            fn_aliases.add(tgt.id)
+                    elif tgt.id in fn_aliases:
+                        imports.pop(tgt.id, None)
+                        fn_aliases.discard(tgt.id)
                     if val is not None:
                         env[tgt.id] = val
                     _check_assignment(lineno, tgt.id, stmt.value, val, env)
@@ -543,6 +556,11 @@ def scan_python_ast(
                 emit(lineno, "py-tls-weak-cipher", "weak", "Weak TLS cipher suite", "high",
                      "Weak or non-AEAD TLS cipher suite configured. Restrict to TLS 1.3 AES-256-GCM-SHA384.",
                      cwe="CWE-327", fact_id="nist-sp800-52r2")
+            if _CLASSICAL_KEX_CIPHER_RE.search(cstr):
+                emit(lineno, "py-tls-classical-kex", "quantum-vulnerable", "Classical TLS 1.2 key exchange", "high",
+                     "TLS 1.2 cipher list relies on ECDHE/DHE/RSA key exchange (harvest-now-decrypt-later). "
+                     "Require TLS 1.3 with an ML-KEM group (MLKEM1024 / SecP384r1MLKEM1024).",
+                     cwe="CWE-327", fact_id="rfc10024")
             return
 
         if short == "set_groups" and call.args:

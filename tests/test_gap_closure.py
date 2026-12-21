@@ -321,6 +321,7 @@ def test_cmvp_parser_fixture():
 # ------------------------------------------------------------------ IKEv2
 def _ike_response(req: bytes, *, addke: int | None, notify: tuple[int, bytes] | None = None) -> bytes:
     spi_i = req[:8]
+    group = ike_probe.parse_reply(req, spi_i).ke_group or 20  # a real responder picks the KE payload's group
     spi_r = b"\x11" * 8
     parts: list[tuple[int, bytes]] = []
     if notify:
@@ -328,11 +329,11 @@ def _ike_response(req: bytes, *, addke: int | None, notify: tuple[int, bytes] | 
         spi_r = b"\x00" * 8
     else:
         t = [(ike_probe.T_ENCR, ike_probe.ENCR_AES_GCM_16, 256), (ike_probe.T_PRF, ike_probe.PRF_SHA2_384, None),
-             (ike_probe.T_KE, 20, None)]
+             (ike_probe.T_KE, group, None)]
         if addke:
             t.append((ike_probe.T_ADDKE1, addke, None))
         parts.append((ike_probe.PL_SA, ike_probe._proposal(1, True, t)))
-        parts.append((ike_probe.PL_KE, struct.pack("!HH", 20, 0) + b"\x04" * 96))
+        parts.append((ike_probe.PL_KE, struct.pack("!HH", group, 0) + b"\x04" * 96))
         parts.append((ike_probe.PL_NONCE, os.urandom(32)))
         parts.append((ike_probe.PL_VID, b"strongSwan"))
         if addke:
@@ -505,7 +506,10 @@ def test_evidence_pack(monkeypatch):
     rows = {r["id"]: r for r in out["json"]["requirements"]}
     assert rows["M2615-KEX"]["status"] == "gap" and "1 of 2" in rows["M2615-KEX"]["seen"]
     assert rows["M2615-SIG"]["status"] == "gap"
-    assert rows["TLS13-2030"]["status"] == "evidence"
+    # A caller-supplied claim is not tool-measured evidence: it is labelled, not promoted.
+    assert rows["TLS13-2030"]["status"] == "attested"
+    assert rows["TLS13-2030"]["provenance"] == "caller-supplied"
+    assert "[caller-supplied, unverified]" in rows["TLS13-2030"]["seen"]
     assert rows["EO14412-FAR"]["status"] == "no_evidence"
     md = out["markdown"]
     assert "not a compliance attestation" in md and "Tyrvant Technologies" in md and out["sha512"] in md

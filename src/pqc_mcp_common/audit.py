@@ -251,7 +251,8 @@ class AuditMiddleware(Middleware):
 
     def _open_chain(self, state: _ChainState, *, at_start: bool, previous: tuple[int, str] | None = None) -> None:
         path = self.path
-        assert path is not None
+        if path is None:
+            return
         st = _stamp(path)
         if st is None or st[2] == 0:
             state.seq, state.prev = 0, GENESIS_SHA512
@@ -268,6 +269,12 @@ class AuditMiddleware(Middleware):
         except (OSError, UnicodeDecodeError) as exc:
             res = {"ok": False, "detail": f"unreadable ({type(exc).__name__})", "seq": 0,
                    "head": GENESIS_SHA512, "entries": 0}
+        if res["ok"] and previous is not None and res["seq"] < previous[0]:
+            res = {
+                **res,
+                "ok": False,
+                "detail": f"audit file rolled back from seq {previous[0]} to {res['seq']}",
+            }
         if res["ok"]:
             state.seq, state.prev, state.stamp = res["seq"], res["head"], st
             if previous is not None and previous != (res["seq"], res["head"]):

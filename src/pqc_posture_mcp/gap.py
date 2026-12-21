@@ -35,6 +35,7 @@ FAIL_NEXT = {
     "timeout_or_filtered": "A firewall or VLAN rule is probably dropping the connection, or this is not the expected service. Check the path from the probe host, then retry with timeout_s 15.",
     "no_tls13_groups": "No TLS 1.3 key exchange answered. The port may not be TLS, the host may need SNI, or it may offer TLS 1.2 only. Retry with sni set to the hostname; if it is TLS 1.2 only, enable TLS 1.3 first.",
     "config_not_parsed": "The config text had no recognisable crypto section. Paste the full block with keys redacted.",
+    "pq_unverified": "Post-quantum key exchange is advertised but this probe host could not complete it. For TLS, re-run from a host with OpenSSL 3.5+ (or set PQC_HANDSHAKE_PYTHON); for SSH, set PQC_SSH_NEGOTIATE=1 with an OpenSSH client that supports the advertised KEX. Counts as not meeting any profile until verified.",
     "unknown": "Show the raw error to the user and check the address, port and protocol.",
 }
 FAIL_TITLES = {
@@ -45,6 +46,7 @@ FAIL_TITLES = {
     "timeout_or_filtered": "Timed out or filtered",
     "no_tls13_groups": "No TLS 1.3 answer",
     "config_not_parsed": "Config not parsed",
+    "pq_unverified": "Post-quantum advertised, not verified (UNVERIFIED)",
     "unknown": "Unclassified error",
 }
 
@@ -63,11 +65,13 @@ def service_of(r: dict) -> str:
 
 
 def classify_fail(errors: list[str] | None, accepted_groups: list[str] | None = None,
-                  service: str = "tls", lint: bool = False) -> dict:
-    """Turn the errors text of a FAIL result into a reason and a next step."""
+                  service: str = "tls", lint: bool = False, unverified: bool = False) -> dict:
+    """Turn the errors text of a FAIL or UNVERIFIED result into a reason and a next step."""
     errors = [str(e) for e in (errors or [])]
     text = " ".join(errors).lower()
-    if lint:
+    if unverified:
+        reason = "pq_unverified"
+    elif lint:
         reason = "config_not_parsed"
     elif "authorized_to_scan" in text:
         reason = "not_authorized"
@@ -111,8 +115,11 @@ def _row(profile: str, service: str) -> dict | None:
 
 
 def meets(profile: str, service: str, grade: str) -> bool | None:
-    """True/False against the profile row's min_grade; None when unknown (FAIL, or no pass mark)."""
-    if grade not in RANK or grade == "FAIL":
+    """True/False against the profile row's min_grade; None when unknown (FAIL/UNVERIFIED, or no pass mark).
+
+    None never counts as meeting a profile, so a no-verdict grade fails closed in every tally.
+    """
+    if grade not in RANK or grade in st.NO_VERDICT_GRADES:
         return None
     row = _row(profile, service)
     if not row or row.get("min_grade") not in RANK:
@@ -124,6 +131,8 @@ def _gap_to(profile: str, service: str, grade: str) -> str:
     ok = meets(profile, service, grade)
     row = _row(profile, service)
     if ok is None:
+        if grade == "UNVERIFIED":
+            return "unknown (post-quantum advertised, not verified; does not count as meeting)"
         return "unknown (no result)" if grade == "FAIL" else "unknown (profile row has no min_grade)"
     if ok:
         tg = (row or {}).get("target_grade")
@@ -162,8 +171,9 @@ def build_gap(r: dict) -> dict:
     fact_ids: list[str] = []
     row = st.NEXT_LEVEL.get((service, grade))
     nxt, blocked, extra = None, False, {}
-    if grade == "FAIL":
-        diag = classify_fail(r.get("errors"), r.get("accepted_groups"), service, lint="kind" in r)
+    if grade in st.NO_VERDICT_GRADES:
+        diag = classify_fail(r.get("errors"), r.get("accepted_groups"), service, lint="kind" in r,
+                             unverified=grade == "UNVERIFIED")
         block["fail_reason"] = diag["fail_reason"]
         block["error_code"] = diag["error_code"]
         block["fail_next_step"] = diag["next_step"]
@@ -254,7 +264,7 @@ def gap_summary(results: list[dict]) -> dict:
                for r in rs if r["gap"]["blocked"]]
     fails: dict[str, list[dict]] = {}
     for r in rs:
-        if r["grade"] == "FAIL":
+        if r["grade"] in st.NO_VERDICT_GRADES:
             fails.setdefault(r["gap"].get("fail_reason", "unknown"), []).append(
                 {**_tag(r), "next_step": r["gap"].get("fail_next_step", "")})
 
@@ -274,8 +284,9 @@ def gap_summary(results: list[dict]) -> dict:
         and not r["gap"]["blocked"]],
         "Add SecP384r1MLKEM1024 to the group list (per-stack steps in each gap block).")
     fail_t = [t for ts in fails.values() for t in ts]
-    add("FAIL hosts needing a retest or an allowlist change", fail_t,
-        "See fail_breakdown for the reason and step per host. A FAIL is not a verdict on the host's security.")
+    add("FAIL / UNVERIFIED hosts needing a retest or an allowlist change", fail_t,
+        "See fail_breakdown for the reason and step per host. A FAIL or UNVERIFIED is not a verdict on the host's "
+        "security, and neither counts as meeting a profile.")
     exc = open_exceptions(rs)
     add("Open exceptions without a close-by date", [{"host": e["id"], "port": None, "service": "exception", "grade": e["exception"]}
                                                     for e in exc if e["close_by"] == "NEEDED"],
@@ -329,13 +340,19 @@ def _bottom_line(rs: list[dict], profile: str) -> str:
     c = sum(r["grade"] == "C" for r in rs)
     hx = sum(r["grade"] == "HX" for r in rs)
     f = sum(r["grade"] == "FAIL" for r in rs)
+    u = sum(r["grade"] == "UNVERIFIED" for r in rs)
     ok = sum(r["gap"][f"meets_profile_{profile}"] is True for r in rs)
     if c:
         return f"{c} of {n} endpoints {'is' if c == 1 else 'are'} classical only: fix {'it' if c == 1 else 'those'} first. {ok} of {n} meet profile {profile}."
     if hx:
         return f"{hx} of {n} endpoints {'uses' if hx == 1 else 'use'} a non-NIST post-quantum algorithm. {ok} of {n} meet profile {profile}."
-    if f:
-        return f"{f} of {n} endpoints {'was' if f == 1 else 'were'} not graded; retest {'it' if f == 1 else 'them'}. {ok} of {n} meet profile {profile}."
+    if f or u:
+        parts = []
+        if f:
+            parts.append(f"{f} of {n} endpoints {'was' if f == 1 else 'were'} not graded")
+        if u:
+            parts.append(f"{u} of {n} advertise post-quantum key exchange that could not be verified")
+        return f"{'; '.join(parts)}: retest {'it' if f + u == 1 else 'them'}. {ok} of {n} meet profile {profile}."
     return f"No endpoint is classical only. {ok} of {n} meet profile {profile}."
 
 
@@ -431,6 +448,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
     urgent_n = sum(r["grade"] in ("C", "HX") for r in rs)
     blocked_n = len(summ["blocked_by_ecosystem"])
     fail_n = sum(r["grade"] == "FAIL" for r in rs)
+    unv_n = sum(r["grade"] == "UNVERIFIED" for r in rs)
     bottom = _bottom_line(rs, profile)
     prof_label = "Transition (Profile T)" if profile == "T" else "Strict CNSA 2.0 (Profile S)"
 
@@ -460,8 +478,9 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
          "STRONG" if len(rs) and pq_n == len(rs) else ("MIXED" if pq_n else "EXPOSED")],
         ["Immediate Remediation (Classical C / Non-NIST HX)", str(urgent_n),
          "CLEAR" if urgent_n == 0 else "URGENT - FIX FIRST"],
-        ["Ecosystem Blocked / Needs Retest (FAIL)", f"{blocked_n} blocked | {fail_n} FAIL",
-         "TRACK EXCEPTIONS" if blocked_n or fail_n else "CLEAR"],
+        ["Ecosystem Blocked / Needs Retest (FAIL / UNVERIFIED)",
+         f"{blocked_n} blocked | {fail_n} FAIL" + (f" | {unv_n} UNVERIFIED" if unv_n else ""),
+         "TRACK EXCEPTIONS" if blocked_n or fail_n or unv_n else "CLEAR"],
     ]
     L += _table(["Posture Metric", "Measurement", "Status"], scorecard)
     L += [
@@ -477,9 +496,12 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
 
     head(2)
     legend = [[f"**{r.get('label', r['grade'])}**", r["level"], r["plain"], r["action"]]
-              for r in st.legend_rows(pairs) if r["grade"] != "FAIL"]
+              for r in st.legend_rows(pairs) if r["grade"] not in st.NO_VERDICT_GRADES]
     legend.append(["**FAIL**", st.GRADE_LEGEND["FAIL"]["level"], st.GRADE_LEGEND["FAIL"]["plain"],
                    "See the FAIL breakdown. A FAIL is not classical and not insecure; the check did not finish."])
+    if unv_n:
+        legend.append(["**UNVERIFIED**", st.GRADE_LEGEND["UNVERIFIED"]["level"], st.GRADE_LEGEND["UNVERIFIED"]["plain"],
+                       st.GRADE_LEGEND["UNVERIFIED"]["action"]])
     L += _table(["Grade", "Level", "What it means", "What to do"], legend)
     L.append("")
 
@@ -503,7 +525,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
 
     head(4)
     for g in GRADE_ORDER:
-        grp = [r for r in rs if r["grade"] == g and g != "FAIL"]
+        grp = [r for r in rs if r["grade"] == g and g not in st.NO_VERDICT_GRADES]
         if not grp:
             continue
         L += [f"### {g}", ""]
@@ -524,7 +546,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
                          yn(gp["meets_profile_S"], gp["gap_to_S"]), gp["next_grade"] or "none", todo, ver])
         L += _table(["Endpoint", "Service", "Meets T", "Meets S", "Next grade", "What to do", "Verify"], rows)
         L.append("")
-    if not any(r["grade"] != "FAIL" for r in rs):
+    if not any(r["grade"] not in st.NO_VERDICT_GRADES for r in rs):
         L += ["No graded results.", ""]
 
     head(5)
@@ -533,7 +555,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
             L += [f"### {d['title']} ({d['count']})", "", f"Next step: {FAIL_NEXT[reason]}", ""]
             L += [f"- {_cell(_label(h))} ({_cell(h['service'])})" for h in d["hosts"]] + [""]
     else:
-        L += ["No FAIL results.", ""]
+        L += ["No FAIL or UNVERIFIED results.", ""]
 
     head(6)
     if summ["fix_order"]:

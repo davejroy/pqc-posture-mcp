@@ -9,14 +9,17 @@ SHA-512 digest of its canonical body so a reviewer can tell if it changed after 
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import hashlib
+import hmac
 import json
+import os
 
 from pqc_mcp_common import governance
 from pqc_mcp_common.brand import brand, brand_metadata, markdown_footer, markdown_intro_callout
 from pqc_mcp_common.zt_pqc import score as zt_score
-from pqc_posture_mcp import __version__, standards
+from pqc_posture_mcp import __version__, integrity, standards
 
 DISCLAIMER = ("Engineering evidence produced by automated checks, not a compliance attestation. "
               "Policy text is paraphrased; the cited documents govern.")
@@ -70,12 +73,27 @@ def _row(req: dict, assets: list[dict], extra: list[dict], zt: dict | None) -> d
     elif m == "zt" and zt:
         seen = f"Touchpoint score {zt['score_percent']}% over {zt['counted']} rated item(s); {len(zt['open_items'])} open."
         status = "evidence" if not zt["open_items"] else "gap"
+    measured = status != "no_evidence"
+    caller = False
     for f in extra:
         if f.get("requirement") == req["id"]:
-            seen = (seen + " " if seen else "") + str(f.get("summary", ""))[:300]
+            caller = True
+            seen = (seen + " " if seen else "") + "[caller-supplied, unverified] " + str(f.get("summary", ""))[:300]
             sev = str(f.get("status", "")).lower()
-            status = "gap" if sev == "gap" or status == "gap" else "evidence"
-    return {**{k: req[k] for k in ("id", "source", "text", "fact_id")}, "status": status, "seen": seen or "Nothing measured yet."}
+            if sev == "gap" or status == "gap":
+                status = "gap"
+            elif status == "no_evidence":
+                # A caller's claim is not tool-measured evidence: it cannot turn "not measured"
+                # into "evidence" on its own.
+                status = "attested"
+    provenance = (
+        "measured+caller-supplied" if measured and caller
+        else "measured" if measured else "caller-supplied" if caller else "none"
+    )
+    return {
+        **{k: req[k] for k in ("id", "source", "text", "fact_id")},
+        "status": status, "provenance": provenance, "seen": seen or "Nothing measured yet.",
+    }
 
 
 def build(assets: list[dict], *, system_name: str, extra_findings: list[dict] | None = None,
@@ -96,7 +114,8 @@ def build(assets: list[dict], *, system_name: str, extra_findings: list[dict] | 
         "system": system_name, "disclaimer": DISCLAIMER,
         "summary": {"assets": len(assets), "grades": grades,
                     "gaps": [r["id"] for r in rows if r["status"] == "gap"],
-                    "no_evidence": [r["id"] for r in rows if r["status"] == "no_evidence"]},
+                    "no_evidence": [r["id"] for r in rows if r["status"] == "no_evidence"],
+                    "attested": [r["id"] for r in rows if r["status"] == "attested"]},
         "requirements": rows,
         "zero_trust": zt,
         "facts": {"stale_count": fresh["stale_count"], "unverified": fresh["unverified"], "max_age_days": fresh["max_age_days"]},
@@ -105,7 +124,51 @@ def build(assets: list[dict], *, system_name: str, extra_findings: list[dict] | 
     body = governance.sanitize(body)
     canon = json.dumps(body, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
     digest = hashlib.sha512(canon.encode("utf-8")).hexdigest()
-    return {"json": body, "sha512": digest, "markdown": to_markdown(body, digest)}
+    integ = _integrity(canon.encode("utf-8"), digest)
+    return {"json": body, "sha512": digest, "integrity": integ, "markdown": to_markdown(body, digest, integ)}
+
+
+def _integrity(canon: bytes, digest: str) -> dict:
+    """Integrity block for the pack: keyed HMAC-SHA-512 and/or a signature when configured.
+
+    `PQC_EVIDENCE_HMAC_KEY` (>= 32 bytes) adds HMAC-SHA-512; a configured result-signing key
+    (`PQC_RESULT_SIGNING_KEY` / `PQC_RESULT_PQ_SIGNING_KEY`) adds a signature. Without either,
+    the SHA-512 is unkeyed and labelled as such: anyone can recompute it after an edit.
+    """
+    block: dict = {"alg": "SHA-512", "sha512": digest, "keyed": False}
+    key = os.environ.get("PQC_EVIDENCE_HMAC_KEY", "")
+    if key:
+        kb = key.encode("utf-8")
+        if len(kb) < 32:
+            raise ValueError("PQC_EVIDENCE_HMAC_KEY must be at least 32 bytes")
+        block["hmac_sha512"] = hmac.new(kb, canon, hashlib.sha512).hexdigest()
+        block["keyed"] = True
+    provider = integrity.cached_key_provider()
+    if provider is not None:
+        block["signature"] = {
+            "alg": provider.algorithm(),
+            "key_id": provider.key_id(),
+            "sig_b64": base64.b64encode(provider.sign(canon)).decode("ascii"),
+            "pq": bool(provider.is_pq()),
+            "signed": "canonical JSON body (sorted keys, compact, UTF-8)",
+        }
+        block["keyed"] = True
+    if not block["keyed"]:
+        block["note"] = ("Unkeyed digest: detects accidental change only, not tampering. Set "
+                         "PQC_EVIDENCE_HMAC_KEY or a result-signing key for authenticity.")
+    return block
+
+
+def _integrity_line(integ: dict | None) -> str:
+    if not integ or not integ.get("keyed"):
+        return ("This digest is unkeyed: it detects accidental change only. Anyone who edits the pack "
+                "can recompute it, so it is not proof of origin.")
+    parts = []
+    if integ.get("hmac_sha512"):
+        parts.append("HMAC-SHA-512 (keyed)")
+    if integ.get("signature"):
+        parts.append(f"signature {integ['signature'].get('alg')} key `{integ['signature'].get('key_id')}`")
+    return "Authenticity: " + " and ".join(parts) + " over the same canonical body (see the JSON integrity block)."
 
 
 _REQ_ACTIONS: dict[str, str] = {
@@ -120,8 +183,9 @@ _REQ_ACTIONS: dict[str, str] = {
 }
 
 
-def to_markdown(body: dict, digest: str) -> str:
-    label = {"evidence": "[EVIDENCE]", "gap": "[GAP - ACTION REQUIRED]", "no_evidence": "[NOT MEASURED]"}
+def to_markdown(body: dict, digest: str, integ: dict | None = None) -> str:
+    label = {"evidence": "[EVIDENCE]", "gap": "[GAP - ACTION REQUIRED]", "no_evidence": "[NOT MEASURED]",
+             "attested": "[CALLER-ATTESTED, UNVERIFIED]"}
     ev_n = sum(1 for r in body["requirements"] if r["status"] == "evidence")
     gap_n = len(body["summary"]["gaps"])
     nm_n = len(body["summary"]["no_evidence"])
@@ -144,6 +208,7 @@ def to_markdown(body: dict, digest: str) -> str:
         f"| Requirements with Evidence | **{ev_n} of {len(body['requirements'])}** |",
         f"| Open Compliance Gaps | **{gap_n}** ({', '.join(body['summary']['gaps']) or 'none found'}) |",
         f"| Not Yet Measured | **{nm_n}** ({', '.join(body['summary']['no_evidence']) or 'none'}) |",
+        f"| Caller-Attested (unverified) | {', '.join(body['summary'].get('attested') or []) or 'none'} |",
         "",
         "## Federal & CNSA 2.0 Requirements Matrix",
         "",
@@ -152,12 +217,12 @@ def to_markdown(body: dict, digest: str) -> str:
     ]
     for r in body["requirements"]:
         lines.append(f"| **{r['id']}** | {r['source']} | {r['text']} | {label[r['status']]} | {r['seen'].replace('|', '/')} |")
-    actionable = [r for r in body["requirements"] if r["status"] in ("gap", "no_evidence")]
+    actionable = [r for r in body["requirements"] if r["status"] in ("gap", "no_evidence", "attested")]
     if actionable:
         lines += ["", "## Recommended Actions to Close Gaps", ""]
         for r in actionable:
             act = _REQ_ACTIONS.get(r["id"], "Collect evidence and verify remediation.")
-            tag = "GAP" if r["status"] == "gap" else "COLLECT"
+            tag = {"gap": "GAP", "attested": "VERIFY"}.get(r["status"], "COLLECT")
             lines.append(f"- **[{tag}] {r['id']} ({r['source']}):** {act}")
     if body.get("zero_trust"):
         lines += ["", "## Zero Trust Touchpoints", "", "| ID | Pillar | Status |", "| --- | --- | --- |"]
@@ -171,6 +236,8 @@ def to_markdown(body: dict, digest: str) -> str:
     ] + [f"- {s}" for s in body["sources"]] + [
         "", "## Cryptographic Integrity", "",
         f"SHA-512 of the canonical JSON body: `{digest}`",
+        "",
+        _integrity_line(integ),
         "", markdown_footer(), "",
     ]
     return "\n".join(lines)

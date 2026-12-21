@@ -72,9 +72,11 @@ def test_firewall_verifier_catches_partial_deny_split_allow_and_fake_default_den
 
 
 def test_zt_graph_immune_to_side_cycle_poisoning_and_pep_tiebreak_sign():
-    """Red-team Finding #3: Dead-end side-cycles must not poison weakest-link PQC grades, and
-    minimum-cardinality PEP placement must strictly prefer cutting weaker PQC edges."""
-    # 3A: Side-cycle A --(C)--> B --(S)--> A must NOT poison S -> A -> T (which is all grade S)
+    """Red-team Finding #3: weakest-link exposure uses documented walk semantics (a side-cycle that
+    returns to the route IS reported, flagged as a walk), dead ends that cannot reach the target are
+    not, and minimum-cardinality PEP placement must strictly prefer cutting weaker PQC edges."""
+    # 3A: Side-cycle A --(C)--> B --(S)--> A: the best honest path stays S, while the conservative
+    # walk-semantics weakest link reports the C edge and marks the witness as a walk.
     nodes = [
         {"id": "src", "zone": "user"},
         {"id": "A", "zone": "app"},
@@ -89,9 +91,15 @@ def test_zt_graph_immune_to_side_cycle_poisoning_and_pep_tiebreak_sign():
     ]
     res = zt_graph.analyze_topology(flows, nodes=nodes, untrusted_sources=["src"], sensitive_targets=["tgt"])
     path = res["reachable_attack_paths"][0]
-    assert path["weakest_pqc_grade"] == "S"
+    assert path["weakest_pqc_grade"] == "C"
     assert path["best_path_pqc_grade"] == "S"
-    assert res["violation_count"] == 0
+    assert [v["rule"] for v in res["violations"]] == ["ZT-PQC-01"]
+    assert res["violations"][0]["weakest_path_is_walk"] is True
+    # A true dead end (B cannot reach tgt) never poisons the verdict.
+    dead_end = [f for f in flows if not (f["src"] == "B" and f["dst"] == "A")]
+    res_dead = zt_graph.analyze_topology(dead_end, nodes=nodes, untrusted_sources=["src"], sensitive_targets=["tgt"])
+    assert res_dead["reachable_attack_paths"][0]["weakest_pqc_grade"] == "S"
+    assert res_dead["violation_count"] == 0
 
     # 3B: Two sequential edges src --(S)--> mid --(C)--> tgt: both have cardinality 1;
     # min-cut MUST pick the weak (C) edge mid -> tgt, NOT the already-strong (S) edge!

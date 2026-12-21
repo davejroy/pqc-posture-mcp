@@ -1,5 +1,9 @@
-# Release: push a tag like v0.2.0. Builds every download, checks them, publishes them.
-# Before the first release run `python3 scripts/pin_actions.py` once to pin each action to a commit SHA.
+# Release: push a tag like v2.0.1. Runs the full CI workflow (ruff, mypy, full test matrix, supply-chain
+# checks), builds every download, signs it, and publishes:
+#   * PyPI (trusted publisher) and the GHCR image (Cosign-signed by digest, SBOM + provenance attested);
+#   * a DRAFT GitHub release. Immutable releases cannot take assets after publishing, so the maintainer
+#     attaches the offline ML-DSA-87 signature and then publishes it:
+#       scripts/release_sign_publish.sh vX.Y.Z /path/to/offline/release-mldsa87.key   (see keys/README.md)
 name: release
 on:
   push:
@@ -8,20 +12,31 @@ permissions:
   contents: read
 # Actions are pinned to full commit SHAs for supply-chain integrity; Dependabot (.github/dependabot.yml) keeps them current.
 jobs:
+  ci:
+    name: full CI gate
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   build:
+    needs: ci
     runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.13"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.13.17"  # same uv as the Dockerfiles and installers
       - name: Tag must match the package version
         run: |
           v=$(python -c "import tomllib;print(tomllib.load(open('pyproject.toml','rb'))['project']['version'])")
           [ "v$v" = "$GITHUB_REF_NAME" ] || { echo "tag $GITHUB_REF_NAME != version v$v"; exit 1; }
+      - name: Reproducible timestamps (SOURCE_DATE_EPOCH = tagged commit time)
+        run: echo "SOURCE_DATE_EPOCH=$(git log -1 --format=%ct)" >> "$GITHUB_ENV"
       - name: Install and test (lockfile-verified)
         run: |
           uv sync --frozen --extra test
@@ -43,7 +58,7 @@ jobs:
             --output-format JSON --output-file dist/pqc-posture-mcp.cdx.json
       - name: SHA-512 checksums
         run: cd dist && sha512sum -- * > SHA512SUMS && cat SHA512SUMS
-      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: dist
           path: dist/*
@@ -57,14 +72,14 @@ jobs:
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-path: "dist/*"
       - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
@@ -79,68 +94,115 @@ jobs:
             cosign sign-blob --yes --output-signature "${f}.sig" --output-certificate "${f}.pem" --bundle "${f}.sigstore.json" "$f"
           done
       # Sigstore attestations use ECDSA P-256, which is not CNSA 2.0. The ML-DSA-87 signature over
-      # SHA512SUMS is made offline by a maintainer with scripts/pqc_sign.sh and attached after this job.
-      - name: Create the release
+      # SHA512SUMS is made offline by a maintainer (scripts/release_sign_publish.sh), so the release is
+      # created as a DRAFT: assets can still be added, and publishing makes it immutable.
+      - name: Create the release (draft)
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           NOTES="docs/RELEASE-NOTES-${GITHUB_REF_NAME}.md"
           if [ -f "$NOTES" ]; then
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "pqc-posture-mcp $GITHUB_REF_NAME — Tyrvant Technologies" --notes-file "$NOTES"
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag \
               --title "$GITHUB_REF_NAME" --generate-notes
           fi
+          {
+            echo "### Draft release created: $GITHUB_REF_NAME"
+            echo "Attach the ML-DSA-87 signature and publish (offline key, maintainer machine):"
+            echo '```'
+            echo "scripts/release_sign_publish.sh $GITHUB_REF_NAME /path/to/offline/release-mldsa87.key"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
 
   pypi:
     needs: build
     runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
-    environment: pypi   # create this GitHub environment and add a PyPI trusted publisher for it
+    # Approval gate: give the "pypi" environment a required reviewer (Settings > Environments) and add a
+    # PyPI trusted publisher for it. Approve only after scripts/release_sign_publish.sh has added the
+    # ML-DSA-87 signature and published the release; a PyPI upload cannot be taken back.
+    environment: pypi
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: dist
           path: dist
       - name: Keep only the Python packages
         run: find dist -type f ! -name '*.whl' ! -name '*.tar.gz' -delete
-      - uses: pypa/gh-action-pypi-publish@dc37677b2e1c63e2034f94d8a5b11f265b73ba33 # release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
 
   docker:
     needs: build
     runs-on: ubuntu-24.04  # pinned GitHub-hosted GA image; ubuntu-latest moves without notice
+    # Approval gate: give the "ghcr" environment a required reviewer (Settings > Environments). Approve only
+    # after the signed release is published, so no image ships ahead of the offline signature.
+    environment: ghcr
     permissions:
       contents: read
       packages: write
       id-token: write
       attestations: write
     steps:
-      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: docker/setup-buildx-action@8d2750c68a42422c14e847fe6c8ac0403b4cbd6f # v3
-      - uses: docker/login-action@c94ce9fb468520275223c153574b00df6fe4bcc9 # v3
+      - name: Reproducible timestamps (SOURCE_DATE_EPOCH = tagged commit time)
+        id: sde
+        run: echo "epoch=$(git log -1 --format=%ct)" >> "$GITHUB_OUTPUT"
+      - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+      - uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           registry: ghcr.io
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
       - id: push
-        uses: docker/build-push-action@10e90e3645eae34f1e60eeb005ba3a3d33f178e8 # v6
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: .
           push: true
           provenance: mode=max
           sbom: true
+          build-args: SOURCE_DATE_EPOCH=${{ steps.sde.outputs.epoch }}
           # Version tag only, no mutable "latest" tag. Deploy by digest (printed in the job summary).
           tags: ghcr.io/${{ github.repository }}:${{ github.ref_name }}
-      - uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
+        env:
+          SOURCE_DATE_EPOCH: ${{ steps.sde.outputs.epoch }}
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-name: ghcr.io/${{ github.repository }}
           subject-digest: ${{ steps.push.outputs.digest }}
           push-to-registry: true
-      - name: Image digest
+          # v4 also writes an artifact storage record, which only works for organization-owned
+          # repos and needs artifact-metadata: write. This repo is user-owned, so turn it off
+          # rather than grant a permission the job can't use.
+          create-storage-record: false
+      - name: CycloneDX SBOM of the pushed image (OS + Python packages)
+        uses: anchore/sbom-action@dfcb83b97731532d72be422cbc51ee64adb6fd56 # v0.24.4
+        with:
+          image: ghcr.io/${{ github.repository }}@${{ steps.push.outputs.digest }}
+          format: cyclonedx-json
+          output-file: image.cdx.json
+          upload-artifact: false
+          upload-release-assets: false
+      - uses: actions/attest-sbom@c604332985a26aa8cf1bdc465b92731239ec6b9e # v4.1.0
+        with:
+          subject-name: ghcr.io/${{ github.repository }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          sbom-path: image.cdx.json
+          push-to-registry: true
+      - uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+      - name: Cosign keyless signature + CycloneDX SBOM attestation (by digest, never by tag)
         env:
           DIGEST: ${{ steps.push.outputs.digest }}
-        run: echo "ghcr.io/${GITHUB_REPOSITORY}@${DIGEST}" >> "$GITHUB_STEP_SUMMARY"
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}@${DIGEST}"
+          cosign sign --yes "$IMAGE"
+          cosign attest --yes --type cyclonedx --predicate image.cdx.json "$IMAGE"
+          {
+            echo "### Image"
+            echo "\`${IMAGE}\`"
+            echo "Verify: \`cosign verify ${IMAGE} --certificate-identity https://github.com/${GITHUB_REPOSITORY}/.github/workflows/release.yml@${GITHUB_REF} --certificate-oidc-issuer https://token.actions.githubusercontent.com\`"
+          } >> "$GITHUB_STEP_SUMMARY"

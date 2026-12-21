@@ -22,7 +22,7 @@ pip install --upgrade pqc-posture-mcp==2.0.1
 
 ## Integrity & Verification
 
-- **Git Tag:** SSH-signed (`git tag -v v2.0.1`)
+- **Git Tag:** SSH-signed (Ed25519); verify with an allowed-signers file as shown in [`SECURITY.md`](../SECURITY.md#verifying-signed-tags-releases--provenance) (first signed tag; earlier tags are unsigned)
 - **PyPI:** `pqc-posture-mcp==2.0.1` (OIDC Trusted Publisher + PEP 740 attestation)
-- **Container:** `ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` (SLSA v1 provenance + CycloneDX SBOM)
-- **Release Assets:** Keyless Sigstore Cosign signatures (`*.bundle`) + `SHA512SUMS` + `.mcpb` bundles
+- **Container:** `ghcr.io/davejroy/pqc-posture-mcp:v2.0.1` (GitHub build-provenance attestation; no Cosign signature on the image)
+- **Release Assets:** Keyless Sigstore Cosign signatures (`*.sig`, `*.pem`, `*.sigstore.json`, e.g. `SHA512SUMS.sigstore.json`) + `SHA512SUMS` + `.mcpb` bundles

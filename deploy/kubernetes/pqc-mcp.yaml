@@ -28,7 +28,13 @@ spec:
           type: RuntimeDefault
       containers:
         - name: pqc-all-mcp
-          image: ghcr.io/davejroy/pqc-posture-mcp:v2.0.0
+          # Deploy by digest. Tags are mutable; the digest is printed in the release job summary and is
+          # Cosign-signed: cosign verify ghcr.io/davejroy/pqc-posture-mcp@sha256:<digest> \
+          #   --certificate-identity https://github.com/davejroy/pqc-posture-mcp/.github/workflows/release.yml@refs/tags/v2.0.2 \
+          #   --certificate-oidc-issuer https://token.actions.githubusercontent.com
+          # Replace REPLACE_WITH_RELEASE_DIGEST before applying. The API server accepts the placeholder, but the
+          # pod then fails to start (InvalidImageName), so nothing runs until a real digest is set.
+          image: ghcr.io/davejroy/pqc-posture-mcp:v2.0.2@sha256:REPLACE_WITH_RELEASE_DIGEST
           args: ["pqc-all-mcp"]
           ports:
             - name: http
@@ -51,9 +57,33 @@ spec:
               value: "/data"
             - name: SKILLS_REQUIRE_MANIFEST
               value: "1"
+            # SSH probes complete a real key exchange (KEX only, never authenticates) to verify grade S.
+            - name: PQC_SSH_NEGOTIATE
+              value: "1"
+            # Trust X-Forwarded-For only from your ingress / AI-gateway pod CIDR (placeholder: set yours).
+            - name: MCP_FORWARDED_ALLOW_IPS
+              value: "REPLACE_WITH_INGRESS_POD_CIDR"
             # Pin SHA-512 from governance://tool-surface to prevent MCP rug pulls:
             # - name: MCP_TOOL_SURFACE_SHA512
             #   value: "<128-hex-chars>"
+          # TCP probes: HTTP probes would be refused by MCP_ALLOWED_HOSTS / bearer auth.
+          startupProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 5
+            failureThreshold: 24
+          livenessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 30
+            timeoutSeconds: 5
+            failureThreshold: 3
+          readinessProbe:
+            tcpSocket:
+              port: http
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 3
           securityContext:
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
@@ -107,8 +137,15 @@ spec:
         - protocol: TCP
           port: 8713
   egress:
-    # Allow DNS resolution
-    - ports:
+    # DNS only to cluster DNS (kube-dns / CoreDNS in kube-system), not to any resolver on the internet
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
         - protocol: UDP
           port: 53
         - protocol: TCP

@@ -30,6 +30,7 @@ from pqc_posture_mcp.codescan_structured import (
 )
 
 MAX_NOTEBOOK_CELLS = 500
+_MAP_WINDOW = 5000  # bounded per-line search when mapping cell lines to .ipynb file lines
 _FENCE_OPEN_RE = re.compile(r"^\s*(`{3,}|~{3,})\s*([A-Za-z0-9_.+-]*)")
 
 _FENCE_LANG_MAP: dict[str, tuple[str, str]] = {
@@ -185,6 +186,31 @@ def scan_notebook(
     findings: list[dict] = []
     secrets_found: list[dict] = []
     suppressed = 0
+    file_lines = text.splitlines()
+    cursor = 0
+
+    def _map_lines(raw_lines: list[str]) -> dict[int, int]:
+        """Best-effort map of in-cell line numbers to .ipynb file line numbers (bounded search)."""
+        nonlocal cursor
+        mapping: dict[int, int] = {}
+        for cell_ln, src_line in enumerate(raw_lines[:2000], 1):
+            if not src_line.strip():
+                continue
+            needle = json.dumps(src_line)[1:-1]
+            for j in range(cursor, min(len(file_lines), cursor + _MAP_WINDOW)):
+                if needle in file_lines[j]:
+                    mapping[cell_ln] = j + 1
+                    cursor = j
+                    break
+        return mapping
+
+    def _annotate(rows: list[dict], idx: int, mapping: dict[int, int]) -> None:
+        for row in rows:
+            ln = int(row.get("line") or 1)
+            row["notebook_cell"] = idx
+            row["cell_line"] = ln
+            if ln in mapping:
+                row["file_line"] = mapping[ln]
 
     for idx, cell in enumerate(nb["cells"][:MAX_NOTEBOOK_CELLS]):
         if not isinstance(cell, dict):
@@ -210,6 +236,7 @@ def scan_notebook(
                 f, s, sup = source_scanner(
                     cell_path, code_text, "python", profile=profile, context="notebook", include_info=include_info
                 )
+            _annotate(f, idx, _map_lines(raw_lines))
             findings.extend(f)
             secrets_found.extend(s)
             suppressed += sup
@@ -218,6 +245,7 @@ def scan_notebook(
                 cell_path, "\n".join(raw_lines), profile=profile, context="doc-snippet",
                 include_info=include_info, source_scanner=source_scanner,
             )
+            _annotate(f, idx, _map_lines(raw_lines))
             findings.extend(f)
             secrets_found.extend(s)
             suppressed += sup

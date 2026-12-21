@@ -36,17 +36,31 @@ inputs:
     description: "Upload SARIF results to GitHub Code Scanning (requires security-events: write)"
     required: false
     default: "true"
+  trust-repo-ignores:
+    description: >-
+      Honor the scanned tree's .pqcignore and inline 'pqc-scan: ignore[rule]' directives:
+      auto (default: off for pull_request / pull_request_target events, on otherwise) | true | false.
+      When off, a pull request cannot hide its own findings from the gate.
+    required: false
+    default: "auto"
+  allow-incomplete:
+    description: "Do not fail the gate when no files were scanned or coverage was partial (default false)"
+    required: false
+    default: "false"
 
 outputs:
   score:
     description: "CNSA 2.0 readiness score (0-100)"
     value: ${{ steps.scan.outputs.score }}
   grade:
-    description: "CNSA 2.0 readiness letter grade (A+ to F)"
+    description: "CNSA 2.0 readiness letter grade (A+ to F, or N/A when nothing was scanned)"
     value: ${{ steps.scan.outputs.grade }}
   verdict:
     description: "Cryptographic verdict (PQC_PRESENT, MIXED, CLASSICAL_ONLY, NO_PUBLIC_KEY_CRYPTO_FOUND)"
     value: ${{ steps.scan.outputs.verdict }}
+  coverage:
+    description: "Scan coverage: complete, PARTIAL (files skipped) or NONE (no files scanned)"
+    value: ${{ steps.scan.outputs.coverage }}
   sarif-file:
     description: "Path to generated SARIF 2.1.0 file"
     value: ${{ inputs.sarif-file }}
@@ -63,7 +77,7 @@ runs:
         python-version: "3.13"
     - name: Set up uv
       uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-    - name: Run pqc-scan (SARIF, CBOM & CNSA 2.0 Readiness Score)
+    - name: Run pqc-scan once (SARIF, CBOM, JSON, Markdown & CNSA 2.0 gate from one result)
       id: scan
       shell: bash
       # All inputs are passed via env: to prevent shell/template injection (OWASP CICD-SEC-4).
@@ -74,26 +88,53 @@ runs:
         SCAN_FAIL_ON: ${{ inputs.fail-on }}
         SARIF_FILE: ${{ inputs.sarif-file }}
         CBOM_FILE: ${{ inputs.cbom-file }}
+        TRUST_IGNORES: ${{ inputs.trust-repo-ignores }}
+        ALLOW_INCOMPLETE: ${{ inputs.allow-incomplete }}
+        EVENT_NAME: ${{ github.event_name }}
         ACTION_PATH: ${{ github.action_path }}
       run: |
         set -euo pipefail
-        BASE_ARGS=()
+        WORK="$(mktemp -d "${RUNNER_TEMP:-/tmp}/pqc-scan.XXXXXX")"
+        JSON_FILE="${WORK}/pqc-scan.json"
+        MD_FILE="${WORK}/pqc-scan.md"
+        ARGS=(--profile "${SCAN_PROFILE}" --fail-on "${SCAN_FAIL_ON}")
         if [ -n "${SCAN_BASELINE}" ]; then
-          BASE_ARGS=(--baseline "${SCAN_BASELINE}")
+          ARGS+=(--baseline "${SCAN_BASELINE}")
         fi
-        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format sarif --output "${SARIF_FILE}"
-        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format cbom --output "${CBOM_FILE}"
-        JSON_OUT="$(uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format json)"
-        SCORE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["readiness"]["score"])' <<< "${JSON_OUT}")"
-        GRADE="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["readiness"]["grade"])' <<< "${JSON_OUT}")"
-        VERDICT="$(python3 -c 'import json,sys; d=json.loads(sys.stdin.read()); print(d["verdict"])' <<< "${JSON_OUT}")"
-        echo "score=${SCORE}" >> "${GITHUB_OUTPUT}"
-        echo "grade=${GRADE}" >> "${GITHUB_OUTPUT}"
-        echo "verdict=${VERDICT}" >> "${GITHUB_OUTPUT}"
-        if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
-          uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format markdown >> "${GITHUB_STEP_SUMMARY}"
+        case "${TRUST_IGNORES}" in
+          true) ;;
+          false) ARGS+=(--no-pqcignore --no-inline-ignores) ;;
+          *)
+            case "${EVENT_NAME}" in
+              pull_request|pull_request_target) ARGS+=(--no-pqcignore --no-inline-ignores) ;;
+            esac
+            ;;
+        esac
+        if [ "${ALLOW_INCOMPLETE}" = "true" ]; then
+          ARGS+=(--allow-incomplete)
         fi
-        uv run --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" --profile "${SCAN_PROFILE}" "${BASE_ARGS[@]}" --format table --fail-on "${SCAN_FAIL_ON}"
+        set +e
+        uv run --frozen --project "${ACTION_PATH}" pqc-scan "${SCAN_PATH}" "${ARGS[@]}" --format table \
+          --emit "sarif=${SARIF_FILE}" --emit "cbom=${CBOM_FILE}" \
+          --emit "json=${JSON_FILE}" --emit "markdown=${MD_FILE}"
+        RC=$?
+        set -e
+        if [ -s "${JSON_FILE}" ]; then
+          python3 - "${JSON_FILE}" >> "${GITHUB_OUTPUT}" <<'PY'
+        import json, re, sys
+        d = json.load(open(sys.argv[1], encoding="utf-8"))
+        def safe(v):
+            return re.sub(r"[^A-Za-z0-9_+/(). -]", "", str(v))[:64]
+        print(f"score={safe(d['readiness']['score'])}")
+        print(f"grade={safe(d['readiness']['grade'])}")
+        print(f"verdict={safe(d['verdict'])}")
+        print(f"coverage={safe(d.get('coverage', ''))}")
+        PY
+        fi
+        if [ -n "${GITHUB_STEP_SUMMARY:-}" ] && [ -s "${MD_FILE}" ]; then
+          cat "${MD_FILE}" >> "${GITHUB_STEP_SUMMARY}"
+        fi
+        exit "${RC}"
     - name: Upload SARIF to GitHub Code Scanning
       if: always() && inputs.upload-sarif == 'true' && hashFiles(inputs.sarif-file) != ''
       uses: github/codeql-action/upload-sarif@2d92b76c45b91eb80fc44c74ce3fce0ee94e8f9d # v3

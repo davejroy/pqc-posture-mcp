@@ -40,14 +40,14 @@ pqc-setup doctor
 
 ## Step 2: Try These Prompts in Your First 60 Seconds
 
-### 1. Zero-Network Quick Win — Audit Firewall Rules Mathematically (`zt_verify_firewall_rules`)
+### 1. Zero-Network Quick Win — Check Firewall Rules Algorithmically (`pqc_verify_zero_trust`, `mode='firewall'`)
 Paste this into Claude, Codex, or Gemini right away (no network access needed):
-> *"Use `zt_verify_firewall_rules` to verify this firewall policy for shadowed rules, any-any leaks, and missing default-deny:*
+> *"Use `pqc_verify_zero_trust` with `mode='firewall'` to check this firewall policy for shadowed rules, any-any leaks, and missing default-deny:*
 > *1. allow 10.10.0.0/24 -> 10.20.0.0/24 tcp 443*
 > *2. deny 10.10.0.5/32 -> 10.20.0.0/24 tcp 443*
 > *3. allow 0.0.0.0/0 -> 10.20.0.0/24 tcp 22"*
 
-It deterministically proves Rule 2 is completely shadowed by Rule 1, flags Rule 3 as an internet-exposed SSH leak, and reports missing explicit default-deny (`SC-7(5)`).
+It deterministically shows (exhaustive check via exact interval subtraction) that Rule 2 is completely shadowed by Rule 1, flags Rule 3 as an internet-exposed SSH leak, and reports missing explicit default-deny (`SC-7(5)`).
 
 ### 2. Zero-Network Quick Win — Build a Budgeted CNSA 2.0 Migration Plan (`pqc_plan_migration`)
 > *"Use `pqc_plan_migration` with a 120-hour engineering budget to prioritize migrating these systems against CNSA 2.0 / EO 14412 deadlines:*
@@ -56,18 +56,18 @@ It deterministically proves Rule 2 is completely shadowed by Rule 1, flags Rule 
 > *- `edge-tls` (grade H768, 7-year data sensitivity, 25h effort, depends on `pki-root`)*
 > *- `internal-ssh` (grade C, 5-year data sensitivity, 20h effort)"*
 
-It computes stochastic Mosca risk ($X + Y > Z$; Mosca 2018) and returns a priority-ranked, dependency-ordered rollout plan. See [`MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the exact equations, scope notes, and peer-reviewed citations behind all 7 solvers.
+It computes stochastic Mosca risk ($X + Y > Z$; Mosca 2018) and returns a priority-ranked, dependency-ordered rollout plan. See [`MATHEMATICAL-FOUNDATIONS.md`](MATHEMATICAL-FOUNDATIONS.md) for the exact equations, scope notes, and peer-reviewed citations behind the solvers.
 
 ### 3. Live Network Probe — Grade a Local or Private Host (`pqc_probe_network`)
 By default, live probes only connect to **RFC 1918 / loopback private ranges** (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `127.0.0.0/8`) and require explicit scan authorization (`authorized_to_scan=true`).
-> *"I am authorized to scan my internal lab. Run `pqc_probe_network` (`protocol='tls'` on `192.0.2.10:443` and `protocol='ssh'` on `192.0.2.10:22`), explain the grades in plain English, and tell me what to fix first."*
+> *"I am authorized to scan my internal lab. Run `pqc_probe_network` (`protocol='tls'` on `10.0.0.10:443` and `protocol='ssh'` on `10.0.0.10:22`), explain the grades in plain English, and tell me what to fix first."*
 
 **Want to probe a public domain you own?** Pass `--targets` during setup (or set `PQC_ALLOWED_TARGETS`):
 ```bash
 pqc-setup install --client codex --targets "api.yourdomain.com,203.0.113.0/24"
 ```
 
-### 4. Zero-Trust Topology & Optimal PEP Placement (`pqc_verify_zero_trust`)
+### 4. Zero-Trust Topology & Minimum-Cut PEP Placement (`pqc_verify_zero_trust`)
 > *"Use `pqc_verify_zero_trust` (`mode='topology'` and `mode='segmentation'`) on this architecture: `internet -> dmz-proxy (H768, AAL2) -> app-tier (C, AAL2) -> db-tier (C, AAL1)` and `admin-workstation -> control-plane (S, AAL3)` plus a forbidden path `dmz-proxy -> control-plane (C, AAL1)`. Find the weakest PQC link, control-plane isolation violations, and the minimum-cut place to insert a PQC terminator."*
 
 ### 5. Lint a Config Before Deploying (`pqc_lint_configuration`)

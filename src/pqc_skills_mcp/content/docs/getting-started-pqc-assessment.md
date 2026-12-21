@@ -24,38 +24,38 @@ This is the short path from "we should look at post-quantum" to a graded invento
 
 Ask your MCP client, for example:
 
-- "Use pqc_probe_many on these targets: 192.0.2.10:443 tls, 192.0.2.11:22 ssh, 192.0.2.12:5432 postgres."
-- "Record each one in the CBOM with pqc_cbom_record_probe."
+- "Use pqc_probe_network with protocol=many on these targets: 10.0.0.10:443 tls, 10.0.0.11:22 ssh, 10.0.0.12:5432 postgres."
+- "Record each one in the CBOM with pqc_write_cbom action=record_probe."
 
 What the example targets mean (use your own, these are placeholders):
 
 - A target is written `host:port`. The host is the IP address or DNS name of a system you own. The port picks the service to test.
-- `192.0.2.10:443` is a web server over TLS (port 443 is HTTPS). `192.0.2.11:22` is an SSH server (port 22). `192.0.2.12:5432` is a PostgreSQL database (port 5432).
-- The `192.0.2.x` range is reserved for documentation (RFC 5737). It is used here so the examples cannot be mistaken for real servers. Your own targets will usually be private addresses, which the probes allow by default.
+- `10.0.0.10:443` is a web server over TLS (port 443 is HTTPS). `10.0.0.11:22` is an SSH server (port 22). `10.0.0.12:5432` is a PostgreSQL database (port 5432).
+- `10.0.0.x` is a private (RFC 1918) range, the kind of address your own internal systems usually have, so the probes allow it by default. Documentation-only ranges such as `192.0.2.x` (RFC 5737) are refused by the default scope.
 - To find your own, check your router or firewall device list, your DHCP leases, or run `ip addr` on the host itself.
 - The probe tool only reaches private, loopback and similar internal addresses by default. Public addresses are refused until you add them to `PQC_ALLOWED_TARGETS`.
 
-Each probe result carries a plain-English legend for the grades it returns. The scale, best to worst: **S** pure ML-KEM-1024, **H1024** SecP384r1MLKEM1024, **H768** ML-KEM-768 hybrids, **HX** sntrup761 (not NIST), **CPSK** classical plus a PSK, **C** classical, **FAIL**.
+Each probe result carries a plain-English legend for the grades it returns. The scale, best to worst: **S** pure ML-KEM-1024, **H1024** SecP384r1MLKEM1024, **H768** ML-KEM-768 hybrids, **HX** sntrup761 (not NIST), **CPSK** classical plus a PSK, **C** classical, **FAIL** / **UNVERIFIED**. UNVERIFIED means the server advertises post-quantum key exchange but this probe host could not confirm it (OpenSSL < 3.5, or SSH negotiation off); it is scored like FAIL and never counts as meeting a profile.
 
 ## 3. Lint the configs that set those grades
 
 Redact keys first. Then:
 
-- "Lint this sshd_config for profile S" (`pqc_lint_config kind=sshd`).
+- "Lint this sshd_config for profile S" (`pqc_lint_configuration kind=sshd`).
 - Same for `openssl.cnf`, Traefik dynamic config, `postgresql.conf`, `swanctl.conf` and WireGuard configs.
 
 The linter never echoes a secret. If it finds one, rotate it.
 
 ## 4. Rank the findings
 
-Use the `pqc-readiness` skill (`skills_get_section skill_name=pqc-readiness heading="Grade and rank"`):
+Use the `pqc-readiness` skill (`pqc_skills_read kind=skill_section target=pqc-readiness heading="Grade and rank"`):
 
 - P1: classical-only key exchange carrying long-lived secrets across untrusted networks.
 - P2: anything below the profile target inside the core.
 - P3: classical-only signatures on long-lived trust.
 - P4: data at rest below AES-256.
 
-Score the checks with `skills_list_checks prefix=PQ` and `prefix=PQS`.
+Score the checks with `pqc_skills_list kind=checks prefix=PQ` and `prefix=PQS`.
 
 ## 5. Record exceptions honestly
 
@@ -69,8 +69,8 @@ Start from `exception-register-example`. Keep the ones that apply, add an owner 
 
 ## 7. Export and keep it current
 
-- `pqc_cbom_export` gives a schema-validated CycloneDX 1.6 CBOM and its SHA-512 digest. Store both.
-- Re-run the probes weekly and compare with `pqc_probe_history`.
+- `pqc_read_cbom action=export` gives a schema-validated CycloneDX 1.6 CBOM and its SHA-512 digest. Store both.
+- Re-run the probes weekly and compare with `pqc_read_cbom action=history`.
 - Re-check the facts quarterly: `pqc://watchlist` lists what to watch.
 
 ## Limits

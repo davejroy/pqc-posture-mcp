@@ -343,7 +343,33 @@ ss.close()
 '''
 
 
-def _openssl35_python() -> str | None:
+# Capability checks spawn a subprocess; cache the answer per binary (path + mtime + size) so one TLS
+# probe does not re-run them for every group. A timed-out check is not cached.
+_PY_CAPABLE: dict[tuple[str, int, int], bool] = {}
+_OPENSSL_VERSIONS: dict[tuple[str, int, int], tuple[int, ...] | None] = {}
+_CAPABILITY_TIMEOUT = 8.0
+
+
+def _binary_key(path: str) -> tuple[str, int, int] | None:
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return (os.path.realpath(path), int(st.st_mtime_ns), int(st.st_size))
+
+
+def clear_capability_cache() -> None:
+    _PY_CAPABLE.clear()
+    _OPENSSL_VERSIONS.clear()
+
+
+def _capability_timeout(deadline: Deadline | None) -> float:
+    if deadline is None:
+        return _CAPABILITY_TIMEOUT
+    return max(0.2, min(_CAPABILITY_TIMEOUT, deadline.remaining()))
+
+
+def _openssl35_python(deadline: Deadline | None = None) -> str | None:
     cands = [
         os.environ.get("PQC_HANDSHAKE_PYTHON"),
         os.environ.get("PQC_TEST_PYTHON"),
@@ -358,19 +384,28 @@ def _openssl35_python() -> str | None:
     for c in cands:
         if not c or not os.path.isfile(c):
             continue
-        try:
-            # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args (fixed probe script, no shell, operator-only Python path)
-            if subprocess.run([c, "-c", probe], capture_output=True, timeout=8).returncode == 0:
+        key = _binary_key(c)
+        if key is not None and key in _PY_CAPABLE:
+            if _PY_CAPABLE[key]:
                 return c
+            continue
+        try:
+            # Fixed probe script, no shell; c is an operator-set absolute interpreter path (isfile-checked above).
+            ok = subprocess.run([c, "-c", probe], capture_output=True,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
+                                timeout=_capability_timeout(deadline)).returncode == 0
         except (OSError, subprocess.TimeoutExpired):
             continue
+        if key is not None:
+            _PY_CAPABLE[key] = ok
+        if ok:
+            return c
     return None
 
 
 def handshake_helper_python(host: str, port: int, group: str, *, sni: str | None,
                             starttls: str | None, deadline: Deadline,
                             ciphersuites: list[str] | None = None) -> HandshakeEvidence:
-    py = _openssl35_python()
+    py = _openssl35_python(deadline)
     if not py:
         return HandshakeEvidence(False, group, "helper-python", "no OpenSSL 3.5+ Python for handshake")
     names = GROUP_OPENSSL_NAMES.get(group, (group,))
@@ -415,13 +450,28 @@ def handshake_helper_python(host: str, port: int, group: str, *, sni: str | None
 
 
 def _openssl_version() -> tuple[int, ...] | None:
-    """Installed `openssl version` numbers, or None if openssl is missing/unreadable."""
+    """Installed `openssl version` numbers, or None if openssl is missing/unreadable (cached per binary)."""
     openssl = shutil.which("openssl")
     if not openssl:
         return None
+    key = _binary_key(openssl)
+    if key is not None and key in _OPENSSL_VERSIONS:
+        return _OPENSSL_VERSIONS[key]
+    ver = _read_openssl_version(openssl)
+    if key is not None and ver is not _UNKNOWN:
+        _OPENSSL_VERSIONS[key] = ver
+    return None if ver is _UNKNOWN else ver
+
+
+_UNKNOWN: Any = object()
+
+
+def _read_openssl_version(openssl: str) -> Any:
     try:
         out = subprocess.run([openssl, "version"], capture_output=True, text=True, timeout=5)
-    except (OSError, subprocess.TimeoutExpired):
+    except subprocess.TimeoutExpired:
+        return _UNKNOWN
+    except OSError:
         return None
     # "OpenSSL 3.5.7 ..." / "OpenSSL 3.0.13 ..."
     parts = (out.stdout or "").split()
@@ -602,7 +652,9 @@ def handshake_openssl_cli(host: str, port: int, group: str, *, sni: str | None,
         text = blob.decode("utf-8", "replace")
         if not _sclient_handshake_completed(text, proc.returncode):
             last = HandshakeEvidence(False, group, "openssl-s_client", "handshake did not complete")
-            continue
+            if "SSL_CONF_cmd(-groups" in text:
+                continue  # this OpenSSL spells the group differently: try the next alias
+            break  # the server answered and declined: another alias would only repeat the handshake
         negotiated = _sclient_negotiated_group(text)
         if not _sclient_group_ok(negotiated) or not any(
             group_names_equivalent(negotiated, a) for a in (*names, group, n)

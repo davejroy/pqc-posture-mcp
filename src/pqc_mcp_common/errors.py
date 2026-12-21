@@ -171,6 +171,7 @@ FAIL_REASON_TO_CODE: dict[str, str] = {
     "timeout_or_filtered": "PQC-E302",
     "no_tls13_groups": "PQC-E303",
     "config_not_parsed": "PQC-E501",
+    "pq_unverified": "PQC-E401",
     "unknown": "PQC-E599",
 }
 

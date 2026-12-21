@@ -196,8 +196,9 @@ class HashedTokenVerifier(TokenVerifier):
             st = self._deny_path.stat()
             stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
         except FileNotFoundError:
-            if force:
-                self._denied = frozenset()
+            self._denied = frozenset()
+            self._deny_mtime = None
+            self._deny_broken = False
             return
         if not force and stamp == self._deny_mtime:
             return
