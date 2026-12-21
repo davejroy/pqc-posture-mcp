@@ -127,7 +127,7 @@ def test_remediate_generates_diffs_and_refuses_secrets():
 
     r_tf = remediate.generate_fix(
         "terraform",
-        'ssl_policy = "ELBSecurityPolicy-TLS-1-1-2017-01"\nstorage_encrypted = false\ncustomer_master_key_spec = "RSA_2048"\n',
+        'ssl_policy = "ELBSecurityPolicy-TLS-1-1-2017-01"\nstorage_encrypted = false\nkey_usage = "SIGN_VERIFY"\ncustomer_master_key_spec = "RSA_2048"\n',
     )
     assert "ELBSecurityPolicy-TLS13-1-3-2021-06" in r_tf["patched_text"]
     assert "storage_encrypted = true" in r_tf["patched_text"]
