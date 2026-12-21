@@ -153,6 +153,25 @@ def test_terraform_kms_encrypt_key_not_switched_to_signing_spec() -> None:
     assert any("signing-only" in h for h in r["hazards"])
 
 
+def test_terraform_kms_per_resource_scoping() -> None:
+    src = (
+        'resource "aws_kms_key" "signer" {\n'
+        '  key_usage = "SIGN_VERIFY"\n'
+        '  customer_master_key_spec = "RSA_4096"\n'
+        '}\n\n'
+        'resource "aws_kms_key" "encryptor" {\n'
+        '  customer_master_key_spec = "RSA_4096"\n'
+        '}\n'
+    )
+    r = generate_fix("terraform", src)
+    out = r["patched_text"]
+    signer_block, encryptor_block = out.split('resource "aws_kms_key" "encryptor"')
+    assert 'customer_master_key_spec = "ML_DSA_87"' in signer_block
+    assert 'customer_master_key_spec = "RSA_4096"' in encryptor_block
+    assert "ML_DSA_87" not in encryptor_block
+    assert any("signing-only" in h for h in r["hazards"])
+
+
 def test_sshd_fix_keeps_compat_kex_and_sha512_and_respects_match() -> None:
     src = "Port 22\nKexAlgorithms curve25519-sha256\nHostKeyAlgorithms ssh-rsa,rsa-sha2-256\nMatch User backup\n  ForceCommand internal-sftp\n"
     r = generate_fix("sshd", src)

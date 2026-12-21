@@ -384,15 +384,74 @@ def _fix_terraform(text: str, profile: str) -> FixResult:
         )
     kp = re.compile(r'(?i)((?:customer_master_key_spec|key_spec)\s*=\s*)"RSA_\d+"')
     if kp.search(out):
-        if re.search(r'(?i)key_usage\s*=\s*"SIGN_VERIFY"', out) and not re.search(r'(?i)key_usage\s*=\s*"ENCRYPT_DECRYPT"', out):
-            out = kp.sub(r'\1"ML_DSA_87"', out)
+        out, upgraded, skipped = _upgrade_tf_kms_blocks(out, kp)
+        if upgraded:
             changes.append("Upgrade AWS KMS key_spec from RSA to CNSA 2.0 ML_DSA_87 (signing)")
             hazards.append("Changing key_spec forces a NEW KMS key: keep the old key (do not schedule deletion) until all "
                            "signatures are re-issued; ML_DSA_87 needs key_usage = SIGN_VERIFY and verifiers that accept ML-DSA.")
-        else:
+        if skipped:
             hazards.append("RSA KMS key left unchanged (AWS KMS defaults key_usage to ENCRYPT_DECRYPT when omitted, and ML_DSA_87 is signing-only): "
                            "set key_usage = SIGN_VERIFY for signing keys, or use SYMMETRIC_DEFAULT (AES-256-GCM) / hybrid KEM for encryption.")
     return out, changes, "terraform plan && pqc_audit_codebase(mode='files', files=[...], profile='S')", hazards
+
+
+def _upgrade_tf_kms_blocks(text: str, kp: re.Pattern[str]) -> tuple[str, bool, bool]:
+    """Upgrade RSA KMS key_spec to ML_DSA_87 per resource block only when that block sets SIGN_VERIFY."""
+    sign_re = re.compile(r'(?i)key_usage\s*=\s*"SIGN_VERIFY"')
+    enc_re = re.compile(r'(?i)key_usage\s*=\s*"ENCRYPT_DECRYPT"')
+    block_hdr = re.compile(r'(?m)^[ \t]*resource[ \t]+"aws_kms_key"[ \t]+"[^"]+"[ \t]*\{')
+    matches = list(block_hdr.finditer(text))
+    if not matches:
+        if sign_re.search(text) and not enc_re.search(text):
+            return kp.sub(r'\1"ML_DSA_87"', text), True, False
+        return text, False, True
+    parts: list[str] = []
+    pos = 0
+    upgraded = False
+    skipped = False
+    n = len(text)
+    for m in matches:
+        if m.start() < pos:
+            continue
+        depth = 0
+        in_str = False
+        esc = False
+        end = m.end() - 1
+        i = m.end() - 1
+        while i < n:
+            ch = text[i]
+            if in_str:
+                if esc:
+                    esc = False
+                elif ch == "\\":
+                    esc = True
+                elif ch == '"':
+                    in_str = False
+            else:
+                if ch == '"':
+                    in_str = True
+                elif ch == "{":
+                    depth += 1
+                elif ch == "}":
+                    depth -= 1
+                    if depth == 0:
+                        end = i + 1
+                        break
+            i += 1
+        else:
+            end = n
+        parts.append(text[pos:m.start()])
+        block = text[m.start():end]
+        if kp.search(block):
+            if sign_re.search(block) and not enc_re.search(block):
+                block = kp.sub(r'\1"ML_DSA_87"', block)
+                upgraded = True
+            else:
+                skipped = True
+        parts.append(block)
+        pos = end
+    parts.append(text[pos:])
+    return "".join(parts), upgraded, skipped
 
 
 def _py_string_interior_lines(text: str) -> set[int]:

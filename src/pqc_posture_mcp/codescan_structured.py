@@ -646,7 +646,7 @@ def _scan_ssh_statement(i: int, raw: str, key: str, value: str, emit: Any) -> bo
             emit(i, "cfg-ssh-weak-kex", "weak", "SHA-1 SSH key exchange", "high",
                  f"SHA-1 based key exchange enabled ({', '.join(weak)}). Remove it; prefer mlkem768x25519-sha256 "
                  "with sntrup761x25519-sha512 as fallback.", raw, cwe="CWE-327", fact_id="rfc10042")
-        replaces_defaults = not value.strip().strip('"').startswith(("+", "^"))
+        replaces_defaults = not value.strip().strip('"').startswith(("+", "^", "-"))
         if algs and not pq and replaces_defaults:
             emit(i, "cfg-ssh-classical-kex", "quantum-vulnerable", "Classical SSH key exchange", "high",
                  f"Only classical SSH key exchange configured ({', '.join(algs)}). Add mlkem768x25519-sha256 "
