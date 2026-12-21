@@ -269,11 +269,13 @@ class AuditMiddleware(Middleware):
         except (OSError, UnicodeDecodeError) as exc:
             res = {"ok": False, "detail": f"unreadable ({type(exc).__name__})", "seq": 0,
                    "head": GENESIS_SHA512, "entries": 0}
-        if res["ok"] and previous is not None and res["seq"] < previous[0]:
+        if res["ok"] and previous is not None and (
+            res["seq"] < previous[0] or (res["seq"] == previous[0] and res["head"] != previous[1])
+        ):
             res = {
                 **res,
                 "ok": False,
-                "detail": f"audit file rolled back from seq {previous[0]} to {res['seq']}",
+                "detail": f"audit file rolled back or diverged from seq {previous[0]} (now seq {res['seq']})",
             }
         if res["ok"]:
             state.seq, state.prev, state.stamp = res["seq"], res["head"], st

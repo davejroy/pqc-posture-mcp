@@ -227,6 +227,21 @@ def test_verify_flags_torn_last_line(tmp_path):
     assert not ok and "newline" in detail
 
 
+def test_equal_seq_head_divergence_refused(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_AUDIT_ON_BROKEN_CHAIN", raising=False)
+    path = tmp_path / "a.jsonl"
+    mw = _seed(path, 2)
+    # Replace the file with an independent valid chain of the same seq but different head.
+    alt = tmp_path / "alt.jsonl"
+    alt_mw = AuditMiddleware(path=str(alt))
+    alt_mw._write({"event": "tool_call", "tool": "forged_a", "outcome": "ok"}, logging.INFO)
+    alt_mw._write({"event": "tool_call", "tool": "forged_b", "outcome": "ok"}, logging.INFO)
+    assert alt_mw.head[0] == mw.head[0] and alt_mw.head[1] != mw.head[1]
+    os.replace(alt, path)
+    with pytest.raises(AuditChainError, match="rolled back or diverged"):
+        mw._write({"event": "tool_call", "tool": "next", "outcome": "ok"}, logging.INFO)
+
+
 # --------------------------------------------------------------------------- 5. auth-failure throttle
 
 
@@ -339,6 +354,25 @@ async def test_invalid_denylist_fail_closed_rejects_all(tmp_path, monkeypatch):
     v = HashedTokenVerifier(path)
     assert await v.verify_token(tok) is not None
     deny.write_text("not json at all")
+    assert await v.verify_token(tok) is None
+    # Deleting a broken or populated denylist under fail-closed must NOT un-revoke tokens.
+    deny.unlink()
+    assert await v.verify_token(tok) is None
+    # Writing a valid empty denylist back restores access.
+    deny.write_text(json.dumps({"sha512": []}))
+    assert await v.verify_token(tok) is not None
+
+
+async def test_vanished_populated_denylist_fail_closed(tmp_path, monkeypatch):
+    monkeypatch.delenv("MCP_TOKENS_FAIL_CLOSED", raising=False)
+    path, tok = tmp_path / "t.json", secrets.token_urlsafe(48)
+    deny = tmp_path / "deny.json"
+    deny.write_text(json.dumps({"sha512": [hash_token(tok)]}))
+    monkeypatch.setenv("MCP_TOKEN_DENYLIST_FILE", str(deny))
+    _tokens_file(path, tok)
+    v = HashedTokenVerifier(path)
+    assert await v.verify_token(tok) is None
+    deny.unlink()
     assert await v.verify_token(tok) is None
 
 

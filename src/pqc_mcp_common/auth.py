@@ -196,6 +196,11 @@ class HashedTokenVerifier(TokenVerifier):
             st = self._deny_path.stat()
             stamp = (st.st_mtime_ns, st.st_size, st.st_ino)
         except FileNotFoundError:
+            if self._fail_closed and (self._deny_broken or self._denied):
+                # A denylist that existed and vanished cannot prove tokens are not revoked.
+                self._deny_broken = True
+                self._deny_mtime = None
+                return
             self._denied = frozenset()
             self._deny_mtime = None
             self._deny_broken = False
