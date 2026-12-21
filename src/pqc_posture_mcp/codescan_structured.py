@@ -43,7 +43,7 @@ from pqc_posture_mcp.codescan_rules import (
 MAX_YAML_DOCS = 32
 MAX_STRUCT_NODES = 5000
 
-_LEGACY_TLS_VAL_RE = re.compile(r"(?i)\b(sslv?[23]|tls(?:v|_)?1[._]?[01]|versiontls1[01])\b")
+_LEGACY_TLS_VAL_RE = re.compile(r"(?i)\b(sslv?[23]|tls(?:v|_)?1(?:[._]?[01]\b|(?![._]?\d))|versiontls1[01]\b)")
 _TLS12_VAL_RE = re.compile(r"(?i)\b(tls(?:v|_)?1[._]?2|versiontls12)\b")
 _TLS13_VAL_RE = re.compile(r"(?i)\b(tls(?:v|_)?1[._]?3|versiontls13)\b")
 _WEAK_CIPHER_VAL_RE = re.compile(r"(?i)\b(rc4|3des|des-ede3|des_ede3|des-cbc|md5|null|anull|enull|export|aes[-_]\d+[-_]ecb|cbc[-_]sha1?\b|tls_rsa_with_)")
@@ -56,6 +56,12 @@ _OPENSSL30_IMAGE_RE = re.compile(r"(?i)^(?:docker\.io/|library/)?(ubuntu:(?:20\.
 _GHA_PIN_RE = re.compile(r"@[0-9a-f]{40}$")
 _TF_LEGACY_POLICY_RE = re.compile(r"(?i)(?:TLS-1-[01]|TLS1_0|TLS1_1|SSLv3|2016-08|ELBSecurityPolicy-2015|TLS_1_0|TLS_1_1)")
 _TF_TLS12_POLICY_RE = re.compile(r"(?i)(?:TLS-1-2|TLS1_2|TLS_1_2)")
+_SSH_DIRECTIVE_RE = re.compile(
+    r"(?i)^(kexalgorithms|hostkeyalgorithms|pubkeyacceptedalgorithms|pubkeyacceptedkeytypes|hostbasedacceptedalgorithms|"
+    r"casignaturealgorithms|hostkey|macs|ciphers)(?:\s*=\s*|\s+)(\S.*)$"
+)
+_SSH_PQ_KEX_RE = re.compile(r"^(?:mlkem768x25519-sha256|mlkem1024nistp384-sha384|mlkem768nistp256-sha256|sntrup761x25519-sha512(?:@openssh\.com)?)$")
+_SSH_WEAK_CIPHER_RE = re.compile(r"(?i)\b(aes(?:128|192|256)-cbc|3des-cbc|blowfish-cbc|cast128-cbc|arcfour(?:128|256)?|rijndael-cbc@lysator\.liu\.se)\b")
 _BASE64_CAND_RE = re.compile(r"^[A-Za-z0-9+/=\s]{40,8192}$")
 
 _TLS_KEYS = {
@@ -609,48 +615,141 @@ def scan_service_config(
         )
 
     for i, raw in enumerate(lines, 1):
-        code = raw.split("#", 1)[0].strip().rstrip(";")
-        if not code:
+        stripped = raw.lstrip()
+        if stripped.startswith(";"):  # INI-style comment line
             continue
-        low = code.lower()
-
-        # Nginx / Apache / HAProxy / OpenSSL / Postgres TLS protocols
-        if re.match(r"^(?:ssl_protocols|sslprotocol|ssl-default-bind-options|minprotocol|ssl_min_protocol_version)\b", low):
-            if _LEGACY_TLS_VAL_RE.search(code):
-                emit(i, "cfg-tls-legacy", "weak", "Legacy TLS", "high", _TLS_OLD, raw, cwe="CWE-327", fact_id="nist-sp800-52r2")
-            elif _TLS12_VAL_RE.search(code) and not _TLS13_VAL_RE.search(code):
-                emit(i, "cfg-tls-12-floor", "cnsa-gap", "TLS 1.2", "medium", _TLS_12, raw, cwe="CWE-327", fact_id="eo14306")
-            continue
-
-        # Cipher suites
-        if re.match(r"^(?:ssl_ciphers|sslciphersuite|ssl-default-bind-ciphers|ciphers|ssl_conf_command\s+ciphersuites)\b", low):
-            if _WEAK_CIPHER_VAL_RE.search(code):
-                emit(i, "cfg-weak-cipher", "weak", "Weak TLS cipher suite", "high",
-                     "Weak cipher suite configured. Restrict to TLS 1.3 AES-256-GCM-SHA384.", raw, cwe="CWE-327", fact_id="nist-sp800-52r2")
-            continue
-
-        # Curves / Groups / KEX
-        if re.match(r"^(?:ssl_ecdh_curve|ssl_conf_command\s+groups|groups|ssl_groups|curves|kexalgorithms|proposals|esp_proposals)\b", low):
-            pqs = _PQ_GROUP_RE.findall(code)
-            cls = _CLASSICAL_CURVE_RE.findall(code)
-            if pqs:
-                for g in dict.fromkeys(pqs):
-                    gl = g.lower()
-                    if "mlkem512" in gl:
-                        emit(i, "pqc-mlkem-512-gap", "cnsa-gap", "ML-KEM-512", "medium",
-                             "ML-KEM-512 (Category 1) is below the reference profile floor.", raw,
-                             parameter_set="ML-KEM-512", fact_id="nist-fips203")
-                    else:
-                        param = "SecP384r1MLKEM1024" if "384" in gl else ("X25519MLKEM768" if "x25519" in gl else "ML-KEM-1024")
-                        emit(i, "pqc-hybrid" if ("secp" in gl or "x25519" in gl) else "pqc-mlkem", "pqc-ready",
-                             "Hybrid ML-KEM" if ("secp" in gl or "x25519" in gl) else "ML-KEM", "info",
-                             "PQC key exchange configured.", raw, parameter_set=param, fact_id="rfc10024")
-            elif cls:
-                emit(i, "cfg-classical-groups", "quantum-vulnerable", "Classical key exchange", "high",
-                     f"Only classical key exchange configured ({', '.join(dict.fromkeys(cls))}). Add MLKEM1024 / SecP384r1MLKEM1024.",
-                     raw, cwe="CWE-327", fact_id="rfc10024")
+        # Nginx and friends allow several `;`-terminated directives on one line, so tokenize by `;`.
+        for stmt in raw.split("#", 1)[0].split(";"):
+            _scan_service_statement(i, raw, stmt.strip(), emit)
 
     return findings, secrets_found, suppressed
+
+
+def _ssh_list(value: str) -> list[str]:
+    """Split an OpenSSH algorithm list, dropping `+`/`^` modifiers; a `-` (remove) list yields nothing."""
+    v = value.strip().strip('"')
+    if v.startswith("-"):
+        return []
+    return [a.strip().lower() for a in v.lstrip("+^").split(",") if a.strip()]
+
+
+def _scan_ssh_statement(i: int, raw: str, key: str, value: str, emit: Any) -> bool:
+    """OpenSSH sshd_config / ssh_config algorithm directives. Returns True if `key` was handled."""
+    if key == "kexalgorithms":
+        algs = _ssh_list(value)
+        pq = [a for a in algs if _SSH_PQ_KEX_RE.match(a)]
+        weak = [a for a in algs if a.endswith("-sha1") or a in ("diffie-hellman-group1-sha1",)]
+        for a in pq:
+            emit(i, "pqc-hybrid", "pqc-ready", "Hybrid PQ SSH KEX", "info",
+                 "Post-quantum hybrid SSH key exchange configured.", raw, parameter_set=a, fact_id="rfc10042")
+        if weak:
+            emit(i, "cfg-ssh-weak-kex", "weak", "SHA-1 SSH key exchange", "high",
+                 f"SHA-1 based key exchange enabled ({', '.join(weak)}). Remove it; prefer mlkem768x25519-sha256 "
+                 "with sntrup761x25519-sha512 as fallback.", raw, cwe="CWE-327", fact_id="rfc10042")
+        replaces_defaults = not value.strip().strip('"').startswith(("+", "^", "-"))
+        if algs and not pq and replaces_defaults:
+            emit(i, "cfg-ssh-classical-kex", "quantum-vulnerable", "Classical SSH key exchange", "high",
+                 f"Only classical SSH key exchange configured ({', '.join(algs)}). Add mlkem768x25519-sha256 "
+                 "(OpenSSH 9.9+) and sntrup761x25519-sha512@openssh.com (OpenSSH 8.5+).",
+                 raw, cwe="CWE-327", fact_id="rfc10042")
+        return True
+    if key in ("hostkeyalgorithms", "pubkeyacceptedalgorithms", "pubkeyacceptedkeytypes",
+               "hostbasedacceptedalgorithms", "casignaturealgorithms"):
+        algs = _ssh_list(value)
+        sha1 = [a for a in algs if a in ("ssh-rsa", "ssh-dss") or a.startswith(("ssh-rsa-cert", "ssh-dss-cert"))]
+        if sha1:
+            emit(i, "cfg-ssh-sha1-signature", "weak", "SHA-1 SSH signature", "high",
+                 f"SHA-1 / DSA signature algorithms enabled ({', '.join(sha1)}). Use rsa-sha2-512 or ssh-ed25519.",
+                 raw, cwe="CWE-327", fact_id="rfc10042")
+        sha256 = [a for a in algs if a.startswith("rsa-sha2-256")]
+        if sha256:
+            emit(i, "cfg-ssh-sha256-signature", "cnsa-gap", "SHA-256 SSH signature", "info",
+                 "SHA-256 used where SHA-512 is available: prefer rsa-sha2-512 (or ssh-ed25519).", raw, fact_id="cnsa2-algorithms")
+        return True
+    if key == "hostkey":
+        name = value.strip().strip('"').rsplit("/", 1)[-1].lower()
+        if "_dsa_" in name or name.endswith("_dsa_key"):
+            emit(i, "cfg-ssh-sha1-signature", "weak", "DSA host key", "high",
+                 "DSA host keys are SHA-1/1024-bit only. Remove; use Ed25519 or RSA (rsa-sha2-512).", raw,
+                 cwe="CWE-327", fact_id="rfc10042")
+        elif any(t in name for t in ("rsa", "ecdsa", "ed25519", "ed448")):
+            emit(i, "cfg-ssh-classical-hostkey", "quantum-vulnerable", "Classical SSH host key", "medium",
+                 "Classical host key signature (no ML-DSA SSH host keys in OpenSSH yet). Keep SSH inside the "
+                 "ML-KEM protected IPsec core (exception E-04) and track ML-DSA host key support.",
+                 raw, cwe="CWE-327", fact_id="rfc10042")
+        return True
+    if key == "macs":
+        algs = _ssh_list(value)
+        weak = [a for a in algs if a.startswith(("hmac-sha1", "hmac-md5", "umac-64", "hmac-ripemd160"))]
+        if weak:
+            emit(i, "cfg-ssh-weak-mac", "weak", "Weak SSH MAC", "high",
+                 f"Weak MAC algorithms enabled ({', '.join(weak)}). Use hmac-sha2-512-etm@openssh.com.",
+                 raw, cwe="CWE-328", fact_id="cnsa2-algorithms")
+        if any(a.startswith("hmac-sha2-256") for a in algs):
+            emit(i, "cfg-ssh-sha256-mac", "cnsa-gap", "HMAC-SHA-256", "info",
+                 "SHA-256 used where SHA-512 is available: prefer hmac-sha2-512-etm@openssh.com.", raw, fact_id="cnsa2-algorithms")
+        return True
+    return False
+
+
+def _scan_service_statement(i: int, raw: str, code: str, emit: Any) -> None:
+    """Audit one directive (one `;`-separated statement) of a service config line."""
+    if not code:
+        return
+    low = code.lower()
+
+    m = _SSH_DIRECTIVE_RE.match(code)
+    if m:
+        key = m.group(1).lower()
+        if key == "ciphers":
+            val = m.group(2)
+            if val.strip().strip('"').startswith("-"):
+                return
+            algs = _ssh_list(val)
+            weak_ssh = [a for a in algs if _SSH_WEAK_CIPHER_RE.fullmatch(a)]
+            if weak_ssh:
+                emit(i, "cfg-ssh-weak-cipher", "weak", "Weak SSH cipher", "high",
+                     f"Weak SSH ciphers enabled ({', '.join(dict.fromkeys(weak_ssh))}). "
+                     "Use aes256-gcm@openssh.com (CNSA 2.0 AES-256).", raw, cwe="CWE-327", fact_id="cnsa2-algorithms")
+                return
+        elif _scan_ssh_statement(i, raw, key, m.group(2), emit):
+            return
+
+    # Nginx / Apache / HAProxy / OpenSSL / Postgres TLS protocols
+    if re.match(r"^(?:ssl_protocols|sslprotocol|ssl-default-bind-options|minprotocol|ssl_min_protocol_version)\b", low):
+        if _LEGACY_TLS_VAL_RE.search(code):
+            emit(i, "cfg-tls-legacy", "weak", "Legacy TLS", "high", _TLS_OLD, raw, cwe="CWE-327", fact_id="nist-sp800-52r2")
+        elif _TLS12_VAL_RE.search(code) and not _TLS13_VAL_RE.search(code):
+            emit(i, "cfg-tls-12-floor", "cnsa-gap", "TLS 1.2", "medium", _TLS_12, raw, cwe="CWE-327", fact_id="eo14306")
+        return
+
+    # Cipher suites
+    if re.match(r"^(?:ssl_ciphers|sslciphersuite|ssl-default-bind-ciphers|ciphers|ssl_conf_command\s+ciphersuites)\b", low):
+        if _WEAK_CIPHER_VAL_RE.search(code):
+            emit(i, "cfg-weak-cipher", "weak", "Weak TLS cipher suite", "high",
+                 "Weak cipher suite configured. Restrict to TLS 1.3 AES-256-GCM-SHA384.", raw, cwe="CWE-327", fact_id="nist-sp800-52r2")
+        return
+
+    # Curves / Groups / KEX
+    if re.match(r"^(?:ssl_ecdh_curve|ssl_conf_command\s+groups|groups|ssl_groups|curves|kexalgorithms|proposals|esp_proposals)\b", low):
+        pqs = _PQ_GROUP_RE.findall(code)
+        cls = _CLASSICAL_CURVE_RE.findall(code)
+        if pqs:
+            for g in dict.fromkeys(pqs):
+                gl = g.lower()
+                if "mlkem512" in gl:
+                    emit(i, "pqc-mlkem-512-gap", "cnsa-gap", "ML-KEM-512", "medium",
+                         "ML-KEM-512 (Category 1) is below the reference profile floor.", raw,
+                         parameter_set="ML-KEM-512", fact_id="nist-fips203")
+                else:
+                    param = "SecP384r1MLKEM1024" if "384" in gl else ("X25519MLKEM768" if "x25519" in gl else "ML-KEM-1024")
+                    emit(i, "pqc-hybrid" if ("secp" in gl or "x25519" in gl) else "pqc-mlkem", "pqc-ready",
+                         "Hybrid ML-KEM" if ("secp" in gl or "x25519" in gl) else "ML-KEM", "info",
+                         "PQC key exchange configured.", raw, parameter_set=param, fact_id="rfc10024")
+        elif cls:
+            emit(i, "cfg-classical-groups", "quantum-vulnerable", "Classical key exchange", "high",
+                 f"Only classical key exchange configured ({', '.join(dict.fromkeys(cls))}). Add MLKEM1024 / SecP384r1MLKEM1024.",
+                 raw, cwe="CWE-327", fact_id="rfc10024")
 
 
 def scan_env(
