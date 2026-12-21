@@ -51,7 +51,9 @@ def main() -> None:
     for label, n in sorted(totals.items(), key=lambda kv: -kv[1]):
         print(f"  {n:6d}  {label}")
     try:
-        with urllib.request.urlopen("https://pypistats.org/api/packages/pqc-posture-mcp/recent", timeout=15) as r:
+        # Constant https URL (no user input reaches urlopen).
+        with urllib.request.urlopen(  # nosemgrep: python.lang.security.audit.dynamic-urllib-use-detected.dynamic-urllib-use-detected
+                "https://pypistats.org/api/packages/pqc-posture-mcp/recent", timeout=15) as r:  # noqa: S310
             d = json.load(r)["data"]
         print(f"PyPI (pip/uvx) last month: {d['last_month']}  last week: {d['last_week']}")
     except Exception as exc:  # noqa: BLE001

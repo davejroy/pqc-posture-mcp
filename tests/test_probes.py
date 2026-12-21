@@ -74,16 +74,18 @@ def test_tls_unreachable_is_fail():
 
 
 @pytest.mark.parametrize("kex,grade,adv_grade", [
-    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "H768", "S"),  # unverified SSH advertisement never earns S
-    (["mlkem1024nistp384-sha384"], "H1024", "H1024"),
-    (["mlkem768x25519-sha256", "curve25519-sha256"], "H768", "H768"),
-    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "HX", "HX"),
+    # Unverified SSH advertisement never earns a PQ grade (UNVERIFIED = no verdict; advertised_grade keeps the claim).
+    (["mlkem1024-sha384", "mlkem768x25519-sha256"], "UNVERIFIED", "S"),
+    (["mlkem1024nistp384-sha384"], "UNVERIFIED", "H1024"),
+    (["mlkem768x25519-sha256", "curve25519-sha256"], "UNVERIFIED", "H768"),
+    (["sntrup761x25519-sha512@openssh.com", "curve25519-sha256"], "UNVERIFIED", "HX"),
     (["curve25519-sha256", "ecdh-sha2-nistp384"], "C", "C"),
 ])
 def test_ssh_grades(fake_ssh, kex, grade, adv_grade):
     r = probe_ssh("127.0.0.1", fake_ssh(kex), timeout=3)
     assert r.grade == grade
     assert r.advertised_grade == adv_grade
+    assert r.grade_status == ("upper_bound" if grade == "C" else "unverified")
     assert r.kex_algorithms == kex
     assert r.aes256_gcm
 

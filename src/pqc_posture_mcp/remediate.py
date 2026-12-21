@@ -105,8 +105,8 @@ def _nginx_set(out: str, name_re: str, replacement: str, anchor_hazards: list[st
 
 
 def _nginx_insert(out: str, directive: str, hazards: list[str]) -> str:
-    """Insert a directive inside the first TLS `server` block (after its `listen ... ssl` line), else `http {`."""
-    m = re.search(r"(?im)^([ \t]*)listen[ \t]+[^;\n]*\b(?:ssl|quic)\b[^;\n]*;[^\n]*$", out)
+    """Insert a directive inside the first TLS `server` block (after its `listen ... ssl;` statement), else `http {`."""
+    m = re.search(r"(?im)^([ \t]*)(?:[^\n]*?[;{][ \t]*)?listen[ \t]+[^;\n]*\b(?:ssl|quic)\b[^;\n]*;", out)
     if m:
         return out[: m.end()] + f"\n{m.group(1)}{directive}" + out[m.end():]
     m = re.search(r"(?im)^([ \t]*)http[ \t]*\{[^\n]*$", out)
@@ -344,7 +344,7 @@ def _fix_dockerfile(text: str, profile: str) -> FixResult:
     if out != text:
         hazards.append("Base image major upgrade changes glibc, package names (e.g. t64 suffixes) and OpenSSL ABI; rebuild and run the test suite.")
 
-    env_pat = re.compile(r"(?im)^[ \t]*ENV[ \t]+NODE_TLS_REJECT_UNAUTHORIZED(?:[ \t]*=[ \t]*|[ \t]+)['\"]?0['\"]?[ \t]*\n?")
+    env_pat = re.compile(r"(?im)^[ \t]*ENV[ \t]+NODE_TLS_REJECT_UNAUTHORIZED(?:[ \t]*=[ \t]*|[ \t]+)['\"]?0['\"]?[ \t]*(?:\r?\n|$)")
     if env_pat.search(out):
         out = env_pat.sub("", out)
         changes.append("Remove insecure ENV NODE_TLS_REJECT_UNAUTHORIZED=0")
@@ -384,24 +384,33 @@ def _fix_terraform(text: str, profile: str) -> FixResult:
         )
     kp = re.compile(r'(?i)((?:customer_master_key_spec|key_spec)\s*=\s*)"RSA_\d+"')
     if kp.search(out):
-        if re.search(r'(?i)key_usage\s*=\s*"ENCRYPT_DECRYPT"', out):
-            hazards.append("RSA KMS key with key_usage = ENCRYPT_DECRYPT left unchanged: ML_DSA_87 is signing-only. "
-                           "Use SYMMETRIC_DEFAULT (AES-256-GCM) or a hybrid KEM at the application layer for encryption.")
-        else:
+        if re.search(r'(?i)key_usage\s*=\s*"SIGN_VERIFY"', out) and not re.search(r'(?i)key_usage\s*=\s*"ENCRYPT_DECRYPT"', out):
             out = kp.sub(r'\1"ML_DSA_87"', out)
             changes.append("Upgrade AWS KMS key_spec from RSA to CNSA 2.0 ML_DSA_87 (signing)")
             hazards.append("Changing key_spec forces a NEW KMS key: keep the old key (do not schedule deletion) until all "
                            "signatures are re-issued; ML_DSA_87 needs key_usage = SIGN_VERIFY and verifiers that accept ML-DSA.")
+        else:
+            hazards.append("RSA KMS key left unchanged (AWS KMS defaults key_usage to ENCRYPT_DECRYPT when omitted, and ML_DSA_87 is signing-only): "
+                           "set key_usage = SIGN_VERIFY for signing keys, or use SYMMETRIC_DEFAULT (AES-256-GCM) / hybrid KEM for encryption.")
     return out, changes, "terraform plan && pqc_audit_codebase(mode='files', files=[...], profile='S')", hazards
 
 
 def _py_string_interior_lines(text: str) -> set[int]:
-    """1-based line numbers that start inside a multi-line string (a comment inserted there would change data)."""
+    """1-based line numbers that start inside a multi-line string or f-string (a comment inserted there would change data)."""
     inside: set[int] = set()
+    fstring_start = getattr(tokenize, "FSTRING_START", None)
+    fstring_end = getattr(tokenize, "FSTRING_END", None)
+    fstack: list[int] = []
     try:
         for tok in tokenize.generate_tokens(io.StringIO(text).readline):
             if tok.type == tokenize.STRING and tok.end[0] > tok.start[0]:
                 inside.update(range(tok.start[0] + 1, tok.end[0] + 1))
+            elif fstring_start is not None and tok.type == fstring_start:
+                fstack.append(tok.start[0])
+            elif fstring_end is not None and tok.type == fstring_end and fstack:
+                start_line = fstack.pop()
+                if tok.end[0] > start_line:
+                    inside.update(range(start_line + 1, tok.end[0] + 1))
     except (tokenize.TokenError, IndentationError, SyntaxError):
         pass
     return inside

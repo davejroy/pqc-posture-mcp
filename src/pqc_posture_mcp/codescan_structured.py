@@ -646,7 +646,8 @@ def _scan_ssh_statement(i: int, raw: str, key: str, value: str, emit: Any) -> bo
             emit(i, "cfg-ssh-weak-kex", "weak", "SHA-1 SSH key exchange", "high",
                  f"SHA-1 based key exchange enabled ({', '.join(weak)}). Remove it; prefer mlkem768x25519-sha256 "
                  "with sntrup761x25519-sha512 as fallback.", raw, cwe="CWE-327", fact_id="rfc10042")
-        if algs and not pq:
+        replaces_defaults = not value.strip().strip('"').startswith(("+", "^"))
+        if algs and not pq and replaces_defaults:
             emit(i, "cfg-ssh-classical-kex", "quantum-vulnerable", "Classical SSH key exchange", "high",
                  f"Only classical SSH key exchange configured ({', '.join(algs)}). Add mlkem768x25519-sha256 "
                  "(OpenSSH 9.9+) and sntrup761x25519-sha512@openssh.com (OpenSSH 8.5+).",
@@ -701,10 +702,14 @@ def _scan_service_statement(i: int, raw: str, code: str, emit: Any) -> None:
     if m:
         key = m.group(1).lower()
         if key == "ciphers":
-            weak_ssh = _SSH_WEAK_CIPHER_RE.findall(code)
+            val = m.group(2)
+            if val.strip().strip('"').startswith("-"):
+                return
+            algs = _ssh_list(val)
+            weak_ssh = [a for a in algs if _SSH_WEAK_CIPHER_RE.fullmatch(a)]
             if weak_ssh:
                 emit(i, "cfg-ssh-weak-cipher", "weak", "Weak SSH cipher", "high",
-                     f"Weak SSH ciphers enabled ({', '.join(dict.fromkeys(c.lower() for c in weak_ssh))}). "
+                     f"Weak SSH ciphers enabled ({', '.join(dict.fromkeys(weak_ssh))}). "
                      "Use aes256-gcm@openssh.com (CNSA 2.0 AES-256).", raw, cwe="CWE-327", fact_id="cnsa2-algorithms")
                 return
         elif _scan_ssh_statement(i, raw, key, m.group(2), emit):

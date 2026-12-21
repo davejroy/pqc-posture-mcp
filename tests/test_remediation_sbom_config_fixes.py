@@ -184,7 +184,10 @@ def test_sshd_fix_passes_sshd_t(tmp_path: Path) -> None:
     if not m or (int(m.group(1)), int(m.group(2))) < (9, 9):
         pytest.skip("sshd older than OpenSSH 9.9 cannot load mlkem768x25519-sha256")
     key = tmp_path / "hostkey"
-    subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=30)
+    keygen = shutil.which("ssh-keygen")
+    if not keygen:
+        pytest.skip("ssh-keygen not installed")
+    subprocess.run([keygen, "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, timeout=30)
     r = generate_fix("sshd", f"HostKey {key}\nPidFile none\nKexAlgorithms curve25519-sha256\n")
     cfg = tmp_path / "sshd_config"
     cfg.write_text(r["patched_text"], encoding="utf-8")

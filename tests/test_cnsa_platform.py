@@ -189,7 +189,8 @@ def test_github_action_is_sha_pinned_and_injection_safe():
 
 
 @pytest.mark.asyncio
-async def test_new_mcp_tools_work_in_local_and_remote_servers():
+async def test_new_mcp_tools_work_in_local_and_remote_servers(tmp_path, monkeypatch):
+    monkeypatch.setenv("PQC_DATA_DIR", str(tmp_path / "cbom"))
     sbom_str = json.dumps({"bomFormat": "CycloneDX", "components": [{"name": "openssl", "version": "3.0.13"}]})
     for server_fn in (create_posture, create_remote):
         async with Client(server_fn()) as c:
@@ -200,7 +201,9 @@ async def test_new_mcp_tools_work_in_local_and_remote_servers():
             assert "TLSv1.3" in fix.data["patched_text"]
 
             sc = await c.call_tool("pqc_score_readiness", {"profile": "S", "export_format": "badge"})
-            assert sc.data["score"] == 100 and "<svg " in sc.data["badge_svg"]
+            # No findings, no files and an empty CBOM is "no evidence", never an A+.
+            assert sc.data["grade"] == "N/A" and sc.data["evidence_status"] == "insufficient"
+            assert "<svg " in sc.data["badge_svg"] and "N/A" in sc.data["badge_svg"]
 
 
 def test_pqc_scan_cli_only_exclude_pqcignore_and_examples(tmp_path, capsys):

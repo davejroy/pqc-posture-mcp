@@ -7,7 +7,7 @@ Monitors a chronological stream of binary non-compliance indicators ``X_t in {0,
 against composite null ``H_0: p <= p_0`` (baseline flake rate) over a mixture grid
 ``P_1 = (0.15, 0.30, 0.50, 0.75)``.
 
-Maintains TWO distinct, mathematically exact processes side-by-side:
+Maintains TWO distinct processes side-by-side:
 1. **True Non-Resetting Mixture E-Process** (genuine non-negative supermartingale):
        E_t^{(j)} = prod_{s=1..t} e_{p_1}^{(j)}(X_s),   E_t = mean_j(E_t^{(j)})
    Because ``E_{H_0}[E_t] <= 1`` without resetting, **Ville's Inequality** guarantees:
@@ -16,9 +16,16 @@ Maintains TWO distinct, mathematically exact processes side-by-side:
 2. **Page / CUSUM Change-Point E-Detector** (Shin, Ramdas, Rinaldo 2024):
        M_t^{(j)} = max(1, M_{t-1}^{(j)}) * e_{p_1}^{(j)}(X_t),   D_t = mean_j(M_t^{(j)})
    Notice the restart ``max(1, M_{t-1})`` occurs *before* multiplying by ``e_t``.
-   Stopping at ``tau = inf{t : D_t >= 1/alpha}`` guarantees Average Run Length:
+   Stopping at ``tau = inf{t : D_t >= 1/alpha}`` guarantees an Average Run Length to false alarm
        E_{H_0}[tau] >= 1 / alpha
-   even when an endpoint was compliant for months before silently regressing.
+   (anytime-valid). This is NOT a per-run false-alarm probability: over a long compliant history
+   the detector WILL eventually alarm (e.g. at p = p0 roughly 2/3 of 1000-probe streams alarm at
+   alpha = 0.01, with mean run length well above 1/alpha). Use ``anytime_valid_p_value`` (from the
+   non-resetting e-process) when a probability bound over the whole stream is needed.
+
+Observations without a usable grade (probe errors, grade FAIL, missing or unrecognized grades)
+are NOT treated as downgrades: they are counted separately (``probe_error_count`` /
+``unrecognized_grade_count``) and leave both processes unchanged.
 
 Scholarly References (see docs/MATHEMATICAL-FOUNDATIONS.md Sec. 5):
   - Ramdas, Grunwald, Vovk & Shafer (2023), Statistical Science 38(4):576-601,
@@ -34,6 +41,10 @@ from typing import Any
 
 from pqc_posture_mcp.lint import GRADE_RANK
 
+# Parameter bounds shared with the MCP tool schemas.
+ALPHA_MIN, ALPHA_MAX = 1e-6, 0.25
+P0_MIN, P0_MAX = 0.001, 0.5
+
 
 def evaluate_drift_stream(
     observations: list[dict[str, Any]],
@@ -44,12 +55,16 @@ def evaluate_drift_stream(
     alternatives: tuple[float, ...] = (0.15, 0.30, 0.50, 0.75),
 ) -> dict[str, Any]:
     """Run both a true mixture e-process (Ville) and a Page e-detector (ARL >= 1/alpha)."""
-    if min_grade not in GRADE_RANK:
-        raise ValueError(f"unknown min_grade '{min_grade}'; valid: {', '.join(GRADE_RANK)}")
-    if not (0.001 <= p0 <= 0.5):
-        raise ValueError("p0 must be in [0.001, 0.5]")
-    if not (1e-6 <= alpha <= 0.25):
-        raise ValueError("alpha must be in [1e-6, 0.25]")
+    min_grade = str(min_grade or "").strip().upper()
+    if min_grade not in GRADE_RANK or min_grade in ("FAIL", "UNVERIFIED"):
+        valid = ", ".join(g for g in GRADE_RANK if g not in ("FAIL", "UNVERIFIED"))
+        raise ValueError(f"unknown min_grade '{min_grade}'; valid: {valid}")
+    if isinstance(p0, bool) or not isinstance(p0, (int, float)) or not (P0_MIN <= p0 <= P0_MAX):
+        raise ValueError(f"p0 must be a number in [{P0_MIN}, {P0_MAX}] (got {p0!r})")
+    if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not (ALPHA_MIN <= alpha <= ALPHA_MAX):
+        raise ValueError(f"alpha must be a number in [{ALPHA_MIN:g}, {ALPHA_MAX}] (got {alpha!r})")
+    if not isinstance(observations, list):
+        raise ValueError("observations must be a list of {grade, at?} objects")
 
     alts = [p1 for p1 in alternatives if p1 > p0] or [min(0.95, p0 * 3.0)]
     min_rank = GRADE_RANK[min_grade]
@@ -66,12 +81,22 @@ def evaluate_drift_stream(
     max_eproc = 1.0
 
     non_compliant = 0
+    probe_errors = 0
+    unrecognized = 0
     first_alarm_idx: int | None = None
     first_alarm_at: str | None = None
 
     for idx, obs in enumerate(observations, 1):
-        g = str(obs.get("grade") or "FAIL").upper()
-        bad = GRADE_RANK.get(g, 99) > min_rank
+        if not isinstance(obs, dict):
+            raise ValueError(f"observations[{idx - 1}] must be an object with a 'grade'")
+        g = str(obs.get("grade") or "").strip().upper()
+        if not g or g in ("FAIL", "UNVERIFIED") or obs.get("error"):
+            probe_errors += 1
+            continue
+        if g not in GRADE_RANK:
+            unrecognized += 1
+            continue
+        bad = GRADE_RANK[g] > min_rank
         if bad:
             non_compliant += 1
         for j, p1 in enumerate(alts):
@@ -88,11 +113,11 @@ def evaluate_drift_stream(
             max_eproc = mix_eproc
         if first_alarm_idx is None and mix_det >= threshold:
             first_alarm_idx = idx
-            first_alarm_at = obs.get("at")
+            first_alarm_at = obs.get("at") or obs.get("timestamp")
 
     current_det = sum(detector_wealths) / len(detector_wealths)
     current_eproc = sum(eproc_wealths) / len(eproc_wealths)
-    n = len(observations)
+    n = len(observations) - probe_errors - unrecognized
     if max_detector >= threshold:
         status = "alarm"
     elif max_detector >= watch_threshold:
@@ -102,25 +127,32 @@ def evaluate_drift_stream(
 
     return {
         "status": status,
-        "observations": n,
+        "observations": len(observations),
+        "graded_observations": n,
         "non_compliant_count": non_compliant,
+        "probe_error_count": probe_errors,
+        "unrecognized_grade_count": unrecognized,
         "empirical_non_compliant_rate": round(non_compliant / n, 4) if n else 0.0,
         "min_grade": min_grade,
         "null_flake_rate_p0": p0,
         "alpha": alpha,
         "alarm_threshold": round(threshold, 2),
         "guaranteed_min_arl": round(threshold, 1),
+        "alpha_semantics": (
+            "Detector alarms at D_t >= 1/alpha, guaranteeing average run length to false alarm ARL >= 1/alpha "
+            "under H0 (anytime-valid). Not a per-run false-alarm probability; for that use anytime_valid_p_value."
+        ),
         "current_e_wealth": round(current_det, 4),
         "max_e_wealth": round(max_detector, 4),
         "e_process_current": round(current_eproc, 4),
         "e_process_max": round(max_eproc, 4),
-        # Exact Ville's inequality anytime-valid p-value comes strictly from the non-resetting e-process
+        # Ville's inequality anytime-valid p-value comes strictly from the non-resetting e-process
         "anytime_valid_p_value": round(min(1.0, 1.0 / max(1.0, max_eproc)), 6),
         "first_alarm_index": first_alarm_idx,
         "first_alarm_at": first_alarm_at,
         "math_method": (
-            "Exact Page mixture e-detector (M_t = max(1, M_{t-1})*e_t, ARL >= 1/alpha) "
-            "+ non-resetting supermartingale e-process (exact Ville anytime-valid p-value)"
+            "Page mixture e-detector (M_t = max(1, M_{t-1})*e_t, ARL >= 1/alpha) "
+            "+ non-resetting supermartingale e-process (Ville anytime-valid p-value)"
         ),
     }
 

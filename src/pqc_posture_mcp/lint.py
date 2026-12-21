@@ -26,7 +26,8 @@ CLASSICAL_TLS = {"x25519", "x448", "secp256r1", "prime256v1", "secp384r1", "secp
 PQ_TLS_GRADE = {"mlkem1024": "S", "secp384r1mlkem1024": "H1024",
                 "x25519mlkem768": "H768", "secp256r1mlkem768": "H768",
                 "mlkem768": "H768", "mlkem512": "C"}
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "CPSK": 4, "C": 5, "FAIL": 6}
+# UNVERIFIED (PQ advertised, not confirmed) ranks with FAIL: no verdict, fail-closed in every gate.
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "CPSK": 4, "C": 5, "FAIL": 6, "UNVERIFIED": 6}
 
 
 @dataclass
@@ -137,6 +138,19 @@ def lint_postgres(text: str, role: str, profile: str) -> tuple[str, list[Finding
     return grade, f
 
 
+_OPENSSH10_DEFAULT_KEX = [
+    "mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com",
+    "curve25519-sha256", "curve25519-sha256@libssh.org",
+    "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+]
+# Names outside the default that a + or ^ wildcard can still select (OpenSSH matches against all it supports).
+_OPENSSH_OTHER_KEX = [
+    "diffie-hellman-group-exchange-sha256", "diffie-hellman-group16-sha512", "diffie-hellman-group18-sha512",
+    "diffie-hellman-group14-sha256", "diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1",
+    "diffie-hellman-group-exchange-sha1",
+]
+
+
 def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     from pqc_posture_mcp.ssh_probe import grade_kex
     f: list[Finding] = []
@@ -144,6 +158,38 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         m = re.search(rf"(?im)^\s*{key}\s+(\S+)", text)
         return [x for x in m.group(1).split(",") if x] if m else None
     kex = lst("KexAlgorithms")
+    if kex and kex[0][:1] in "+-^":
+        # +, - and ^ change the built-in default instead of replacing it. Resolve them against the
+        # OpenSSH 10.x default, the same assumption the unset case makes, so a line that only adds
+        # or removes a classical name keeps the ML-KEM hybrid the server still offers.
+        from fnmatch import fnmatchcase
+        op, names = kex[0][0], [kex[0][1:], *kex[1:]]
+        names = [n for n in names if n]
+        if op in "+^" and any(c in n for n in names for c in "*?"):
+            # sshd only takes wildcards with '-'. With '+' or '^' it rejects the line and does not start.
+            f.append(Finding("SSH-01", "high", f"KexAlgorithms uses a wildcard with '{op}': sshd only accepts wildcards with '-' and would refuse this config",
+                             "KexAlgorithms mlkem768x25519-sha256"))
+            return "FAIL", f
+        def expand(pats: list[str]) -> list[str]:
+            # Only reached for '-' wildcards or plain names; a plain name is kept even if it is not known.
+            out: list[str] = []
+            for n in pats:
+                hits = [k for k in _OPENSSH10_DEFAULT_KEX + _OPENSSH_OTHER_KEX if fnmatchcase(k, n)] if any(c in n for c in "*?") else [n]
+                out += [h for h in hits if h not in out]
+            return out
+        if op == "+":
+            kex = _OPENSSH10_DEFAULT_KEX + [n for n in expand(names) if n not in _OPENSSH10_DEFAULT_KEX]
+        elif op == "^":
+            front = expand(names)
+            kex = front + [k for k in _OPENSSH10_DEFAULT_KEX if k not in front]
+        else:
+            kex = [k for k in _OPENSSH10_DEFAULT_KEX if not any(fnmatchcase(k, n) for n in names)]
+        f.append(Finding("SSH-01", "medium", f"KexAlgorithms uses '{op}' to change the OpenSSH default: graded against the 10.x default, older OpenSSH differs",
+                         "KexAlgorithms mlkem768x25519-sha256"))
+    if kex == []:
+        f.append(Finding("SSH-01", "high", "KexAlgorithms resolves to an empty list: sshd would have no usable KEX",
+                         "KexAlgorithms mlkem768x25519-sha256"))
+        return "FAIL", f
     if kex is None:
         f.append(Finding("SSH-01", "medium", "KexAlgorithms not set: the OpenSSH default applies (10.x: mlkem768x25519 first, classical fallbacks allowed)",
                          "KexAlgorithms mlkem768x25519-sha256"))
@@ -153,6 +199,8 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         classical = [k for k in kex if k.startswith(("curve25519", "ecdh-", "diffie-hellman"))]
         if classical and profile == "S":
             f.append(Finding("SSH-02", "high", f"classical KEX enabled ({', '.join(classical)})", "Remove classical KEX; SSH only inside the IPsec core"))
+        if grade == "C" and profile != "S":
+            f.append(Finding("SSH-07", "high", "no post-quantum KEX enabled", "Add mlkem768x25519-sha256 first in KexAlgorithms (OpenSSH 9.9+)"))
         if grade == "HX":
             f.append(Finding("SSH-03", "medium", "only sntrup761 hybrid (not NIST)", "Prefer mlkem768x25519-sha256 (OpenSSH 9.9+)"))
         if grade in ("H768", "HX") and profile == "S":

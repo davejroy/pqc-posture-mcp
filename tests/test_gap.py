@@ -168,7 +168,13 @@ def test_report_has_all_sections_and_footers():
 
 
 def test_report_snapshot():
-    md = render(title="Example gap report")["markdown"].replace(__version__, "{{VERSION}}")
+    # Bounded match: a bare replace would also hit 192.0.2.x (TEST-NET-1) when the
+    # version is 2.0.2.
+    md = re.sub(
+        rf"(?<![\d.]){re.escape(__version__)}(?![\d.])",
+        "{{VERSION}}",
+        render(title="Example gap report")["markdown"],
+    )
     if os.environ.get("UPDATE_SNAPSHOT") == "1" or not SNAP.exists():
         SNAP.write_text(md, encoding="utf-8")
     assert md == SNAP.read_text(encoding="utf-8")
@@ -183,7 +189,7 @@ def test_lint_has_gap_block():
     assert r["grade"] == "C" and r["gap"]["next_grade"] == "CPSK"
 
 
-async def test_probe_many_and_report_end_to_end(fake_ssh, store):
+async def test_probe_many_and_report_end_to_end(fake_ssh, store, ssh_negotiated):
     from conftest import free_port
     p1 = fake_ssh(["mlkem768x25519-sha256"], banner=b"SSH-2.0-OpenSSH_X\r\n")
     p2 = fake_ssh(["curve25519-sha256"])
