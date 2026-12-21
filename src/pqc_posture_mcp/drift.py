@@ -56,8 +56,9 @@ def evaluate_drift_stream(
 ) -> dict[str, Any]:
     """Run both a true mixture e-process (Ville) and a Page e-detector (ARL >= 1/alpha)."""
     min_grade = str(min_grade or "").strip().upper()
-    if min_grade not in GRADE_RANK or min_grade == "FAIL":
-        raise ValueError(f"unknown min_grade '{min_grade}'; valid: {', '.join(g for g in GRADE_RANK if g != 'FAIL')}")
+    if min_grade not in GRADE_RANK or min_grade in ("FAIL", "UNVERIFIED"):
+        valid = ", ".join(g for g in GRADE_RANK if g not in ("FAIL", "UNVERIFIED"))
+        raise ValueError(f"unknown min_grade '{min_grade}'; valid: {valid}")
     if isinstance(p0, bool) or not isinstance(p0, (int, float)) or not (P0_MIN <= p0 <= P0_MAX):
         raise ValueError(f"p0 must be a number in [{P0_MIN}, {P0_MAX}] (got {p0!r})")
     if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not (ALPHA_MIN <= alpha <= ALPHA_MAX):
@@ -89,7 +90,7 @@ def evaluate_drift_stream(
         if not isinstance(obs, dict):
             raise ValueError(f"observations[{idx - 1}] must be an object with a 'grade'")
         g = str(obs.get("grade") or "").strip().upper()
-        if not g or g == "FAIL" or obs.get("error"):
+        if not g or g in ("FAIL", "UNVERIFIED") or obs.get("error"):
             probe_errors += 1
             continue
         if g not in GRADE_RANK:

@@ -49,6 +49,7 @@ HNDL_EXPOSURE: dict[str, float] = {
     "CPSK": 0.25,    # depends on out-of-band PSK secrecy
     "C": 1.0,        # classical only: 100% HNDL exposed
     "FAIL": 0.65,    # unknown/ungraded risk weight
+    "UNVERIFIED": 0.65,  # PQ advertised but not confirmed: scored like FAIL (fail-closed)
 }
 
 # Default CRQC arrival Weibull(k=2.4, scale=13.5 yrs from WEIBULL_ORIGIN_YEAR):
@@ -175,7 +176,7 @@ def plan_migration(
 
     Each asset dict supports:
       - ``id`` (str): unique identifier (or ``host:port`` / ``name``); duplicates are rejected
-      - ``grade`` (str): S | H1024 | H768 | HX | CPSK | C | FAIL
+      - ``grade`` (str): S | H1024 | H768 | HX | CPSK | C | FAIL | UNVERIFIED
       - ``effort_hours`` (float, default 8.0): engineering hours to upgrade (0.5 .. 1e6)
       - ``migration_years`` (float, default 1.0): Mosca Y, time to migrate (0 .. 100)
       - ``shelf_life_years`` (float, default 7.0): Mosca X, confidentiality lifetime (0 .. 100)

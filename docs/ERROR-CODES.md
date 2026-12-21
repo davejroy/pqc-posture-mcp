@@ -1,6 +1,6 @@
 # Error Codes & Diagnostics Reference
 
-Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat `pqc_check_health` MCP tool, and `pqc_probe_network` / `pqc_generate_report` `FAIL` blocks maps to a stable **`PQC-E###`** error code.
+Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat `pqc_check_health` MCP tool, and `pqc_probe_network` / `pqc_generate_report` `FAIL` and `UNVERIFIED` blocks maps to a stable **`PQC-E###`** error code.
 
 ---
 
@@ -83,8 +83,9 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 
 ## 4xx — Cryptography, OpenSSL & FIPS 140-3
 
-### `PQC-E401` — OpenSSL 3.5+ not detected for live ML-KEM TLS handshakes
+### `PQC-E401` — OpenSSL 3.5+ not detected for live ML-KEM TLS handshakes (`pq_unverified`)
 - **Cause:** Neither `openssl` 3.5+ on `PATH` nor a Python linked against OpenSSL 3.5+ (`PQC_HANDSHAKE_PYTHON`) was detected on the local host.
+- **Grade:** A TLS or SSH probe whose server *advertises* post-quantum key exchange that this host could not complete (OpenSSL < 3.5, or `PQC_SSH_NEGOTIATE` off for SSH) returns grade **`UNVERIFIED`** with `grade_status: "unverified"` and `fail_reason: pq_unverified`. `UNVERIFIED` is ranked and scored like `FAIL` (level 0, never meets a profile) but is reported separately.
 - **Impact:** Offline tools (CBOM, config linting, certificate inspection, CNSA 2.0 compliance checks, all Zero-Trust / PQC math solvers, and SSH probes) work 100% normally. Only **live ML-KEM-768/1024 TLS 1.3 handshakes** require OpenSSL 3.5+.
 - **Fix:** Install OpenSSL 3.5+ on `PATH`, set `PQC_HANDSHAKE_PYTHON` to a Python 3.15+ / OpenSSL 3.5+ binary, or run the official GHCR container image (`ghcr.io/davejroy/pqc-posture-mcp:v2.0.2`).
 

@@ -217,8 +217,8 @@ def register(mcp: FastMCP, db: Store) -> None:
 
     @mcp.tool(annotations={**RO, "title": "Compare cryptographic posture (6-axis product lattice)"}, tags={"pqc", "math"})
     def pqc_compare_posture(
-        previous_grade: Annotated[str, Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)")],
-        current_grade: Annotated[str, Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)")],
+        previous_grade: Annotated[str, Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)")],
+        current_grade: Annotated[str, Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)")],
         previous_cert: Annotated[str | None, Field(max_length=40, description="Optional baseline leaf certificate label, e.g. 'mldsa-87', 'p-384', or 'rsa-2048'")] = None,
         current_cert: Annotated[str | None, Field(max_length=40, description="Optional new leaf certificate label, e.g. 'slh-dsa', 'mldsa-87', or 'p-256'")] = None,
         previous_aes256: Annotated[bool | None, Field(description="Optional flag indicating whether baseline used AES-256-GCM (true/false/null if unknown)")] = None,

@@ -200,8 +200,8 @@ def score_posture(
             deduct("key_establishment", 8, f"CBOM asset '{a.get('name', '?')}' graded C (classical)")
         elif grade in ("H768", "HX", "CPSK") and profile == "S":
             deduct("key_establishment", 4, f"CBOM asset '{a.get('name', '?')}' graded {grade} (below S)")
-        elif grade == "FAIL":
-            deduct("protocol_floor", 6, f"CBOM asset '{a.get('name', '?')}' graded FAIL")
+        elif grade in ("FAIL", "UNVERIFIED"):
+            deduct("protocol_floor", 6, f"CBOM asset '{a.get('name', '?')}' graded {grade}")
 
     # Incorporate SBOM blocker count if provided.
     if isinstance(sbom_summary, dict):

@@ -46,7 +46,39 @@ KEX_GRADES = [
     ("sntrup761x25519-sha512", "HX"),
     ("sntrup761x25519-sha512@openssh.com", "HX"),
 ]
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "C": 4, "FAIL": 5}
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "C": 4, "FAIL": 5, "UNVERIFIED": 5}
+
+# Weak SSH algorithms (RFC 9142 / RFC 8758 / RFC 8332 deprecations, NIST SP 800-131A).
+WEAK_KEX = {
+    "diffie-hellman-group1-sha1": "1024-bit MODP group with SHA-1 (RFC 9142: MUST NOT)",
+    "diffie-hellman-group14-sha1": "SHA-1 key exchange hash (RFC 9142: SHOULD NOT)",
+    "diffie-hellman-group-exchange-sha1": "SHA-1 key exchange hash (RFC 9142: MUST NOT)",
+    "gss-group1-sha1-": "GSS-API 1024-bit MODP with SHA-1",
+    "gss-group14-sha1-": "GSS-API SHA-1 key exchange",
+    "gss-gex-sha1-": "GSS-API SHA-1 group exchange",
+    "rsa1024-sha1": "RSA-1024 key transport with SHA-1",
+}
+WEAK_CIPHERS = {
+    "3des-cbc": "64-bit block 3DES (Sweet32)", "blowfish-cbc": "64-bit block Blowfish",
+    "cast128-cbc": "64-bit block CAST-128", "des-cbc": "single DES", "idea-cbc": "64-bit block IDEA",
+    "arcfour": "RC4 (RFC 8758: MUST NOT)", "arcfour128": "RC4 (RFC 8758: MUST NOT)",
+    "arcfour256": "RC4 (RFC 8758: MUST NOT)", "none": "no encryption",
+    "aes128-cbc": "CBC mode (Plaintext-recovery attacks; prefer GCM/CTR+EtM)",
+    "aes192-cbc": "CBC mode (prefer GCM/CTR+EtM)", "aes256-cbc": "CBC mode (prefer GCM/CTR+EtM)",
+}
+WEAK_MACS = {
+    "hmac-md5": "MD5 MAC", "hmac-md5-96": "MD5 MAC (truncated)", "hmac-md5-etm@openssh.com": "MD5 MAC",
+    "hmac-md5-96-etm@openssh.com": "MD5 MAC (truncated)", "hmac-sha1": "SHA-1 MAC",
+    "hmac-sha1-96": "SHA-1 MAC (truncated)", "hmac-sha1-etm@openssh.com": "SHA-1 MAC",
+    "hmac-sha1-96-etm@openssh.com": "SHA-1 MAC (truncated)", "hmac-ripemd160": "RIPEMD-160 MAC",
+    "hmac-ripemd160@openssh.com": "RIPEMD-160 MAC", "umac-64@openssh.com": "64-bit MAC tag",
+    "umac-64-etm@openssh.com": "64-bit MAC tag", "none": "no integrity protection",
+}
+WEAK_HOSTKEYS = {
+    "ssh-rsa": "RSA with SHA-1 signatures (RFC 8332; disabled by default since OpenSSH 8.8)",
+    "ssh-rsa-cert-v01@openssh.com": "RSA certificate with SHA-1 signatures",
+    "ssh-dss": "DSA-1024 (removed in OpenSSH 10)", "ssh-dss-cert-v01@openssh.com": "DSA-1024 certificate",
+}
 
 PQ_HOSTKEY_PREFIXES = ("ssh-mldsa", "mldsa")
 _ALG_TOKEN = re.compile(r"^[A-Za-z0-9@._+-]+$")
@@ -80,6 +112,12 @@ class SshProbeResult:
     unrecognized_names: str | None = None
     elapsed_ms: int = 0
     unknown_by_list: dict[str, list[str]] = field(default_factory=dict)
+    # verified: grade from a completed key exchange; upper_bound: only classical KEX is advertised, so
+    # the server cannot negotiate PQ (RFC 4253 picks from its own list); unverified: PQ is advertised
+    # but no key exchange completed, so no PQ grade is awarded (advertisement is never a grade).
+    grade_status: str = "verified"
+    errors: list[str] = field(default_factory=list)
+    findings: list[dict] = field(default_factory=list)
 
 
 def _recv_exact(sock: socket.socket, n: int, deadline: Deadline) -> bytes:
@@ -181,16 +219,58 @@ def grade_kex(kex: list[str]) -> tuple[str, list[str]]:
 
 
 def _grade_from_names(kex: list[str], *, negotiated: str | None) -> tuple[str, str]:
-    """Return (grade, advertised_grade). S requires a completed KEX."""
+    """Return (grade, advertised_grade). Only a completed key exchange earns a PQ grade.
+
+    Without negotiation the KEXINIT is a claim: a server can list mlkem names it cannot complete.
+    If it lists only classical KEX the grade is C (the server picks from its own list, so it cannot
+    do better); if it lists PQ KEX the grade is UNVERIFIED (no verdict, ranked like FAIL) and
+    `advertised_grade` carries the claim, matching TLS where an advertised-only group is never credited.
+    """
     advertised, pq = grade_kex(kex)
     if negotiated:
         neg_grade, _ = grade_kex([negotiated])
         return neg_grade, advertised
-    if advertised == "S":
-        rest = [n for n in kex if n != "mlkem1024-sha384"]
-        fallback, _ = grade_kex(rest)
-        return fallback, advertised
+    if pq:
+        return "UNVERIFIED", advertised
     return advertised, advertised
+
+
+def grade_status_for(kex: list[str], *, negotiated: str | None) -> str:
+    if negotiated:
+        return "verified"
+    return "unverified" if advertised_pq_kex(kex) else "upper_bound"
+
+
+def weak_algorithm_findings(kex: list[str], hostkeys: list[str], ciphers: list[str],
+                            macs: list[str]) -> list[dict]:
+    """Findings for deprecated/weak SSH algorithms the server still offers (names from fixed tables)."""
+    out: list[dict] = []
+
+    def add(rule: str, sev: str, what: str, name: str, why: str, fix: str) -> None:
+        if not _ALG_TOKEN.fullmatch(name) or len(name) > 64:
+            return
+        out.append({"severity": sev, "rule": rule, "algorithm": name,
+                    "message": f"{what} {name} is offered: {why}.", "fix": fix})
+
+    for n in dict.fromkeys(kex):
+        why = WEAK_KEX.get(n) or next((v for k, v in WEAK_KEX.items() if k.endswith("-") and n.startswith(k)), None)
+        if why:
+            add("SSH-WEAK-KEX", "high", "Key exchange", n, why, "Remove it from KexAlgorithms.")
+    for n in dict.fromkeys(ciphers):
+        why = WEAK_CIPHERS.get(n) or ("CBC mode (legacy alias)" if n.startswith("rijndael-cbc") else None)
+        if why:
+            sev = "medium" if "-cbc" in n and n.startswith(("aes", "rijndael")) else "high"
+            add("SSH-WEAK-CIPHER", sev, "Cipher", n, why,
+                "Remove it from Ciphers; keep aes256-gcm@openssh.com / aes256-ctr.")
+    for n in dict.fromkeys(macs):
+        if n in WEAK_MACS:
+            add("SSH-WEAK-MAC", "high" if "md5" in n or n == "none" else "medium", "MAC", n, WEAK_MACS[n],
+                "Remove it from MACs; keep hmac-sha2-512-etm@openssh.com / hmac-sha2-256-etm@openssh.com.")
+    for n in dict.fromkeys(hostkeys):
+        if n in WEAK_HOSTKEYS:
+            add("SSH-WEAK-HOSTKEY", "medium", "Host key algorithm", n, WEAK_HOSTKEYS[n],
+                "Remove it from HostKeyAlgorithms; use rsa-sha2-512, ecdsa-sha2-nistp384 or ssh-ed25519.")
+    return out
 
 
 def negotiate_status(_log_text: str, _want: str = "") -> str:
@@ -662,6 +742,8 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5.0) -> SshProbeResult
     hostkeys, hk_unknown = lists["server_host_key_algorithms"]
     ciphers, ciph_unknown = lists["encryption_s2c"]
     macs, mac_unknown = lists["mac_s2c"]
+    c2s_ciphers = lists["encryption_c2s"][0] + lists["encryption_c2s"][1]
+    c2s_macs = lists["mac_c2s"][0] + lists["mac_c2s"][1]
     leftover = kex_unknown + hk_unknown + ciph_unknown + mac_unknown
     unknown_by_list = {
         "kex_algorithms": kex_unknown,
@@ -671,15 +753,36 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5.0) -> SshProbeResult
     }
     negotiated, verification = _try_negotiate(host, port, kex, deadline)
     grade, advertised_grade = _grade_from_names(kex, negotiated=negotiated)
+    status = grade_status_for(kex, negotiated=negotiated)
     _, pq = grade_kex(kex)
     pq_hk = [h for h in hostkeys if h.startswith(PQ_HOSTKEY_PREFIXES)]
     notes: list[str] = []
+    errors: list[str] = []
     if verification == "advertised_unverified":
-        notes.append("kex names are advertised, unverified; grade S is not awarded without a completed key exchange")
+        notes.append("kex names are advertised, unverified; no post-quantum grade is awarded without a "
+                     "completed key exchange")
     elif verification == "offered_only":
         notes.append("OpenSSH agreed a KEX name but NEWKEYS/host-key verification did not complete (offered_only)")
+    if status == "unverified":
+        errors.append(
+            f"post-quantum key exchange advertised (would grade {advertised_grade}) but not verified: no key "
+            "exchange completed. Set PQC_SSH_NEGOTIATE=1 on a probe host with an OpenSSH client that supports "
+            "the advertised KEX (see pqc_check_health), then retry")
+    elif status == "upper_bound":
+        notes.append("only classical key exchange is advertised; the server cannot negotiate a post-quantum "
+                     "KEX it does not list, so C is an upper bound")
     if advertised_grade == "S" and verification != "negotiated":
         notes.append("server advertised mlkem1024-sha384 but it was not negotiated")
+    if negotiated and grade_kex([negotiated])[1]:
+        classical = [n for n in kex if not _is_kex_ext(n) and n not in dict(KEX_GRADES)]
+        if classical:
+            notes.append("classical fallback still accepted (" + ", ".join(classical[:6])
+                         + "): clients can negotiate a non-PQ key exchange; grade is unchanged")
+    findings = weak_algorithm_findings(kex + kex_unknown, hostkeys + hk_unknown,
+                                       list(dict.fromkeys(ciphers + ciph_unknown + c2s_ciphers)),
+                                       list(dict.fromkeys(macs + mac_unknown + c2s_macs)))
+    if findings:
+        notes.append(f"{len(findings)} weak or deprecated SSH algorithm(s) offered: see findings")
     if grade == "HX":
         notes.append("sntrup761 hybrid is post-quantum but not a NIST/CNSA algorithm")
     if grade in ("H768", "HX"):
@@ -699,4 +802,5 @@ def probe_ssh(host: str, port: int = 22, timeout: float = 5.0) -> SshProbeResult
         unrecognized_names=unrecognized,
         elapsed_ms=int((time.monotonic() - start) * 1000),
         unknown_by_list=unknown_by_list,
+        grade_status=status, errors=errors, findings=findings,
     )

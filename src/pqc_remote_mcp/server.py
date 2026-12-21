@@ -355,11 +355,11 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
     def pqc_compare_posture(
         previous_grade: Annotated[
             str,
-            Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)"),
+            Field(max_length=10, description="Baseline key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)"),
         ],
         current_grade: Annotated[
             str,
-            Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, or FAIL)"),
+            Field(max_length=10, description="Candidate or new key-exchange grade (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED)"),
         ],
         previous_cert: Annotated[
             str | None,

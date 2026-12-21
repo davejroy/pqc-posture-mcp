@@ -26,7 +26,8 @@ CLASSICAL_TLS = {"x25519", "x448", "secp256r1", "prime256v1", "secp384r1", "secp
 PQ_TLS_GRADE = {"mlkem1024": "S", "secp384r1mlkem1024": "H1024",
                 "x25519mlkem768": "H768", "secp256r1mlkem768": "H768",
                 "mlkem768": "H768", "mlkem512": "C"}
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "CPSK": 4, "C": 5, "FAIL": 6}
+# UNVERIFIED (PQ advertised, not confirmed) ranks with FAIL: no verdict, fail-closed in every gate.
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "HX": 3, "CPSK": 4, "C": 5, "FAIL": 6, "UNVERIFIED": 6}
 
 
 @dataclass
