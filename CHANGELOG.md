@@ -2,6 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Every test now runs in CI ([#80](https://github.com/davejroy/pqc-posture-mcp/pull/80)):** two tests that need an OpenSSL 3.0 stack with no ML-KEM ran in no CI job. A new `legacy-openssl30` job (Debian bookworm, OpenSSL 3.0) runs the full suite there. The OpenSSL 3.5 container job now installs the OpenSSH client and runs the full suite, not six files. Every test job uploads a JUnit report, and a new `skip-audit` job runs `scripts/check_skips.py`, which fails if any test was skipped in every job. A test may still skip on one platform, for example a POSIX-only check on Windows, as long as it runs somewhere.
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
