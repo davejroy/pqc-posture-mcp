@@ -37,11 +37,11 @@
 | Platform | Verified Score / Status | Link |
 |---|---|---|
 | **OpenSSF Best Practices** | **Silver Badge** (achieved 2026-12-16; Silver `55/55` and Passing `67/67` criteria met) | [Project #18029](https://www.bestpractices.dev/projects/18029) |
-| **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · `0` Open Issues · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
-| **Codecov** | **`88.63%` line coverage on `main`** (2026-12-17; live figure in the badge above. Linux/macOS/Windows CI, `580+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
+| **SonarQube Cloud** | **`A` Security · `A` Reliability · `A` Maintainability · `A` Hotspots · Quality Gate `PASSED`** | [SonarQube Dashboard](https://sonarcloud.io/summary/new_code?id=davejroy_pqc-posture-mcp) |
+| **Codecov** | **`89.28%` line coverage on `main`** (2026-12-22; live figure in the badge above. Linux/macOS/Windows CI, `580+` tests) | [Codecov Report](https://app.codecov.io/github/davejroy/pqc-posture-mcp) |
 | **Glama MCP Directory** | **TDQS Grade `A` · `4.6 / 5.0` (`92%`) · `15/15` All-A Tools** (`5/5` Naming · `5/5` Tool Count · `5/5` Completeness · `4/5` Disambiguation · License `A` · Quality `A` · Activity `Maintained` · Profile `100%`) | [Glama Listing](https://glama.ai/mcp/servers/davejroy/pqc-posture-mcp) |
 | **MCP.so Directory** | **`Verified` · `Featured` · Owner-Claimed** (`v2.0.1`, unified tool surface synced) | [MCP.so Listing](https://mcp.so/servers/pqc-posture-mcp) |
-| **OpenSSF Scorecard** | **`7.9 / 10` overall** (2026-12-18; live score in the viewer) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
+| **OpenSSF Scorecard** | **`7.9 / 10` overall** (2026-12-22; live score in the viewer) | [Scorecard Viewer](https://scorecard.dev/viewer/?uri=github.com/davejroy/pqc-posture-mcp) |
 | **Supply Chain & Signing** | **`0` Dependabot Alerts · Google `deps.dev` `0` Advisories + PEP 740 · `v2.0.1`+ tags SSH-signed (verify with the allowed-signers file), Immutable Releases, Sigstore-signed + provenance-attested PyPI artifacts, provenance-attested GHCR image** | [SECURITY.md](SECURITY.md) |
 
 # pqc-posture-mcp
