@@ -4,7 +4,7 @@ All notable changes to `pqc-posture-mcp` are documented here, including pull-req
 
 ## Unreleased
 
-- **Simpler regular expressions ([#76](https://github.com/davejroy/pqc-posture-mcp/pull/76)):** resolves the four SonarQube reliability findings (`python:S8786`) in `pqc_posture_mcp/remediate.py` and `pqc_setup/cli.py`. Two similar patterns in the nginx and Dockerfile fixers get the same treatment, which also removes a `NOSONAR` comment. The patterns now run in linear time, and their output is unchanged. Added `tests/test_regex_backtracking.py`.
+- **Simpler regular expressions ([#76](https://github.com/davejroy/pqc-posture-mcp/pull/76)):** rewrites the four patterns SonarQube reported (`python:S8786`) in `pqc_posture_mcp/remediate.py` and `pqc_setup/cli.py`. Two similar patterns in the nginx and Dockerfile fixers get the same treatment, which also removes a `NOSONAR` comment. The patterns now run in linear time, and their output is unchanged. Added `tests/test_regex_backtracking.py`.
 
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
