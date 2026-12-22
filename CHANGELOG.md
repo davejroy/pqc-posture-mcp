@@ -2,17 +2,14 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
-## Unreleased — Pure ML-KEM Grades & Strict HelloRetryRequest Evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21))
-
-- Added `P768` (pure ML-KEM-768) and `P512` (pure ML-KEM-512) grades. They were previously reported as the hybrid `H768` grade and as classical `C`. Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL / UNVERIFIED`, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph.
-- Tightened HelloRetryRequest parsing: exact handshake and extension lengths, no duplicate extensions, and no credit for a plain ServerHello or an HRR without a selected group.
-- Updated the reviewed tool-surface and gap-report snapshots, the generated reference profile and the skills manifest; added `docs/research/pqc-readiness-evidence-2026-12.md`.
-
----
-
-## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
+## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
+
+- **Pure ML-KEM grades and strict HelloRetryRequest evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21)):** in the `v2.1.0` tag.
+  - Added `P768` (pure ML-KEM-768) and `P512` (pure ML-KEM-512) grades. They were previously reported as the hybrid `H768` grade and as classical `C`. Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL / UNVERIFIED`, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph.
+  - Tightened HelloRetryRequest parsing: exact handshake and extension lengths, no duplicate extensions, and no credit for a plain ServerHello or an HRR without a selected group.
+  - Updated the reviewed tool-surface and gap-report snapshots, the generated reference profile and the skills manifest; added `docs/research/pqc-readiness-evidence-2026-12.md`.
 
 - **Upgrade notes (stricter defaults):** probes are limited to a default port list (`PQC_ALLOWED_PORTS='*'` restores the old behaviour) and a per-process budget; SSH PQ grades need a completed key exchange (`PQC_SSH_NEGOTIATE=1`, on by default in the container); a non-loopback HTTP bind needs `MCP_ALLOWED_HOSTS` or `MCP_ALLOW_ANY_HOST=1`; a broken audit chain stops the server unless `MCP_AUDIT_ON_BROKEN_CHAIN=rotate`; an empty scan scores `N/A` and a partial scan fails a `--fail-on` gate unless `--allow-incomplete`.
 - **Remote server and auth ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40)):** ReDoS in config linting fixed; rate limits key on the verified client; one audit chain across mounted servers; fail-closed tokens file; per-tool time budget `MCP_TOOL_TIMEOUT_S` (default 300 s).
@@ -20,7 +17,7 @@ All notable changes to `pqc-posture-mcp` are documented here, including pull-req
 - **Probes and grading ([#45](https://github.com/davejroy/pqc-posture-mcp/pull/45)):** non-blocking probes with a server-wide concurrency cap; tighter default scope; SSH PQ grades only after a completed key exchange.
 - **Math engine ([#43](https://github.com/davejroy/pqc-posture-mcp/pull/43)):** firewall verifier reports unauthorized and admin-plane exposure; zero-trust graph fails closed on bad input; wording matches what the math guarantees.
 - **Remediation ([#41](https://github.com/davejroy/pqc-posture-mcp/pull/41)):** syntax-valid fixes with `hazards` and `validation`; safe Dockerfile, swanctl, Terraform and sshd handling; SBOM and sshd/nginx detection gaps closed.
-- **Build and release ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71)):** draft releases signed offline with ML-DSA-87 before publishing; PyPI and GHCR uploads run behind the `pypi` and `ghcr` approval environments; Cosign-signed GHCR image; containers built from the hash-locked `uv.lock`; all Actions SHA-pinned to newest stable; both images built on every PR; Dependabot roll-up and `uv` 0.14.0 everywhere.
+- **Build and release ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71)):** draft releases with tooling for an offline ML-DSA-87 signature over `SHA512SUMS` (v2.1.0 itself shipped without one; the key had not been made yet); PyPI and GHCR uploads run in the `pypi` and `ghcr` deployment environments, which can require a maintainer approval; Cosign-signed GHCR image; containers built from the hash-locked `uv.lock`; all Actions SHA-pinned to newest stable; both images built on every PR; Dependabot roll-up and `uv` 0.14.0 everywhere.
 - **Docs ([#58](https://github.com/davejroy/pqc-posture-mcp/pull/58)):** `SECURITY.md` publishes the Ed25519 tag-signing key.
 - **Version:** bumped to `2.1.0` across the package, plugin manifests, `server.json`, man pages, compose and Kubernetes files, and container tags in the docs.
 

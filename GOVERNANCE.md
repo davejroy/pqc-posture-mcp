@@ -9,7 +9,7 @@ This document defines the governance model, roles, decision-making process, and 
 
 | Role | Current Holder | Responsibilities |
 |---|---|---|
-| **Lead Maintainer & Security Officer** | David J. Roy, CISSP (`@davejroy`, `info@tyrvant.com`) | Final merge authority, release signing (Ed25519 SSH-signed tags from `v2.0.1` + Sigstore Cosign on release files + offline FIPS 204 ML-DSA-87), vulnerability triage, standards verification, and OpenSSF/Glama compliance. |
+| **Lead Maintainer & Security Officer** | David J. Roy, CISSP (`@davejroy`, `info@tyrvant.com`) | Final merge authority, release signing (Ed25519 SSH-signed tags from `v2.0.1` + Sigstore Cosign on release files; offline FIPS 204 ML-DSA-87 over `SHA512SUMS` planned, see `SECURITY.md`), vulnerability triage, standards verification, and OpenSSF/Glama compliance. |
 | **Designated Successor Maintainers** | David Roy & Richard Roy (`info@tyrvant.com`) | Backup repository administration, emergency access continuity, issue/PR triage, and release continuity if the Lead Maintainer is unavailable. |
 | **Reviewers & Contributors** | Community contributors (PR-based) | Submit DCO-signed pull requests (`git commit -s`), add regression tests, verify standards citations (`VP`/`VS`), and review security/cryptography changes. |
 
