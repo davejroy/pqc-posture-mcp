@@ -442,6 +442,7 @@ def register(
         authorized_to_scan: AUTHORIZED = False,
         sni: Annotated[str | None, Field(description="For action='record_probe': optional TLS SNI hostname.", max_length=253)] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset': algorithm names (max 30).", max_length=30)] = None,
+        cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset' or 'update_asset': cipher suite names, e.g. TLS_AES_256_GCM_SHA384 (max 30).", max_length=30)] = None,
         grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL, UNVERIFIED).", max_length=16)] = None,
         exception_id: Annotated[str | None, Field(description="Optional documented exception ID (e.g. E-04).", max_length=16)] = None,
         owner: Annotated[str | None, Field(description="Optional asset owner.", max_length=120)] = None,
@@ -453,7 +454,7 @@ def register(
         material_type: Annotated[str | None, Field(description="For related-crypto-material: key/PSK material type.", max_length=64)] = None,
         size_bits: Annotated[int | None, Field(ge=64, le=16384, description="For related-crypto-material: key size in bits.")] = None,
         storage: Annotated[str | None, Field(description="For related-crypto-material: storage location (e.g. HSM, secrets manager).", max_length=120)] = None,
-        clear: Annotated[list[Literal["owner", "notes", "exception_id", "algorithms", "subject", "issuer", "not_after", "sha512_fingerprint", "material_type", "size_bits", "storage"]] | None, Field(description="For action='update_asset': optional field names to remove from the asset.", max_length=11)] = None,
+        clear: Annotated[list[Literal["owner", "notes", "exception_id", "algorithms", "cipher_suites", "subject", "issuer", "not_after", "sha512_fingerprint", "material_type", "size_bits", "storage"]] | None, Field(description="For action='update_asset': optional field names to remove from the asset.", max_length=12)] = None,
         timeout_s: TIMEOUT = 5.0,
     ) -> dict:
         """Add, edit, probe-and-record, or unregister entries in the local CycloneDX 1.6 CBOM catalog.
@@ -487,6 +488,7 @@ def register(
                 notes=notes,
                 exception_id=exception_id,
                 algorithms=algorithms,
+                cipher_suites=cipher_suites,
                 subject=subject,
                 issuer=issuer,
                 not_after=not_after,
@@ -525,6 +527,7 @@ def register(
             address=address,
             host=host,
             algorithms=algorithms,
+            cipher_suites=cipher_suites,
             grade=grade,
             exception_id=exception_id,
             owner=owner,

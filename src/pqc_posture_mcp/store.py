@@ -1215,6 +1215,9 @@ class Store:
             raise ValueError(f"field(s) not editable in place: {', '.join(bad)}")
         if "name" in clear:
             raise ValueError("name cannot be cleared")
+        both = sorted(set(changes) & set(clear))
+        if both:
+            raise ValueError(f"cannot both set and clear: {', '.join(both)}")
         with self._locked():
             data = self._read()
             current = next((a for a in data["assets"] if a["id"] == asset_id), None)
