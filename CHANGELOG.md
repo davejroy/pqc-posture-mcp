@@ -2,6 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Edit a CBOM asset in place:** `pqc_write_cbom` takes `action="update_asset"` with an `asset_id`. Only the fields passed change, and `clear` removes fields. The id, creation time and backslide history are kept. Grade, location and protocol are never edited this way. Probe-sourced assets accept only name, owner, notes and exception ID, so measured data stays as probed. Updated the reviewed tool-surface snapshot.
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.

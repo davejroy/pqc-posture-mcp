@@ -43,6 +43,11 @@ from pqc_posture_mcp.untrusted import sanitize_text, wrap_untrusted, wrap_untrus
 
 log = logging.getLogger("pqc_posture_mcp")
 
+# Fields pqc_cbom_update_asset may remove from an asset (module level so FastMCP can resolve it).
+CbomClearable = Literal["owner", "notes", "exception_id", "algorithms", "cipher_suites", "subject",
+                        "issuer", "not_after", "sha512_fingerprint", "material_type", "size_bits", "storage"]
+
+
 INSTRUCTIONS = f"""\
 Post-quantum posture checks for infrastructure the user owns, measured against
 a reference crypto profile: S (strict: CNSA 2.0 algorithms applied now) or
@@ -866,6 +871,65 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         if not db.remove_asset(asset_id):
             raise ToolError(f"asset {asset_id} not found; use pqc_cbom_list")
         return {"removed": asset_id}
+
+    @reg.tool(annotations={**WRITE, "title": "Edit a CBOM asset in place"}, tags={"cbom", "write"}, auth=write_auth)
+    def pqc_cbom_update_asset(
+        asset_id: Annotated[str, Field(min_length=8, max_length=64, description="Exact asset id string obtained from pqc_cbom_list")],
+        name: Annotated[str | None, Field(min_length=2, max_length=120, description="New asset name (must stay unique at the asset's location)")] = None,
+        owner: Annotated[str | None, Field(max_length=80, description="New responsible team or individual owner name")] = None,
+        notes: Annotated[str | None, Field(max_length=1000, description="New engineering notes (never include secrets or private keys)")] = None,
+        exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Registered exception ID now covering this asset, e.g. 'E-04'")] = None,
+        algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Replacement algorithm list (manual assets only)")] = None,
+        cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Replacement cipher suite list (manual assets only)")] = None,
+        subject: Annotated[str | None, Field(max_length=256, description="Certificate subject DN (manual certificate assets only)")] = None,
+        issuer: Annotated[str | None, Field(max_length=256, description="Certificate issuer DN (manual certificate assets only)")] = None,
+        not_after: Annotated[str | None, Field(max_length=40, description="Certificate expiry timestamp in ISO 8601 format (manual assets only)")] = None,
+        sha512_fingerprint: Annotated[str | None, Field(max_length=260, description="Public certificate SHA-512 fingerprint (manual assets only; not a secret)")] = None,
+        material_type: Annotated[Literal["private-key", "public-key", "secret-key", "key", "shared-secret", "token", "credential", "password", "other"] | None, Field(description="Key material category (manual assets only; metadata, NEVER secret values)")] = None,
+        size_bits: Annotated[int | None, Field(ge=1, le=65536, description="Key or digest size in bits (manual assets only)")] = None,
+        storage: Annotated[str | None, Field(max_length=120, description="Key storage location description, e.g. 'HSM' (manual assets only)")] = None,
+        clear: Annotated[list[CbomClearable] | None, Field(max_length=12, description="Optional field names to remove from the asset, e.g. ['exception_id']")] = None,
+    ) -> dict:
+        """Edit the metadata of one stored CBOM asset in place, keeping its id and history.
+
+        Use this to rename an asset, change its owner or notes, attach or drop an exception, or
+        correct manual certificate or key metadata without deleting and re-adding the entry. Only
+        the fields you pass change. Grade, location and protocol are never edited here: re-run
+        pqc_cbom_record_probe for measured data, or pqc_cbom_add_asset for a new manual entry.
+        Probe-sourced assets accept only name, owner, notes and exception_id.
+
+        Requires pqc:write scope over HTTP; raises ToolError on an unknown asset_id, unknown
+        exception_id, bad fingerprint, a non-editable field, or a name clash. Returns the
+        updated asset dict.
+        """
+        if exception_id and not any(e["id"] == exception_id for e in standards.EXCEPTIONS):
+            raise ToolError(f"unknown exception {exception_id}")
+        try:
+            fp = cbom.validate_fingerprint(sha512_fingerprint)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        changes = {k: v for k, v in {
+            "name": name, "owner": owner, "notes": notes, "exception_id": exception_id,
+            "cipher_suites": cipher_suites, "subject": subject, "issuer": issuer,
+            "not_after": not_after, "sha512_fingerprint": fp, "material_type": material_type,
+            "size_bits": size_bits, "storage": storage}.items() if v not in (None, [], "")}
+        if algorithms:
+            known, unknown = cbom.canonical_algorithms(algorithms)
+            changes["algorithms"] = known
+            changes["unknown_algorithms"] = unknown
+        to_clear = list(dict.fromkeys(clear or []))
+        if "algorithms" in to_clear:
+            to_clear.append("unknown_algorithms")
+        overlap = sorted(set(changes) & set(to_clear))
+        if overlap:
+            raise ToolError(f"cannot both set and clear: {', '.join(overlap)}")
+        try:
+            updated = db.update_asset(asset_id, changes, to_clear)
+        except ValueError as exc:
+            raise ToolError(str(exc)) from exc
+        if updated is None:
+            raise ToolError(f"asset {asset_id} not found; use pqc_cbom_list")
+        return updated
 
     if enable_ack:
         ACK = {"readOnlyHint": False, "destructiveHint": True, "idempotentHint": False,
