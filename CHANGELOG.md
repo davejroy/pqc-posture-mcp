@@ -2,6 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Probe subprocesses get only the time left ([#79](https://github.com/davejroy/pqc-posture-mcp/pull/79)):** the capability check, the helper handshake and the `openssl s_client` handshake in `tls_handshake.py` gave a child process at least 0.2 s, and the certificate `s_client` fallback in `certs.py` at least 0.5 s, even when less time was left. With a hanging child, a 0.05 s budget ran about 0.2 s. Each now gets exactly the remaining budget, and a fallback with no time left raises a timeout without starting a process. New tests in `tests/test_probe_timeout_budget.py` cover budgets between 0 and 0.5 s.
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.

@@ -246,8 +246,10 @@ def fetch_chain_sclient(addr: str, port: int, sni: str | None, timeout: float) -
            "-groups", PQ_GROUP_LIST, "-showcerts"]
     if sni:
         cmd += ["-servername", sni]
+    if timeout <= 0:
+        raise CertError("TLS handshake timed out (OpenSSL 3.5 s_client): no time left")
     try:
-        proc = subprocess.run(cmd, input=b"Q\n", capture_output=True, timeout=max(timeout, 0.5), check=False)  # noqa: S603
+        proc = subprocess.run(cmd, input=b"Q\n", capture_output=True, timeout=timeout, check=False)  # noqa: S603
     except subprocess.TimeoutExpired as exc:
         raise CertError("TLS handshake timed out (OpenSSL 3.5 s_client)") from exc
     except OSError as exc:

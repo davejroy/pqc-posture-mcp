@@ -366,7 +366,9 @@ def clear_capability_cache() -> None:
 def _capability_timeout(deadline: Deadline | None) -> float:
     if deadline is None:
         return _CAPABILITY_TIMEOUT
-    return max(0.2, min(_CAPABILITY_TIMEOUT, deadline.remaining()))
+    # The time actually left, never a fixed floor: a floor would let the child outlive the
+    # caller's budget. A tiny budget then ends as a timeout, which is the honest result.
+    return min(_CAPABILITY_TIMEOUT, deadline.remaining())
 
 
 def _openssl35_python(deadline: Deadline | None = None) -> str | None:
@@ -412,13 +414,14 @@ def handshake_helper_python(host: str, port: int, group: str, *, sni: str | None
     last = HandshakeEvidence(False, group, "helper-python", "helper could not offer the group")
     for n in names:
         try:
+            left = deadline.remaining()
             args = [py, "-c", _HELPER, host, str(port), group, sni or "",
-                    str(max(deadline.remaining(), 0.2)), starttls or "", n]
+                    str(left), starttls or "", n]
             if ciphersuites:
                 args.append(":".join(ciphersuites))
             proc = subprocess.run(
                 args,
-                capture_output=True, timeout=max(deadline.remaining(), 0.2), check=False,
+                capture_output=True, timeout=deadline.remaining(), check=False,
             )
         except (DeadlineExceeded, subprocess.TimeoutExpired):
             return HandshakeEvidence(False, group, "helper-python", "timeout")
@@ -642,7 +645,7 @@ def handshake_openssl_cli(host: str, port: int, group: str, *, sni: str | None,
             # Do not pass -ign_eof: that would hang until our timeout.
             proc = subprocess.run(
                 cmd, input=b"Q\n", capture_output=True,
-                timeout=max(deadline.remaining(), 0.2), check=False,
+                timeout=deadline.remaining(), check=False,
             )
         except (DeadlineExceeded, subprocess.TimeoutExpired):
             return HandshakeEvidence(False, group, "openssl-s_client", "timeout")
