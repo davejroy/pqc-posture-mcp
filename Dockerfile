@@ -8,6 +8,8 @@
 # hashes, installed with pip --require-hashes --no-deps), so the image runs exactly the
 # dependency set CI tested. The build backend (hatchling) is hash-locked too
 # (requirements/build-backend.txt). Nothing is resolved live.
+# The project wheel itself is installed through a SHA-512-pinned line (/wheels/project.txt),
+# so the runtime stage verifies the exact file the build stage produced.
 FROM ghcr.io/astral-sh/uv:0.14.0@sha256:63f073253f2826c7776cfd6072c08003422c4ada0ed87c7edc734ad2358f2c7f AS uv
 
 FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604 AS build
@@ -22,7 +24,10 @@ COPY man ./man
 COPY src ./src
 RUN mkdir -p /wheels \
  && uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /wheels/requirements.txt \
- && uv build --wheel --out-dir /wheels --require-hashes --build-constraints requirements/build-backend.txt
+ && uv build --wheel --out-dir /wheels --require-hashes --build-constraints requirements/build-backend.txt \
+ && set -- /wheels/pqc_posture_mcp-*.whl && test "$#" -eq 1 \
+ && sha512sum "$1" > /tmp/project.sha512 && read -r h _ < /tmp/project.sha512 \
+ && printf '%s --hash=sha512:%s\n' "$1" "$h" > /wheels/project.txt
 
 FROM python:3.14-slim-trixie@sha256:f57c4c23b985d95deea5bc5249e2f9c8a512b4cc9d5d3fd31900cbd2f5f0a604
 ENV PIP_NO_CACHE_DIR=1 PIP_DISABLE_PIP_VERSION_CHECK=1 PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1 \
@@ -41,7 +46,7 @@ RUN apt-get update \
  && mkdir -p /data && chown 10001:10001 /data
 COPY --from=build /wheels /wheels
 RUN python -m pip install --require-hashes --no-deps -r /wheels/requirements.txt \
- && python -m pip install --only-binary :all: --no-deps /wheels/pqc_posture_mcp-*.whl \
+ && python -m pip install --require-hashes --only-binary :all: --no-deps -r /wheels/project.txt \
  && python -m pip check \
  && rm -rf /wheels
 USER 10001:10001
