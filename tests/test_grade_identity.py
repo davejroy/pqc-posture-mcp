@@ -56,7 +56,7 @@ LINT_FIXTURES = (
 )
 
 # Without a completed key exchange an advertised PQ KEX is a claim, not a grade (UNVERIFIED, advertised_grade
-# keeps the claim); a classical-only list is a verified upper bound (C). v2.0.2 behaviour change.
+# keeps the claim); a classical-only list is a verified upper bound (C). v2.1.0 behaviour change.
 SSH_KEX_FIXTURES = (
     (["mlkem1024-sha384", "mlkem768x25519-sha256"], "UNVERIFIED", "S"),
     (["mlkem1024-sha384"], "UNVERIFIED", "S"),

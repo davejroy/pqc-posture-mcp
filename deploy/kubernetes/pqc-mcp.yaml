@@ -30,11 +30,11 @@ spec:
         - name: pqc-all-mcp
           # Deploy by digest. Tags are mutable; the digest is printed in the release job summary and is
           # Cosign-signed: cosign verify ghcr.io/davejroy/pqc-posture-mcp@sha256:<digest> \
-          #   --certificate-identity https://github.com/davejroy/pqc-posture-mcp/.github/workflows/release.yml@refs/tags/v2.0.2 \
+          #   --certificate-identity https://github.com/davejroy/pqc-posture-mcp/.github/workflows/release.yml@refs/tags/v2.1.0 \
           #   --certificate-oidc-issuer https://token.actions.githubusercontent.com
           # Replace REPLACE_WITH_RELEASE_DIGEST before applying. The API server accepts the placeholder, but the
           # pod then fails to start (InvalidImageName), so nothing runs until a real digest is set.
-          image: ghcr.io/davejroy/pqc-posture-mcp:v2.0.2@sha256:REPLACE_WITH_RELEASE_DIGEST
+          image: ghcr.io/davejroy/pqc-posture-mcp:v2.1.0@sha256:REPLACE_WITH_RELEASE_DIGEST
           args: ["pqc-all-mcp"]
           ports:
             - name: http

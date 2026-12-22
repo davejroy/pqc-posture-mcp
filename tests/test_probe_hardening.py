@@ -1,6 +1,6 @@
 # Copyright 2026 The pqc-posture-mcp Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Regression tests for the probes/scope/grading hardening (v2.0.2).
+"""Regression tests for the probes/scope/grading hardening (v2.1.0).
 
 Every server here is a local fake on 127.0.0.1; nothing leaves the host.
 """

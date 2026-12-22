@@ -2,7 +2,23 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
-## 2.0.2 (2026-12-18): Lint, Secret-Scan and Test Fixes from the Dogfood Run ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47), [#48](https://github.com/davejroy/pqc-posture-mcp/pull/48), [#54](https://github.com/davejroy/pqc-posture-mcp/pull/54), [#55](https://github.com/davejroy/pqc-posture-mcp/pull/55), [#57](https://github.com/davejroy/pqc-posture-mcp/pull/57))
+## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
+
+2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
+
+- **Upgrade notes (stricter defaults):** probes are limited to a default port list (`PQC_ALLOWED_PORTS='*'` restores the old behaviour) and a per-process budget; SSH PQ grades need a completed key exchange (`PQC_SSH_NEGOTIATE=1`, on by default in the container); a non-loopback HTTP bind needs `MCP_ALLOWED_HOSTS` or `MCP_ALLOW_ANY_HOST=1`; a broken audit chain stops the server unless `MCP_AUDIT_ON_BROKEN_CHAIN=rotate`; an empty scan scores `N/A` and a partial scan fails a `--fail-on` gate unless `--allow-incomplete`.
+- **Remote server and auth ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40)):** ReDoS in config linting fixed; rate limits key on the verified client; one audit chain across mounted servers; fail-closed tokens file; per-tool time budget `MCP_TOOL_TIMEOUT_S` (default 300 s).
+- **Scanner output and gates ([#44](https://github.com/davejroy/pqc-posture-mcp/pull/44)):** repository text is fenced as untrusted; large files are chunked, not skipped; skips are reported; repo-controlled ignores are off on pull-request scans; new Java, Go and Python rules.
+- **Probes and grading ([#45](https://github.com/davejroy/pqc-posture-mcp/pull/45)):** non-blocking probes with a server-wide concurrency cap; tighter default scope; SSH PQ grades only after a completed key exchange.
+- **Math engine ([#43](https://github.com/davejroy/pqc-posture-mcp/pull/43)):** firewall verifier reports unauthorized and admin-plane exposure; zero-trust graph fails closed on bad input; wording matches what the math guarantees.
+- **Remediation ([#41](https://github.com/davejroy/pqc-posture-mcp/pull/41)):** syntax-valid fixes with `hazards` and `validation`; safe Dockerfile, swanctl, Terraform and sshd handling; SBOM and sshd/nginx detection gaps closed.
+- **Build and release ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71)):** draft releases signed offline with ML-DSA-87 before publishing; PyPI and GHCR uploads run behind the `pypi` and `ghcr` approval environments; Cosign-signed GHCR image; containers built from the hash-locked `uv.lock`; all Actions SHA-pinned to newest stable; both images built on every PR; Dependabot roll-up and `uv` 0.14.0 everywhere.
+- **Docs ([#58](https://github.com/davejroy/pqc-posture-mcp/pull/58)):** `SECURITY.md` publishes the Ed25519 tag-signing key.
+- **Version:** bumped to `2.1.0` across the package, plugin manifests, `server.json`, man pages, compose and Kubernetes files, and container tags in the docs.
+
+---
+
+## 2.0.2 (2026-12-18, not published; ships in 2.1.0): Lint, Secret-Scan and Test Fixes from the Dogfood Run ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47), [#48](https://github.com/davejroy/pqc-posture-mcp/pull/48), [#54](https://github.com/davejroy/pqc-posture-mcp/pull/54), [#55](https://github.com/davejroy/pqc-posture-mcp/pull/55), [#57](https://github.com/davejroy/pqc-posture-mcp/pull/57))
 
 - **sshd lint, Profile T ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47)):** An `sshd_config` whose `KexAlgorithms` left only classical key exchange used to pass Profile T. It now fails with `SSH-07`. The `+`, `-` and `^` modifiers are resolved against the OpenSSH 10.x default list, and a list that resolves to nothing is graded `FAIL` with a high `SSH-01` finding.
 - **Secret scan ([#48](https://github.com/davejroy/pqc-posture-mcp/pull/48)):** The stock Ubuntu `openssl.cnf` no longer raises a false secret hit. OpenSSL references (`$section::name`, `env:`, `fd:`, `file:`, `stdin`, short `pass:` values) are skipped only when the reference is the whole value, so a real secret that starts with one of those words is still flagged.

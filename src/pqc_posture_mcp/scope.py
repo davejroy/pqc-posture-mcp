@@ -39,7 +39,7 @@ Ports: by default only common crypto-service ports are probed
 (DEFAULT_ALLOWED_PORTS: SSH, HTTPS/alt-HTTPS, IKE/NAT-T, PostgreSQL, LDAPS,
 IMAPS/POP3S, SMTPS/submission, DNS-over-TLS, Kubernetes API, Proxmox).
 Set PQC_ALLOWED_PORTS to a comma list of ports/ranges (`443,8000-8100`) to
-replace it, or `*` to allow every port 1-65535 (the pre-2.0.2 behaviour).
+replace it, or `*` to allow every port 1-65535 (the pre-2.1.0 behaviour).
 
 Budget: one server process probes at most PQC_PROBE_MAX_TARGETS distinct
 host:port endpoints (default 256) and PQC_PROBE_MAX_CALLS probe calls (default
