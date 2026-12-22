@@ -1,6 +1,6 @@
 # Error Codes & Diagnostics Reference
 
-Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat `pqc_health_check` MCP tool, and `pqc_probe_*` / `pqc_gap_report` `FAIL` blocks maps to a stable **`PQC-E###`** error code.
+Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat `pqc_check_health` MCP tool, and `pqc_probe_network` / `pqc_generate_report` `FAIL` and `UNVERIFIED` blocks maps to a stable **`PQC-E###`** error code.
 
 ---
 
@@ -13,7 +13,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
    pqc-setup doctor --fips --json
    ```
 2. **Directly inside your AI client (Claude Desktop, Claude Code, Codex, Gemini, Cursor):**
-   Ask your assistant to call **`pqc_health_check`** — a zero-network, read-only tool that inspects Python, OpenSSL 3.5+ ML-KEM readiness, FIPS 140-3 posture, `PQC_DATA_DIR` writability, and `PQC_ALLOWED_TARGETS` scope without leaking secrets.
+   Ask your assistant to call **`pqc_check_health`** — a zero-network, read-only tool that inspects Python, OpenSSL 3.5+ ML-KEM readiness, FIPS 140-3 posture, `PQC_DATA_DIR` writability, and `PQC_ALLOWED_TARGETS` scope without leaking secrets.
 
 ---
 
@@ -40,7 +40,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 ## 2xx — Scope, Authorization & Governance
 
 ### `PQC-E201` — Scan not authorized (`not_authorized`)
-- **Cause:** A live network probe (`pqc_probe_tls`, `pqc_probe_ssh`, `pqc_probe_many`, `pqc_probe_ike`, `pqc_probe_tls_versions`) was invoked without `authorized_to_scan=true`.
+- **Cause:** A live network probe (`pqc_probe_network` across `tls`, `tls_versions`, `ssh`, `ike`, or `many`) was invoked without `authorized_to_scan=true`.
 - **Fix:** Set `authorized_to_scan=true` **only** for infrastructure you own or have written authorization to test.
 
 ### `PQC-E202` — Target outside probe allowlist (`not_allowlisted`)
@@ -73,7 +73,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 
 ### `PQC-E303` — No TLS 1.3 answer (`no_tls13_groups`)
 - **Cause:** No TLS 1.3 key exchange group succeeded — the port may not speak TLS, may require an explicit `sni` hostname, or may offer TLS 1.2 only.
-- **Fix:** Retry with `sni` set to the endpoint's FQDN, or run `pqc_probe_tls_versions` to check if the service is TLS 1.2 only.
+- **Fix:** Retry with `sni` set to the endpoint's FQDN, or run `pqc_probe_network(protocol='tls_versions', ...)` to check if the service is TLS 1.2 only.
 
 ### `PQC-E304` — SSH or IKEv2 protocol mismatch
 - **Cause:** The target did not return a valid SSH identification string or IKEv2 `IKE_SA_INIT` response.
@@ -83,10 +83,11 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 
 ## 4xx — Cryptography, OpenSSL & FIPS 140-3
 
-### `PQC-E401` — OpenSSL 3.5+ not detected for live ML-KEM TLS handshakes
+### `PQC-E401` — OpenSSL 3.5+ not detected for live ML-KEM TLS handshakes (`pq_unverified`)
 - **Cause:** Neither `openssl` 3.5+ on `PATH` nor a Python linked against OpenSSL 3.5+ (`PQC_HANDSHAKE_PYTHON`) was detected on the local host.
-- **Impact:** Offline tools (CBOM, config linting, certificate inspection, CNSA 2.0 compliance checks, all 7 Zero-Trust / PQC math solvers, and SSH probes) work 100% normally. Only **live ML-KEM-768/1024 TLS 1.3 handshakes** require OpenSSL 3.5+.
-- **Fix:** Install OpenSSL 3.5+ on `PATH`, set `PQC_HANDSHAKE_PYTHON` to a Python 3.15+ / OpenSSL 3.5+ binary, or run the official GHCR container image (`ghcr.io/davejroy/pqc-posture-mcp`).
+- **Grade:** A TLS or SSH probe whose server *advertises* post-quantum key exchange that this host could not complete (OpenSSL < 3.5, or `PQC_SSH_NEGOTIATE` off for SSH) returns grade **`UNVERIFIED`** with `grade_status: "unverified"` and `fail_reason: pq_unverified`. `UNVERIFIED` is ranked and scored like `FAIL` (level 0, never meets a profile) but is reported separately.
+- **Impact:** Offline tools (CBOM, config linting, certificate inspection, CNSA 2.0 compliance checks, all Zero-Trust / PQC math solvers, and SSH probes) work 100% normally. Only **live ML-KEM-768/1024 TLS 1.3 handshakes** require OpenSSL 3.5+.
+- **Fix:** Install OpenSSL 3.5+ on `PATH`, set `PQC_HANDSHAKE_PYTHON` to a Python 3.15+ / OpenSSL 3.5+ binary, or run the official GHCR container image (`ghcr.io/davejroy/pqc-posture-mcp:v2.1.0`).
 
 ### `PQC-E402` — FIPS 140-3 host posture not active
 - **Cause:** `PQC_FIPS_STRICT=1` or `pqc-setup doctor --fips` was requested on a host without an active OS/OpenSSL FIPS 140-3 provider.
@@ -101,7 +102,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 ## 5xx — Parsing, Input Validation & General
 
 ### `PQC-E501` — Config not parsed (`config_not_parsed`)
-- **Cause:** `pqc_lint_config` did not find a recognisable crypto configuration section for the selected `kind`.
+- **Cause:** `pqc_lint_configuration` did not find a recognisable crypto configuration section for the selected `kind`.
 - **Fix:** Confirm the `kind` matches the config (`openssl`, `traefik`, `postgres`, `sshd`, `swanctl`, `wireguard`) and paste the complete crypto block with keys redacted.
 
 ### `PQC-E502` — Invalid parameter or schema
@@ -110,7 +111,7 @@ Every diagnostic warning or failure reported by `pqc-setup doctor`, the in-chat 
 
 ### `PQC-E599` — Unclassified error (`unknown`)
 - **Cause:** An unexpected failure occurred that did not match a specific diagnostic category.
-- **Fix:** Capture the raw error message and run `pqc-setup doctor --json` (or `pqc_health_check`) when opening an issue at https://github.com/davejroy/pqc-posture-mcp/issues.
+- **Fix:** Capture the raw error message and run `pqc-setup doctor --json` (or `pqc_check_health`) when opening an issue at https://github.com/davejroy/pqc-posture-mcp/issues.
 
 ---
 

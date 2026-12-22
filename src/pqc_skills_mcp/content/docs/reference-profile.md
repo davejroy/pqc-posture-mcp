@@ -55,5 +55,6 @@ Override these rows with `PQC_PROFILE_FILE` (see the README).
 | CPSK | classical key exchange mixed with a 256-bit pre-shared key (WireGuard PSK): quantum-resistant only if the PSK never crossed a classical channel |
 | C | classical only: harvest-now-decrypt-later exposed |
 | FAIL | no TLS 1.3 / unreachable / not the expected protocol |
+| UNVERIFIED | post-quantum key exchange advertised but not confirmed by a completed handshake on this probe host (local OpenSSL < 3.5, or SSH negotiation off); no verdict, scored like FAIL |
 
 Use S for machine-to-machine traffic you control. Anything below S, including H1024 for human UIs, needs a numbered exception, because hybrids are not CNSA 2.0.

@@ -1,0 +1,38 @@
+name: pqc-dogfood
+on:
+  push:
+    branches: [main]
+  pull_request:
+    types: [opened, synchronize, ready_for_review]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  cnsa2-audit:
+    name: PQC & CNSA 2.0 Dogfood Audit (SARIF + CBOM)
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      security-events: write
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Run Tyrvant PQC & CNSA 2.0 Cryptographic Auditor
+        uses: ./
+        with:
+          path: "src"
+          profile: "S"
+          # Regression gate: today's self-scan scores 60/100 (the HIGH findings are the intentional
+          # no-verify probe sockets that must read expired/self-signed certs). Fail if readiness drops.
+          fail-on: "score:60"
+          sarif-file: "pqc-dogfood.sarif"
+          cbom-file: "pqc-dogfood-cbom.json"
+          upload-sarif: "true"

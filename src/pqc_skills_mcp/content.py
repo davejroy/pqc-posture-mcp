@@ -28,7 +28,7 @@ import yaml
 PACKAGE_CONTENT = Path(__file__).parent / "content"
 MANIFEST_NAME = "MANIFEST.sha512"
 log = logging.getLogger("pqc_skills_mcp.content")
-_HEADING = re.compile(r"^(#{1,4})\s+(.+?)\s*#*\s*$")
+_HEADING = re.compile(r"^(#{1,4})[ \t]+([^\n]+)$")  # NOSONAR - single-line markdown heading match
 _FENCE = re.compile(r"^\s*(```|~~~)")
 _TOKEN = re.compile(r"[a-z0-9][a-z0-9_.\-]*[a-z0-9]|[a-z0-9]")
 _CHECK_ID = re.compile(r"^(?:[A-K]\d{1,2}|PQS?-\d{2}|E-\d{2})$")
@@ -167,7 +167,13 @@ _ID_REF = re.compile(r"\b(?:[A-K]\d{1,2}|PQS?-\d{2}|E-\d{2})\b")
 
 
 class Bm25:
-    """Graph-Aware Hybrid Retriever: BM25 + 2-Step Personalized PageRank + Reciprocal Rank Fusion."""
+    """Hybrid retriever: BM25 + one-hop entity-graph score spreading + weighted rank fusion.
+
+    The graph step is a single, undamped section -> entity -> section propagation seeded by the top
+    BM25 hits (a PageRank-inspired heuristic, not an iterated Personalized PageRank). Final scores are
+    a weighted Reciprocal Rank Fusion (BM25 weight 1.0, graph weight 0.45, k = 60) plus a small BM25
+    tie-break term, so the ordering is close to, but not exactly, pure RRF.
+    """
 
     def __init__(self, sections: list[Section], k1: float = 1.5, b: float = 0.75) -> None:
         self.sections = sections
@@ -222,7 +228,8 @@ class Bm25:
             return []
 
         bm25_ranked = sorted(bm25_scores.items(), key=lambda x: -x[1])
-        # 2-step Personalized PageRank over bipartite Section <-> Entity (Standards/Checks/Tools) graph
+        # One-hop spread over the bipartite Section <-> Entity (Standards/Checks/Tools) graph:
+        # top-10 BM25 mass -> shared entities -> neighbouring sections (single undamped step)
         seed_mass = sum(sc for _, sc in bm25_ranked[:10]) or 1.0
         ppr: dict[int, float] = {}
         ent_mass: dict[str, float] = {}
@@ -242,7 +249,7 @@ class Bm25:
                         continue
                     ppr[idx] = ppr.get(idx, 0.0) + share
 
-        # Reciprocal Rank Fusion (RRF, k=60) combining lexical BM25 rank + graph PPR rank
+        # Weighted Reciprocal Rank Fusion (k=60): BM25 rank (weight 1.0) + graph-spread rank (weight 0.45)
         k_rrf = 60.0
         bm25_rank = {idx: r for r, (idx, _) in enumerate(bm25_ranked, 1)}
         ppr_ranked = sorted(ppr.items(), key=lambda x: -x[1])
@@ -254,7 +261,7 @@ class Bm25:
             r_b = bm25_rank.get(idx)
             r_p = ppr_rank.get(idx)
             rrf = (1.0 / (k_rrf + r_b) if r_b else 0.0) + (0.45 / (k_rrf + r_p) if r_p else 0.0)
-            # Scale to familiar BM25-like positive score while preserving exact RRF ordering
+            # Scaled RRF plus a 0.15 * BM25 tie-break term (ordering can differ slightly from pure RRF)
             fused.append((rrf * 100.0 + bm25_scores.get(idx, 0.0) * 0.15, self.sections[idx]))
         fused.sort(key=lambda x: -x[0])
         return fused[:limit]

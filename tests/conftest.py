@@ -30,6 +30,19 @@ for _proxy_var in ("http_proxy", "https_proxy", "HTTP_PROXY", "HTTPS_PROXY", "al
     os.environ.pop(_proxy_var, None)
 os.environ["NO_PROXY"] = "127.0.0.1,localhost,::1"
 os.environ["no_proxy"] = "127.0.0.1,localhost,::1"
+# Fake servers listen on ephemeral ports: lift the default probe port allowlist for the suite.
+# Tests of the allowlist itself set PQC_ALLOWED_PORTS explicitly (monkeypatch).
+os.environ.setdefault("PQC_ALLOWED_PORTS", "*")
+
+
+@pytest.fixture(autouse=True)
+def _reset_probe_budget():
+    """Each test starts with a fresh per-process probe budget."""
+    from pqc_posture_mcp.scope import PROBE_BUDGET
+    from pqc_posture_mcp.tls_handshake import clear_capability_cache
+    PROBE_BUDGET.reset()
+    clear_capability_cache()
+    yield
 
 
 def free_port() -> int:
@@ -83,6 +96,14 @@ def _openssl35_cli() -> str | None:
     if len(nums) >= 2 and (nums[0] > 3 or (nums[0] == 3 and nums[1] >= 5)):
         return openssl
     return None
+
+
+@pytest.fixture(autouse=True)
+def _isolated_data_dir(tmp_path_factory, monkeypatch):
+    """Keep every test off the real CBOM store (~/.local/share/pqc-posture-mcp or $PQC_DATA_DIR).
+    Tools such as pqc_score_readiness merge stored scans by default, so a maintainer's own data would
+    change results (a score of 80 instead of 100). Tests that need a store set PQC_DATA_DIR themselves."""
+    monkeypatch.setenv("PQC_DATA_DIR", str(tmp_path_factory.mktemp("pqc-data", numbered=True) / "store"))
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -139,22 +160,41 @@ def tls_servers(test_cert):
     }
     procs, ports = [], {}
     cert, key = test_cert
-    for label, groups in specs.items():
-        port = free_port()
+
+    def launch(port: int, groups: str) -> subprocess.Popen:
         if py:
-            p = subprocess.Popen([py, str(HERE / "tls_test_server.py"), str(port), groups, cert, key],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-        else:
-            p = subprocess.Popen(
-                [openssl, "s_server", "-accept", f"127.0.0.1:{port}", "-cert", cert, "-key", key,
-                 "-tls1_3", "-groups", groups, "-quiet"],
-                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
-            )
-        procs.append(p)
-        ports[label] = port
+            return subprocess.Popen([py, str(HERE / "tls_test_server.py"), str(port), groups, cert, key],
+                                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return subprocess.Popen(
+            [openssl, "s_server", "-accept", f"127.0.0.1:{port}", "-cert", cert, "-key", key,
+             "-tls1_3", "-groups", groups, "-quiet"],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL,
+        )
+
     try:
-        for port in ports.values():
-            assert _wait_port(port), "test TLS server did not start"
+        # Start servers one at a time and wait for each to bind before picking
+        # the next port. free_port() releases its socket, so picking every port
+        # up front can hand two servers the same port; the loser exits, and its
+        # label then probes the winner (seen in CI: H1024 graded as S).
+        for label, groups in specs.items():
+            for _attempt in range(5):
+                port = free_port()
+                p = launch(port, groups)
+                procs.append(p)
+                if _wait_port(port):
+                    # A connect can reach another process that took the port first, before
+                    # this server hits its bind error. Give a loser time to exit.
+                    time.sleep(0.2)
+                    if p.poll() is None:
+                        ports[label] = port
+                        break
+                p.terminate()
+                try:
+                    p.wait(timeout=5)
+                except subprocess.TimeoutExpired:
+                    p.kill()
+            else:
+                pytest.fail(f"test TLS server {label} did not start")
         yield ports
     finally:
         for p in procs:
@@ -233,6 +273,21 @@ def fake_ssh():
     yield start
     for s in servers:
         s.close()
+
+
+@pytest.fixture
+def ssh_negotiated(monkeypatch):
+    """Stand in for PQC_SSH_NEGOTIATE=1 with a capable ssh client: the strongest advertised PQ KEX
+    completes. Fake KEXINIT servers cannot finish a real key exchange, and an unverified PQ
+    advertisement is not graded (grade FAIL), so grade-path tests opt in to negotiation here."""
+    from pqc_posture_mcp import ssh_probe
+
+    def fake(host, port, kex, deadline):
+        pq = ssh_probe.advertised_pq_kex(kex)
+        return (pq[0], "negotiated") if pq else (None, "advertised_unverified")
+
+    monkeypatch.setattr(ssh_probe, "_try_negotiate", fake)
+    return fake
 
 
 @pytest.fixture

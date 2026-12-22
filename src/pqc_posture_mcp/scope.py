@@ -26,10 +26,29 @@ address, so the probe speaks IPv4. On an IPv6-only path that IPv4 destination
 may be unreachable even when the original literal would have worked; identity
 collapse is still required so those spellings cannot dodge high-water.
 
-Link-local (including cloud metadata 169.254.169.254), Alibaba (100.100.100.200)
-and AWS IPv6 (fd00:ec2::254) metadata, multicast, unspecified and broadcast
-addresses are always refused — after expanding IPv4-mapped, NAT64, 6to4, Teredo,
-ISATAP, and decimal/octal/hex IPv4 forms.
+Link-local (including cloud metadata 169.254.169.254), Alibaba (100.100.100.200),
+Azure WireServer (168.63.129.16), AWS IPv6 (fd00:ec2::254) and GCP IPv6
+(fd20:ce::254) metadata, multicast, unspecified and broadcast addresses are
+always refused — after expanding IPv4-mapped, NAT64, 6to4, Teredo, ISATAP, and
+decimal/octal/hex IPv4 forms. Metadata hostnames (metadata.google.internal,
+metadata, instance-data, …) are refused even when listed. A literal that
+collapses to IPv4 (mapped, compatible, SIIT, NAT64) must have that IPv4 inside
+the allowlist too, so allowlisting `64:ff9b::/96` cannot reach public IPv4.
+
+Ports: by default only common crypto-service ports are probed
+(DEFAULT_ALLOWED_PORTS: SSH, HTTPS/alt-HTTPS, IKE/NAT-T, PostgreSQL, LDAPS,
+IMAPS/POP3S, SMTPS/submission, DNS-over-TLS, Kubernetes API, hypervisor web UI).
+Set PQC_ALLOWED_PORTS to a comma list of ports/ranges (`443,8000-8100`) to
+replace it, or `*` to allow every port 1-65535 (the pre-2.1.0 behaviour).
+
+Budget: one server process probes at most PQC_PROBE_MAX_TARGETS distinct
+host:port endpoints (default 256) and PQC_PROBE_MAX_CALLS probe calls (default
+2000). `0` disables a limit. This bounds how much of a network an injected
+agent can map through the tool.
+
+Connect errors are reported as one generic "unreachable" category so a
+refused port and a filtered port look the same to the caller (no port-scan
+oracle). Set PQC_DEBUG_PROBE_ERRORS=1 to see the underlying reason.
 """
 
 from __future__ import annotations
@@ -38,21 +57,34 @@ import ipaddress
 import os
 import re
 import socket
+import threading
 import unicodedata
 from dataclasses import dataclass
 from urllib.parse import urlparse
 
 DEFAULT_ALLOWED = (
-    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",
+    "10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10",  # NOSONAR - RFC 1918/6598 SSRF scope defaults
     "127.0.0.0/8", "::1/128", "fc00::/7",
 )
 DEFAULT_HOSTNAMES = frozenset({"localhost"})
 ALWAYS_DENIED = (
-    "0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",
+    "0.0.0.0/8", "169.254.0.0/16", "224.0.0.0/4", "240.0.0.0/4",  # NOSONAR - SSRF/link-local/multicast denylist
     "255.255.255.255/32", "::/128", "fe80::/10", "ff00::/8",
-    "100.100.100.200/32",
-    "fd00:ec2::254/128",
+    "100.100.100.200/32",  # NOSONAR - Alibaba cloud metadata SSRF denylist
+    "168.63.129.16/32",  # NOSONAR - Azure WireServer / metadata SSRF denylist
+    "fd00:ec2::254/128",  # AWS IMDS IPv6
+    "fd20:ce::254/128",  # GCP metadata IPv6
 )
+# Cloud metadata names: refused even when an operator lists them in PQC_ALLOWED_TARGETS.
+DENIED_HOSTNAMES = frozenset({
+    "metadata", "metadata.google.internal", "metadata.goog", "metadata.internal",
+    "instance-data", "instance-data.ec2.internal", "metadata.azure.com",
+    "metadata.tencentyun.com", "metadata.oraclecloud.com",
+})
+# Crypto-relevant service ports probed by default (see module docstring).
+DEFAULT_ALLOWED_PORTS = (22, 443, 465, 500, 587, 636, 853, 993, 995, 4500, 5432, 6443, 8006, 8443)
+DEFAULT_MAX_PROBE_TARGETS = 256
+DEFAULT_MAX_PROBE_CALLS = 2000
 MAX_TARGETS = 32
 _HOSTNAME = re.compile(
     r"^(?=.{1,253}$)([A-Za-z0-9_](?:[A-Za-z0-9_-]{0,61}[A-Za-z0-9])?)"
@@ -203,7 +235,7 @@ def embedded_ipv4(ip: ipaddress.IPv6Address) -> list[ipaddress.IPv4Address]:
         v4 = ipaddress.IPv4Address((hi << 16) | lo)
         if int(v4) not in (0, 1):
             found.append(v4)
-    if b[8:12] == b"\x00\x00\x5e\xfe":  # ISATAP
+    if b[9:12] == b"\x00\x5e\xfe" and b[8] in (0x00, 0x02, 0x01, 0x03):  # ISATAP (u/g bits)
         found.append(ipaddress.IPv4Address(b[12:]))
     if b[:4] == b"\x20\x01\x00\x00":  # Teredo: client IPv4 is last 32 bits inverted
         found.append(ipaddress.IPv4Address(bytes(x ^ 0xFF for x in b[12:16])))
@@ -232,7 +264,7 @@ def is_denied(ip: IP, denied: tuple[Net, ...]) -> bool:
             return True
         # IPv4 identity vs IPv4-mapped deny of the same address
         if isinstance(ident, ipaddress.IPv4Address):
-            mapped = ipaddress.IPv6Address(int(ipaddress.IPv6Address("::ffff:0:0")) + int(ident))
+            mapped = ipaddress.IPv6Address(int(ipaddress.IPv6Address("::ffff:0:0")) + int(ident))  # NOSONAR - RFC 4291 IPv4-mapped prefix
             if any(mapped.version == n.version and mapped in n for n in denied):
                 return True
     return False
@@ -257,7 +289,13 @@ def resolve_target(host: str, scope: Scope | None = None) -> tuple[str, list[str
             raise ScopeError(f"'{host}' resolves to {literal}, which is never probed (link-local/multicast/reserved)")
         pres = canonical_address(str(literal))
         collapsed = parse_ip_literal(pres) or literal
-        if not _in_allowlist(literal, scope.networks) and not _in_allowlist(collapsed, scope.networks):
+        # A literal that collapses to IPv4 is connected over IPv4: that IPv4 must be allowlisted
+        # itself (allowlisting 64:ff9b::/96 or ::ffff:0:0/96 must not open public IPv4).
+        if collapsed != literal:
+            allowed = _in_allowlist(collapsed, scope.networks)
+        else:
+            allowed = _in_allowlist(literal, scope.networks)
+        if not allowed:
             raise ScopeError(
                 f"'{host}' resolves to {literal}, outside the probe allowlist. Only systems you own may be probed: "
                 "add the CIDR or exact hostname to PQC_ALLOWED_TARGETS on the server")
@@ -267,6 +305,8 @@ def resolve_target(host: str, scope: Scope | None = None) -> tuple[str, list[str
     if not _HOSTNAME.match(host):
         raise ScopeError(f"'{host}' is not a valid hostname")
     name = host.lower().rstrip(".")
+    if name in DENIED_HOSTNAMES or name.startswith("metadata."):
+        raise ScopeError(f"'{host}' is a cloud metadata name, which is never probed")
     if name not in scope.hostnames:
         raise ScopeError(
             f"'{host}' is not on the probe hostname allowlist. Add the exact hostname to "
@@ -924,3 +964,129 @@ def check_batch(targets: list) -> None:
         raise ScopeError("targets must be a list")
     if len(targets) > MAX_TARGETS:
         raise ScopeError(f"at most {MAX_TARGETS} targets per call (got {len(targets)})")
+
+
+# --------------------------------------------------------------------------- port allowlist
+def _parse_port_spec(raw: str) -> frozenset[int] | None:
+    """`*` -> None (all ports). Otherwise a comma list of ports and lo-hi ranges."""
+    text = raw.strip()
+    if text == "*":
+        return None
+    ports: set[int] = set()
+    for item in (x.strip() for x in text.split(",")):
+        if not item:
+            continue
+        lo_s, _, hi_s = item.partition("-")
+        try:
+            lo = int(lo_s)
+            hi = int(hi_s) if hi_s else lo
+        except ValueError:
+            raise ScopeError(f"PQC_ALLOWED_PORTS entry '{item[:20]}' is not a port or range") from None
+        if not (1 <= lo <= hi <= 65535):
+            raise ScopeError(f"PQC_ALLOWED_PORTS entry '{item[:20]}' is out of range 1-65535")
+        ports.update(range(lo, hi + 1))
+    if not ports:
+        raise ScopeError("PQC_ALLOWED_PORTS is empty; use '*' to allow every port")
+    return frozenset(ports)
+
+
+def allowed_ports() -> frozenset[int] | None:
+    """Ports the probes may connect to. None means every port (PQC_ALLOWED_PORTS='*')."""
+    raw = os.environ.get("PQC_ALLOWED_PORTS", "")
+    if not raw.strip():
+        return frozenset(DEFAULT_ALLOWED_PORTS)
+    return _parse_port_spec(raw)
+
+
+def check_probe_port(port: int) -> int:
+    """Range check plus the operator's port allowlist."""
+    validate_port(port)
+    ports = allowed_ports()
+    if ports is not None and port not in ports:
+        raise ScopeError(
+            f"port {port} is outside the probe port allowlist. Probes default to common crypto service "
+            "ports; the operator can extend PQC_ALLOWED_PORTS on the server (or set it to '*')")
+    return port
+
+
+# --------------------------------------------------------------------------- probe budget
+def _env_limit(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        val = int(raw)
+    except ValueError:
+        raise ScopeError(f"{name} must be an integer (0 disables the limit)") from None
+    return max(0, val)
+
+
+class ProbeBudget:
+    """Per-process cap on distinct probed endpoints and on probe calls (thread-safe)."""
+
+    def __init__(self) -> None:
+        self._lock = threading.Lock()
+        self._targets: set[str] = set()
+        self._calls = 0
+
+    def reset(self) -> None:
+        with self._lock:
+            self._targets.clear()
+            self._calls = 0
+
+    def consume(self, address: str, port: int) -> None:
+        max_targets = _env_limit("PQC_PROBE_MAX_TARGETS", DEFAULT_MAX_PROBE_TARGETS)
+        max_calls = _env_limit("PQC_PROBE_MAX_CALLS", DEFAULT_MAX_PROBE_CALLS)
+        key = f"{address}|{port}"
+        with self._lock:
+            if max_calls and self._calls >= max_calls:
+                raise ScopeError(
+                    f"probe call budget used up ({max_calls} per server process); "
+                    "the operator can raise PQC_PROBE_MAX_CALLS or restart the server")
+            if max_targets and key not in self._targets and len(self._targets) >= max_targets:
+                raise ScopeError(
+                    f"probe target budget used up ({max_targets} distinct endpoints per server process); "
+                    "the operator can raise PQC_PROBE_MAX_TARGETS or restart the server")
+            self._calls += 1
+            self._targets.add(key)
+
+    def usage(self) -> dict:
+        with self._lock:
+            return {"calls": self._calls, "targets": len(self._targets),
+                    "max_calls": _env_limit("PQC_PROBE_MAX_CALLS", DEFAULT_MAX_PROBE_CALLS),
+                    "max_targets": _env_limit("PQC_PROBE_MAX_TARGETS", DEFAULT_MAX_PROBE_TARGETS)}
+
+
+PROBE_BUDGET = ProbeBudget()
+
+
+def authorize_probe(host: str, port: int, scope: Scope | None = None) -> tuple[str, list[str]]:
+    """Every live probe goes through here: port allowlist, host allowlist, then the budget."""
+    check_probe_port(port)
+    addr, addrs = resolve_target(host, scope)
+    PROBE_BUDGET.consume(addr, port)
+    return addr, addrs
+
+
+# --------------------------------------------------------------------------- error collapsing
+_CONNECT_ERR = re.compile(
+    r"(?i)(cannot connect|connection refused|timed? ?out|timeout|unreachable|no route|"
+    r"connection reset|reset by peer|network is down|host is down|no ike answer|"
+    r"connect failed|aborted remaining groups)")
+UNREACHABLE = "unreachable: no usable answer from the target (connection failed, timed out or filtered)"
+
+
+def debug_probe_errors() -> bool:
+    return os.environ.get("PQC_DEBUG_PROBE_ERRORS") == "1"
+
+
+def generic_probe_error(message: str) -> str:
+    """Collapse refused/timeout/reset/no-route into one category unless PQC_DEBUG_PROBE_ERRORS=1.
+
+    Distinguishing "refused" from "filtered" turns the probe into a port-scan oracle.
+    Non-network errors (scope, protocol mismatch) pass through unchanged.
+    """
+    text = str(message or "")
+    if debug_probe_errors() or not _CONNECT_ERR.search(text):
+        return text
+    return UNREACHABLE

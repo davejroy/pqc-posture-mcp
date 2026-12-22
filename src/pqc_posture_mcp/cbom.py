@@ -36,6 +36,9 @@ ALGORITHMS: dict[str, dict] = {
     "ML-DSA-65": {"primitive": "signature", "parameterSetIdentifier": "65", "oid": "2.16.840.1.101.3.4.3.18", "nist": 3, "classical": 192, "functions": ["keygen", "sign", "verify"]},
     "ML-DSA-44": {"primitive": "signature", "parameterSetIdentifier": "44", "oid": "2.16.840.1.101.3.4.3.17", "nist": 2, "classical": 128, "functions": ["keygen", "sign", "verify"]},
     "LMS": {"primitive": "signature", "oid": "1.2.840.113549.1.9.16.3.17", "functions": ["sign", "verify"]},
+    "XMSS": {"primitive": "signature", "oid": "1.3.6.1.5.5.7.6.34", "functions": ["sign", "verify"]},
+    "SLH-DSA-SHA2-128s": {"primitive": "signature", "parameterSetIdentifier": "128s", "oid": "2.16.840.1.101.3.4.3.20", "nist": 1, "classical": 128, "functions": ["keygen", "sign", "verify"]},
+    "SLH-DSA-SHA2-256f": {"primitive": "signature", "parameterSetIdentifier": "256f", "oid": "2.16.840.1.101.3.4.3.25", "nist": 5, "classical": 256, "functions": ["keygen", "sign", "verify"]},
     "SecP384r1MLKEM1024": {"primitive": "combiner", "nist": 5, "classical": 192, "functions": ["keygen", "encapsulate", "decapsulate"]},
     "X25519MLKEM768": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["keygen", "encapsulate", "decapsulate"]},
     "SecP256r1MLKEM768": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["keygen", "encapsulate", "decapsulate"]},
@@ -44,21 +47,41 @@ ALGORITHMS: dict[str, dict] = {
     "mlkem768x25519-sha256": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["encapsulate", "decapsulate"]},
     "mlkem768nistp256-sha256": {"primitive": "combiner", "nist": 3, "classical": 128, "functions": ["encapsulate", "decapsulate"]},
     "sntrup761x25519-sha512": {"primitive": "combiner", "classical": 128, "functions": ["encapsulate", "decapsulate"]},
-    "X25519": {"primitive": "key-agree", "curve": "Curve25519", "oid": "1.3.101.110", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},
+    "X25519": {"primitive": "key-agree", "curve": "Curve25519", "oid": "1.3.101.110", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},  # NOSONAR - X.509 OID, not IP
+    "X448": {"primitive": "key-agree", "curve": "Curve448", "oid": "1.3.101.111", "nist": 0, "classical": 224, "functions": ["keygen", "keyderive"]},  # NOSONAR - X.509 OID, not IP
+    "ECDH-P521": {"primitive": "key-agree", "curve": "secp521r1", "oid": "1.3.132.0.35", "nist": 0, "classical": 256, "functions": ["keygen", "keyderive"]},
     "ECDH-P384": {"primitive": "key-agree", "curve": "secp384r1", "oid": "1.3.132.0.34", "nist": 0, "classical": 192, "functions": ["keygen", "keyderive"]},
     "ECDH-P256": {"primitive": "key-agree", "curve": "secp256r1", "oid": "1.2.840.10045.3.1.7", "nist": 0, "classical": 128, "functions": ["keygen", "keyderive"]},
+    "ECDSA-P521-SHA512": {"primitive": "signature", "curve": "secp521r1", "oid": "1.2.840.10045.4.3.4", "nist": 0, "classical": 256, "functions": ["sign", "verify"]},
     "ECDSA-P384-SHA384": {"primitive": "signature", "curve": "secp384r1", "oid": "1.2.840.10045.4.3.3", "nist": 0, "classical": 192, "functions": ["sign", "verify"]},
-    "Ed25519": {"primitive": "signature", "curve": "Edwards25519", "oid": "1.3.101.112", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},
+    "ECDSA-P256-SHA256": {"primitive": "signature", "curve": "secp256r1", "oid": "1.2.840.10045.4.3.2", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},
+    "Ed25519": {"primitive": "signature", "curve": "Edwards25519", "oid": "1.3.101.112", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},  # NOSONAR - X.509 OID, not IP
+    "Ed448": {"primitive": "signature", "curve": "Edwards448", "oid": "1.3.101.113", "nist": 0, "classical": 224, "functions": ["sign", "verify"]},  # NOSONAR - X.509 OID, not IP
+    "DSA": {"primitive": "signature", "oid": "1.2.840.10040.4.1", "nist": 0, "classical": 0, "functions": ["sign", "verify"]},
+    "RSA-1024": {"primitive": "signature", "parameterSetIdentifier": "1024", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 80, "functions": ["sign", "verify"]},
+    "RSA-2048": {"primitive": "signature", "parameterSetIdentifier": "2048", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 112, "functions": ["sign", "verify"]},
     "RSA-3072": {"primitive": "signature", "parameterSetIdentifier": "3072", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 128, "functions": ["sign", "verify"]},
+    "RSA-4096": {"primitive": "signature", "parameterSetIdentifier": "4096", "oid": "1.2.840.113549.1.1.1", "nist": 0, "classical": 152, "functions": ["sign", "verify"]},
     "AES-256-GCM": {"primitive": "ae", "parameterSetIdentifier": "256", "mode": "gcm", "oid": "2.16.840.1.101.3.4.1.46", "nist": 5, "classical": 256, "functions": ["encrypt", "decrypt"]},
     "AES-128-GCM": {"primitive": "ae", "parameterSetIdentifier": "128", "mode": "gcm", "oid": "2.16.840.1.101.3.4.1.6", "nist": 1, "classical": 128, "functions": ["encrypt", "decrypt"]},
+    "AES-256-CBC": {"primitive": "block-cipher", "parameterSetIdentifier": "256", "mode": "cbc", "oid": "2.16.840.1.101.3.4.1.42", "nist": 5, "classical": 256, "functions": ["encrypt", "decrypt"]},
+    "AES-128-CBC": {"primitive": "block-cipher", "parameterSetIdentifier": "128", "mode": "cbc", "oid": "2.16.840.1.101.3.4.1.2", "nist": 1, "classical": 128, "functions": ["encrypt", "decrypt"]},
+    "AES-256-ECB": {"primitive": "block-cipher", "parameterSetIdentifier": "256", "mode": "ecb", "oid": "2.16.840.1.101.3.4.1.41", "nist": 0, "classical": 0, "functions": ["encrypt", "decrypt"]},
+    "AES-128-ECB": {"primitive": "block-cipher", "parameterSetIdentifier": "128", "mode": "ecb", "oid": "2.16.840.1.101.3.4.1.1", "nist": 0, "classical": 0, "functions": ["encrypt", "decrypt"]},
     "AES-256-XTS": {"primitive": "block-cipher", "parameterSetIdentifier": "256", "mode": "other", "nist": 5, "classical": 256, "functions": ["encrypt", "decrypt"]},
     "ChaCha20-Poly1305": {"primitive": "ae", "oid": "1.2.840.113549.1.9.16.3.18", "classical": 256, "functions": ["encrypt", "decrypt"]},
+    "3DES": {"primitive": "block-cipher", "mode": "cbc", "oid": "1.2.840.113549.3.7", "nist": 0, "classical": 112, "functions": ["encrypt", "decrypt"]},
+    "DES": {"primitive": "block-cipher", "mode": "cbc", "oid": "1.3.14.3.2.7", "nist": 0, "classical": 56, "functions": ["encrypt", "decrypt"]},
+    "RC4": {"primitive": "stream-cipher", "oid": "1.2.840.113549.3.4", "nist": 0, "classical": 0, "functions": ["encrypt", "decrypt"]},
+    "Blowfish": {"primitive": "block-cipher", "nist": 0, "classical": 64, "functions": ["encrypt", "decrypt"]},
     "SHA-512": {"primitive": "hash", "oid": "2.16.840.1.101.3.4.2.3", "nist": 4, "classical": 256, "functions": ["digest"]},
     "SHA-384": {"primitive": "hash", "oid": "2.16.840.1.101.3.4.2.2", "nist": 4, "classical": 192, "functions": ["digest"]},
     "SHA-256": {"primitive": "hash", "oid": "2.16.840.1.101.3.4.2.1", "nist": 2, "classical": 128, "functions": ["digest"]},
+    "SHA-1": {"primitive": "hash", "oid": "1.3.14.3.2.26", "nist": 0, "classical": 0, "functions": ["digest"]},
+    "MD5": {"primitive": "hash", "oid": "1.2.840.113549.2.5", "nist": 0, "classical": 0, "functions": ["digest"]},
     "HMAC-SHA-512": {"primitive": "mac", "oid": "1.2.840.113549.2.11", "classical": 256, "functions": ["tag"]},
     "HMAC-SHA-384": {"primitive": "mac", "oid": "1.2.840.113549.2.10", "classical": 192, "functions": ["tag"]},
+    "HMAC-SHA-256": {"primitive": "mac", "oid": "1.2.840.113549.2.9", "classical": 128, "functions": ["tag"]},
     "BLAKE2s": {"primitive": "hash", "classical": 128, "functions": ["digest"]},
 }
 
@@ -81,6 +104,11 @@ ALIASES: dict[str, list[str]] = {
     "ecp384": ["ECDH-P384"], "ke1_mlkem1024": ["ML-KEM-1024"], "mlkem1024_ke": ["ML-KEM-1024"],
     "wireguard-noise": ["X25519", "ChaCha20-Poly1305", "BLAKE2s"],
     "ecdsa-p384": ["ECDSA-P384-SHA384"], "es384": ["ECDSA-P384-SHA384"],
+    "ecdsa-p256": ["ECDSA-P256-SHA256"], "es256": ["ECDSA-P256-SHA256"],
+    "ecdsa-p521": ["ECDSA-P521-SHA512"], "es512": ["ECDSA-P521-SHA512"],
+    "secp521r1": ["ECDH-P521"], "p-521": ["ECDH-P521"],
+    "sha1": ["SHA-1"], "md5": ["MD5"], "tripledes": ["3DES"], "desede": ["3DES"],
+    "arcfour": ["RC4"], "hs256": ["HMAC-SHA-256"], "hs384": ["HMAC-SHA-384"], "hs512": ["HMAC-SHA-512"],
 }
 _CANON = {k.lower(): k for k in ALGORITHMS}
 
@@ -240,41 +268,86 @@ ASSUMPTION_FAMILY: dict[str, str] = {
     "ML-KEM-1024": "module-lwe", "ML-KEM-768": "module-lwe", "ML-KEM-512": "module-lwe",
     "mlkem1024-sha384": "module-lwe",
     "ML-DSA-87": "module-lwe-sis", "ML-DSA-65": "module-lwe-sis", "ML-DSA-44": "module-lwe-sis",
-    "LMS": "hash-based",
+    "LMS": "hash-based", "XMSS": "hash-based",
+    "SLH-DSA-SHA2-128s": "hash-based", "SLH-DSA-SHA2-256f": "hash-based",
     "sntrup761x25519-sha512": "ntru-prime",
-    "X25519": "ecdlp", "ECDH-P384": "ecdlp", "ECDH-P256": "ecdlp",
-    "ECDSA-P384-SHA384": "ecdlp", "Ed25519": "ecdlp",
-    "RSA-3072": "integer-factoring",
-    "AES-256-GCM": "symmetric-block", "AES-128-GCM": "symmetric-block", "AES-256-XTS": "symmetric-block",
-    "ChaCha20-Poly1305": "symmetric-stream",
+    "X25519": "ecdlp", "X448": "ecdlp", "ECDH-P521": "ecdlp", "ECDH-P384": "ecdlp", "ECDH-P256": "ecdlp",
+    "ECDSA-P521-SHA512": "ecdlp", "ECDSA-P384-SHA384": "ecdlp", "ECDSA-P256-SHA256": "ecdlp",
+    "Ed25519": "ecdlp", "Ed448": "ecdlp",
+    "DSA": "dlp",
+    "RSA-1024": "integer-factoring", "RSA-2048": "integer-factoring",
+    "RSA-3072": "integer-factoring", "RSA-4096": "integer-factoring",
+    "AES-256-GCM": "symmetric-block", "AES-128-GCM": "symmetric-block",
+    "AES-256-CBC": "symmetric-block", "AES-128-CBC": "symmetric-block",
+    "AES-256-ECB": "symmetric-block", "AES-128-ECB": "symmetric-block",
+    "AES-256-XTS": "symmetric-block", "3DES": "symmetric-block", "DES": "symmetric-block", "Blowfish": "symmetric-block",
+    "ChaCha20-Poly1305": "symmetric-stream", "RC4": "symmetric-stream",
     "SHA-512": "hash-function", "SHA-384": "hash-function", "SHA-256": "hash-function",
-    "HMAC-SHA-512": "hash-function", "HMAC-SHA-384": "hash-function", "BLAKE2s": "hash-function",
+    "SHA-1": "hash-function", "MD5": "hash-function",
+    "HMAC-SHA-512": "hash-function", "HMAC-SHA-384": "hash-function", "HMAC-SHA-256": "hash-function",
+    "BLAKE2s": "hash-function",
 }
+
+
+# Name-pattern classifier used by assumption_diversity so lowercase, parameter-set and hybrid names
+# (ml-kem-768, HQC-256, SLH-DSA-SHAKE-256s, sntrup761x25519-sha512, X25519MLKEM768) all resolve.
+# Each pattern adds its family once per algorithm name; hybrids therefore count every constituent.
+_FAMILY_PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
+    (re.compile(r"ml-?kem|kyber"), "module-lwe"),
+    (re.compile(r"ml-?dsa|dilithium"), "module-lwe-sis"),
+    (re.compile(r"slh-?dsa|sphincs|xmss|(?<![a-z])(?:lms|hss)(?![a-z])"), "hash-based"),
+    (re.compile(r"hqc|mceliece|(?<![a-z])bike(?![a-z])"), "code-based"),
+    (re.compile(r"sntrup|ntru-?prime|ntrulpr"), "ntru-prime"),
+    (re.compile(r"falcon|fn-?dsa"), "ntru-lattice"),
+    (re.compile(r"frodo"), "plain-lwe"),
+    (re.compile(r"x25519|x448|ed25519|ed448|ecdh|ecdsa|secp\d|nistp\d|prime256|(?<![a-z])p-?(?:256|384|521)(?![0-9])|brainpool"),
+     "ecdlp"),
+    (re.compile(r"(?<![a-z])rsa"), "integer-factoring"),
+)
+PQ_FAMILIES = frozenset({"module-lwe", "module-lwe-sis", "hash-based", "code-based", "ntru-prime", "ntru-lattice", "plain-lwe"})
+# Single-family PQ concentration threshold for the monoculture warning (HHI over PQ families).
+HHI_MONOCULTURE_THRESHOLD = 0.85
+
+
+def algorithm_families(name: str) -> set[str]:
+    """Hard-problem families an algorithm (or hybrid combiner) name relies on."""
+    low = str(name or "").strip().lower()
+    fams = {fam for pat, fam in _FAMILY_PATTERNS if pat.search(low)}
+    if not fams:
+        exact = ASSUMPTION_FAMILY.get(name) or next(
+            (v for k, v in ASSUMPTION_FAMILY.items() if k.lower() == low), None)
+        if exact:
+            fams.add(exact)
+    return fams
 
 
 def assumption_diversity(assets: list[dict]) -> dict:
     """Compute cryptographic hard-problem assumption diversity across CBOM assets.
 
-    Decomposes hybrid combiners into their constituent primitives and computes:
-    - Shannon entropy H = -sum(p_i * ln(p_i)) over asymmetric/PQ families
+    Decomposes hybrid combiners into their constituent families (case-insensitive name patterns)
+    and computes over asymmetric/PQ families:
+    - Shannon entropy H = -sum(p_i * ln(p_i))
     - Effective number of independent assumptions N_eff = exp(H)
     - Herfindahl-Hirschman Concentration Index HHI = sum(p_i^2) in [0, 1]
-    High HHI (>0.80) warns of single-assumption concentration (e.g., 100% lattice with
-    no hash-based, code-based/HQC, or PSK/classical hedge).
+    HHI >= 0.85 over the PQ families warns of single-assumption concentration (e.g., 100% lattice
+    with no hash-based, code-based/HQC, or PSK hedge). Unclassified algorithm names are listed.
     """
     counts: Counter[str] = Counter()
     pq_counts: Counter[str] = Counter()
-    pq_families = {"module-lwe", "module-lwe-sis", "hash-based", "code-based", "ntru-prime"}
-    asym_families = pq_families | {"ecdlp", "integer-factoring"}
+    asym_families = PQ_FAMILIES | {"ecdlp", "integer-factoring"}
+    unclassified: set[str] = set()
 
     for a in assets:
         for alg in a.get("algorithms") or []:
-            parts = COMBINER_CONSTITUENTS.get(alg, (alg,))
-            for p in parts:
-                fam = ASSUMPTION_FAMILY.get(p)
+            fams = algorithm_families(str(alg))
+            if not fams and str(alg).strip() and not any(
+                str(alg).lower().startswith(p) for p in ("aes", "sha", "hmac", "chacha", "blake", "3des", "des", "rc4",
+                                                         "md5", "blowfish", "dsa", "hkdf", "poly1305")):
+                unclassified.add(str(alg)[:80])
+            for fam in fams:
                 if fam in asym_families:
                     counts[fam] += 1
-                if fam in pq_families:
+                if fam in PQ_FAMILIES:
                     pq_counts[fam] += 1
 
     def _metrics(c: Counter[str]) -> dict:
@@ -297,14 +370,20 @@ def assumption_diversity(assets: list[dict]) -> dict:
     overall = _metrics(counts)
     pq_only = _metrics(pq_counts)
     warnings: list[str] = []
-    if pq_only["total"] > 0 and pq_only["hhi"] >= 0.85:
+    if pq_only["total"] > 0 and pq_only["hhi"] >= HHI_MONOCULTURE_THRESHOLD:
         warnings.append(
-            "Single PQ assumption concentration (HHI >= 0.85): all PQ assets rely on one mathematical family "
+            f"Single PQ assumption concentration (HHI >= {HHI_MONOCULTURE_THRESHOLD}): PQ assets rely mostly on one mathematical family "
             "(e.g., Module-LWE). Maintain crypto-agility for non-lattice backups (HQC FIPS 207, LMS/XMSS, RFC 8784 PPK)."
         )
     if overall["total"] > 0 and pq_only["total"] == 0:
         warnings.append("Zero post-quantum hard-problem families present in CBOM (100% classical ECDLP/RSA).")
-    return {"asymmetric": overall, "post_quantum": pq_only, "warnings": warnings}
+    return {
+        "asymmetric": overall,
+        "post_quantum": pq_only,
+        "hhi_monoculture_threshold": HHI_MONOCULTURE_THRESHOLD,
+        "unclassified_algorithms": sorted(unclassified)[:50],
+        "warnings": warnings,
+    }
 
 
 def build_bom(assets: list[dict], system_name: str = "my-environment",

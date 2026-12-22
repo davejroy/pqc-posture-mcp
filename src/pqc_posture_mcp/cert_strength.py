@@ -176,9 +176,9 @@ def fallback_note(classical: list[str] | None = None) -> str:
 # A transition v_old -> v_new is strictly non-regressing iff v_old <= v_new
 # componentwise; incomparable moves are surfaced cleanly as Pareto trade-offs.
 
-_KEM_AXIS = {"FAIL": 0, "C": 1, "CPSK": 2, "HX": 3, "P512": 3, "H768": 4, "P768": 4, "H1024": 5, "S": 5}
+_KEM_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "CPSK": 2, "HX": 3, "P512": 3, "H768": 4, "P768": 4, "H1024": 5, "S": 5}
 # Pure ML-KEM grades (S, P768, P512) carry no classical hedge.
-_HEDGE_AXIS = {"FAIL": 0, "C": 1, "S": 1, "P768": 1, "P512": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
+_HEDGE_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "S": 1, "P768": 1, "P512": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
 _SIG_AXIS = {
     "unparsed": 0, "unknown": 0, "md5-or-sha1": 0, "dsa": 1, "rsa-1024": 1,
     "rsa-2048": 2, "p-256": 2, "ed25519": 2, "rsa-3072": 3, "p-384": 3,
@@ -190,7 +190,7 @@ _SIG_AXIS = {
 @dataclass(frozen=True)
 class PostureVector:
     """Element of the 6-axis cryptographic posture product lattice."""
-    kem_level: int         # 0=FAIL .. 5=ML-KEM-1024
+    kem_level: int         # 0=FAIL/UNVERIFIED .. 5=ML-KEM-1024
     classical_hedge: int   # 0=none .. 3=Cat-5 hybrid (dual assumption diversity)
     sig_level: int         # 0=weak .. 6=Cat-5 PQ signature
     sym_level: int         # 0=unknown/weak, 1=AES-128/ChaCha, 2=AES-256-GCM
@@ -240,8 +240,11 @@ def posture_from_probe(
     lbl = (cert_label or "unparsed").lower()
     sig = _SIG_AXIS.get(lbl, 0)
     sym = 2 if aes256 is True else (1 if aes256 is False else 0)
-    # CNSA 2.0 compliance axis: SLH-DSA is explicitly NOT approved for NSS!
-    if g == "S" and lbl != "slh-dsa" and (sig in (0, 6)):
+    # CNSA 2.0 compliance axis (fail closed): strict compliance needs a pure ML-KEM-1024 grade, a
+    # positively identified ML-DSA-87 leaf (sig level 6 and NOT SLH-DSA, which CNSA 2.0 does not
+    # approve for NSS TLS), and AES-256 confirmed. Unknown/unparsed/weak certificates (sig level 0)
+    # or unconfirmed AES-256 can only reach the partial level.
+    if g == "S" and sig == 6 and lbl != "slh-dsa" and aes256 is True:
         cnsa2 = 2
     elif g in ("S", "H1024") and lbl != "slh-dsa":
         cnsa2 = 1

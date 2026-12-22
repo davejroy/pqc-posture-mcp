@@ -17,6 +17,8 @@ Mathematical design:
 from __future__ import annotations
 
 import asyncio
+import contextlib
+from contextvars import ContextVar
 import ipaddress
 import math
 import time
@@ -165,6 +167,11 @@ class AimdConcurrencyGovernor:
         return out
 
 
+SHARED_PROBE_SEMAPHORE: ContextVar[asyncio.Semaphore | None] = ContextVar(
+    "pqc_shared_probe_semaphore", default=None
+)
+
+
 async def run_scheduled_batch_async(
     targets: list[Any],
     worker: Callable[[Any], dict[str, Any]],
@@ -183,21 +190,31 @@ async def run_scheduled_batch_async(
     jobs = plan_probe_order(targets, history=history, timeout_s=timeout_s)
     gov = AimdConcurrencyGovernor(initial=min(4, per_subnet_max), minimum=1, maximum=per_subnet_max)
     sem = asyncio.Semaphore(max(1, min(max_workers, max(1, len(targets)))))
+    slot_ready = asyncio.Condition()
     results: list[dict[str, Any] | None] = [None] * len(targets)
 
+    shared_sem = SHARED_PROBE_SEMAPHORE.get()
+
     async def _run_one(job: ScheduledJob) -> None:
-        while not gov.can_admit(job.subnet):
-            await asyncio.sleep(0.01)
-        async with sem:
+        async with slot_ready:
+            await slot_ready.wait_for(lambda: gov.can_admit(job.subnet))
             gov.acquire(job.subnet)
+        async with sem:
             timed_out = False
             try:
-                res = await asyncio.to_thread(worker, targets[job.index])
-                errs = " ".join(str(e).lower() for e in (res.get("errors") or []))
-                timed_out = res.get("grade") == "FAIL" and ("timeout" in errs or "timed out" in errs)
+                async with (shared_sem if shared_sem is not None else contextlib.nullcontext()):
+                    res = await asyncio.to_thread(worker, targets[job.index])
+                explicit_timeout = res.pop("_timed_out", None) if isinstance(res, dict) else None
+                if explicit_timeout is not None:
+                    timed_out = bool(explicit_timeout)
+                else:
+                    errs = " ".join(str(e).lower() for e in (res.get("errors") or []))
+                    timed_out = res.get("grade") == "FAIL" and ("timeout" in errs or "timed out" in errs)
                 results[job.index] = res
             finally:
-                gov.release(job.subnet, timed_out=timed_out)
+                async with slot_ready:
+                    gov.release(job.subnet, timed_out=timed_out)
+                    slot_ready.notify_all()
 
     await asyncio.gather(*(_run_one(j) for j in jobs))
     elapsed_ms = int((time.monotonic() - t0) * 1000)
@@ -220,7 +237,11 @@ def run_scheduled_batch(
     per_subnet_max: int = 6,
     timeout_s: float = 4.0,
 ) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """Synchronous wrapper around ``run_scheduled_batch_async`` safe inside or outside an event loop."""
+    """Synchronous wrapper around ``run_scheduled_batch_async`` for code with no running event loop.
+
+    Async code (MCP tool handlers) must ``await run_scheduled_batch_async(...)`` instead: calling this
+    wrapper from inside a running loop would block that loop for the whole batch, so it raises.
+    """
     try:
         asyncio.get_running_loop()
     except RuntimeError:
@@ -234,19 +255,5 @@ def run_scheduled_batch(
                 timeout_s=timeout_s,
             )
         )
-    # Already inside an event loop (e.g. FastMCP async tool handler calling sync helper):
-    # run the async scheduler on a dedicated worker thread so we never block the server loop.
-    from concurrent.futures import ThreadPoolExecutor
-
-    with ThreadPoolExecutor(max_workers=1) as pool:
-        return pool.submit(
-            asyncio.run,
-            run_scheduled_batch_async(
-                targets,
-                worker,
-                history=history,
-                max_workers=max_workers,
-                per_subnet_max=per_subnet_max,
-                timeout_s=timeout_s,
-            ),
-        ).result()
+    raise RuntimeError("run_scheduled_batch() called from a running event loop; "
+                       "await run_scheduled_batch_async() instead so the loop is not blocked")

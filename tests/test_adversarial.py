@@ -108,7 +108,7 @@ def test_hrr_only_hostile_server_is_not_grade_s():
         assert r.grade != "S"
         assert r.accepted_groups == []
         assert all(x.verification != "handshake_completed" for x in r.results)
-        assert any(x.verification == "advertised_unverified" for x in r.results) or r.grade == "FAIL"
+        assert any(x.verification == "advertised_unverified" for x in r.results) or r.grade in ("FAIL", "UNVERIFIED")
     finally:
         srv.close()
 
@@ -135,7 +135,8 @@ async def test_batch_isolates_malformed_and_oversized(fake_ssh, store):
     good = fake_ssh(["mlkem768x25519-sha256"])
     try:
         async with Client(create_server(store=store)) as c:
-            d = (await c.call_tool("pqc_probe_many", {
+            d = (await c.call_tool("pqc_probe_network", {
+                "protocol": "many",
                 "authorized_to_scan": True,
                 "timeout_s": 1.5,
                 "targets": [
@@ -146,7 +147,10 @@ async def test_batch_isolates_malformed_and_oversized(fake_ssh, store):
                 ],
             })).data
         assert d["count"] == 4
-        assert any(r["grade"] == "H768" for r in d["results"])
+        # SSH PQ advertisement without a completed key exchange is not graded (advertised_grade keeps it).
+        ssh = next(r for r in d["results"] if r.get("protocol") == "ssh")
+        assert ssh["advertised_grade"] == "H768" and ssh["grade_status"] == "unverified"
+        assert ssh["grade"] == "UNVERIFIED"
         assert sum(r["grade"] == "FAIL" for r in d["results"]) >= 3
         assert all("integrity" in r or r.get("grade") for r in d["results"])
         from pqc_posture_mcp.integrity import verify_integrity
@@ -705,7 +709,9 @@ def test_pq_group_untestable_without_tooling(monkeypatch):
 
     monkeypatch.setattr("pqc_posture_mcp.tls_probe.probe_group", fake_probe_group)
     out = probe_tls("127.0.0.1", 443, groups=["X25519MLKEM768", "x25519"], timeout=1)
-    assert out.grade == "C"
+    # PQ untestable + classical completed: no verdict (not "C, fix first"); classical_grade keeps C.
+    assert out.grade == "UNVERIFIED" and out.grade_status == "unverified" and out.classical_grade == "C"
+    assert out.pq_testable is False
     assert any("PQ groups untestable" in n for n in out.notes)
     assert "X25519MLKEM768" not in out.rejected_groups
     assert "X25519MLKEM768" not in out.accepted_groups
@@ -732,12 +738,11 @@ def test_pq_untestable_on_openssl30_live_server(test_cert, monkeypatch):
         assert _wait_port(port), "openssl s_server did not start"
         _force_sclient(monkeypatch)
         r = probe_tls("127.0.0.1", port, groups=["X25519MLKEM768", "x25519"], timeout=5)
-        assert r.grade == "C"
+        # The PQ handshake cannot run here, but a raw ClientHello offering only X25519MLKEM768 is
+        # declined by this x25519-only server: a verified negative, so C is a real verdict.
+        assert r.grade == "C" and r.grade_status == "verified"
         pq = next(x for x in r.results if x.group == "X25519MLKEM768")
-        assert pq.verification == "untestable"
-        assert ssl.OPENSSL_VERSION in pq.detail
-        assert any("PQ groups untestable" in n for n in r.notes)
-        assert any(ssl.OPENSSL_VERSION in n for n in r.notes)
+        assert pq.verification == "rejected" and not pq.accepted
         assert "x25519" in r.accepted_groups
     finally:
         proc.terminate()
@@ -751,7 +756,7 @@ def _force_sclient(monkeypatch):
         return HandshakeEvidence(False, group, "python-ssl", "forced-sclient")
 
     monkeypatch.setattr(th, "handshake_ssl", _no_ssl)
-    monkeypatch.setattr(th, "_openssl35_python", lambda: None)
+    monkeypatch.setattr(th, "_openssl35_python", lambda *_a, **_k: None)
 
 
 def _corrupt_tls_proxy(backend_port: int):
@@ -1794,7 +1799,7 @@ def test_truncation_marker_fully_visible_at_short_max_len(max_len, marker):
 async def test_authorized_to_scan_required(store):
     async with Client(create_server(store=store)) as c:
         with pytest.raises(ToolError, match="authorized_to_scan"):
-            await c.call_tool("pqc_probe_tls", {"host": "127.0.0.1", "port": 1})
+            await c.call_tool("pqc_probe_network", {"protocol": "tls", "host": "127.0.0.1", "port": 1})
 
 
 def test_malformed_cert_does_not_crash():

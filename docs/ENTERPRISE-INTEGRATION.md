@@ -32,7 +32,7 @@ A production-ready manifest is included at [`deploy/kubernetes/pqc-mcp.yaml`](..
 To run inside a FedRAMP or CMMC 2.0 boundary requiring FIPS 140-3 validated cryptography:
 1. Build the container image on a **FIPS 140-3 validated OpenSSL 3.5+ base** (e.g., Chainguard FIPS Provider for OpenSSL **CMVP #5523** or OpenSSL FIPS Provider **CMVP #5586**, both validated for ML-KEM and ML-DSA).
 2. Enable OpenSSL FIPS provider mode (`OPENSSL_CONF=/etc/ssl/openssl-fips.cnf`) so all TLS handshakes, SHA-512 digests, and ML-DSA-87 attestations execute inside the validated boundary.
-3. Verify your module certificate directly with `pqc_cmvp_lookup(certificate=5586, needed=["ML-KEM", "ML-DSA"])`.
+3. Verify your module certificate directly with `pqc_verify_compliance(check="cmvp", query="5586")`.
 4. Pin `MCP_TOOL_SURFACE_SHA512` from `governance://tool-surface` in your Helm/GitOps values so any unauthorized tool mutation fails container startup.
 
 ## 4. SIEM & Audit Log Integration (`AU-2` / `AU-9` / `AU-12`)

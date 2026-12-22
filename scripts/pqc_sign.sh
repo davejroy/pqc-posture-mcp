@@ -36,7 +36,7 @@ case "$cmd" in
     dir="${1:?usage: keygen DIR}"
     umask 077
     mkdir -p "$dir"
-    [ -e "$dir/release-mldsa87.key" ] && die "$dir/release-mldsa87.key exists; refusing to overwrite"
+    [[ -e "$dir/release-mldsa87.key" ]] && die "$dir/release-mldsa87.key exists; refusing to overwrite"
     "$OPENSSL" genpkey -algorithm ML-DSA-87 -aes-256-cbc -out "$dir/release-mldsa87.key"
     "$OPENSSL" pkey -in "$dir/release-mldsa87.key" -pubout -out "$dir/release-mldsa87.pub"
     echo "public key: $dir/release-mldsa87.pub  sha512: $(sha512sum "$dir/release-mldsa87.pub" | cut -d' ' -f1)"
@@ -50,7 +50,8 @@ case "$cmd" in
   verify)
     pub="${1:?usage: verify PUB SHA512SUMS [SIG]}"; sums="${2:?usage: verify PUB SHA512SUMS [SIG]}"
     sig="${3:-$sums.mldsa87.sig}"
-    "$OPENSSL" pkey -pubin -in "$pub" -noout -text 2>/dev/null | grep -q "ML-DSA-87" || die "$pub is not an ML-DSA-87 public key"
+    keytext="$("$OPENSSL" pkey -pubin -in "$pub" -noout -text 2>/dev/null)" || die "$pub is not a readable public key"
+    [[ "$keytext" == *"ML-DSA-87"* ]] || die "$pub is not an ML-DSA-87 public key"
     "$OPENSSL" pkeyutl -verify -rawin -pubin -inkey "$pub" -in "$sums" -sigfile "$sig"
     ( cd "$(dirname "$sums")" && sha512sum -c --quiet "$(basename "$sums")" )
     echo "ML-DSA-87 signature and every SHA-512 checksum verified"

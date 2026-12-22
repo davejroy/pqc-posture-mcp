@@ -1,0 +1,25 @@
+# Local pre-commit hooks for contributors (OpenSSF / Glama / NIST SSDF hygiene)
+# Install once: pre-commit install
+repos:
+  - repo: local
+    hooks:
+      - id: ruff-check
+        name: Ruff lint check (src/, tests/, scripts/)
+        entry: uv run ruff check src/ tests/ scripts/
+        language: system
+        pass_filenames: false
+      - id: mypy
+        name: mypy (module list in pyproject.toml)
+        entry: uv run mypy
+        language: system
+        pass_filenames: false
+      - id: manifest-check
+        name: Verify SHA-512 repo manifest
+        entry: uv run python scripts/make_manifest.py --check .
+        language: system
+        pass_filenames: false
+      - id: privacy-hygiene
+        name: Zero-leak privacy hygiene gate
+        entry: uv run pytest -q tests/test_privacy_hygiene.py
+        language: system
+        pass_filenames: false

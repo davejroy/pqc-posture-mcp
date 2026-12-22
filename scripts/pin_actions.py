@@ -15,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-USES = re.compile(r"^(\s*-?\s*uses:\s*)([\w.-]+/[\w.-]+)(/[\w./-]+)?@([\w./-]+)(\s*#.*)?$")
+USES = re.compile(r"^([ \t]*-?[ \t]*uses:[ \t]*)([\w.-]+/[\w.-]+)(/[\w./-]+)?@([\w./-]+)([ \t]*#[^\n]*)?$")
 
 
 def sha_for(repo: str, ref: str) -> str:

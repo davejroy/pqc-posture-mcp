@@ -80,15 +80,15 @@ Every item on each OWASP top 10 below maps to at least one row.
 | T-23 | Scope creep: a read client reaches write tools | MCP02, ASI03 | Server | Separate read and write scopes per tool | tests/test_auth.py::test_http_read_vs_write_scopes | Tested |
 | T-24 | Stale, expired or revoked tokens keep working | MCP01, ASI03 | Server | Expiry enforced; token file reloads on change, no restart needed | tests/test_auth.py::test_verifier_reloads_on_change | Tested |
 | T-25 | Confused deputy: the server acts with its own privileges for any caller | ASI03 | Server and Ops | No upstream credentials held; container runs as UID 10001; same scopes on the combined server | tests/test_all_server.py::test_http_scopes_on_combined_server | Tested |
-| T-26 | Shadow or look-alike MCP servers; ambiguous tool prefixes | MCP09, Wiz-RG, AML.T0074 | Server and Client | pqc_ prefix and registry name check. The skills_ tools predate the prefix; rename to pqc_skills_ is planned for the next major version | tests/test_packaging.py::test_registry_name_line_in_readme | Partial |
+| T-26 | Shadow or look-alike MCP servers; ambiguous tool prefixes | MCP09, Wiz-RG, AML.T0074 | Server and Client | Uniform `pqc_` / `pqc_skills_` prefix across all servers and verified registry name check | tests/test_packaging.py::test_registry_name_line_in_readme | Tested |
 
 ### D. Supply chain and integrity
 
 | ID | Threat | Sources | Where | Control | Evidence | Status |
 |---|---|---|---|---|---|---|
-| T-27 | Compromised or vulnerable Python dependency | LLM03, ASI04, MCP04, AML.T0010, CIS 16.4 | CI | CI tools hash-locked; pip-audit and a CycloneDX SBOM on every run | .github/workflows/ci.yml (static job) | Enforced |
+| T-27 | Compromised or vulnerable Python dependency | LLM03, ASI04, MCP04, AML.T0010, CIS 16.4 | CI | CI tools hash-locked; pip-audit and a CycloneDX SBOM run in CI (ci.yml) | .github/workflows/ci.yml (static job) | Enforced |
 | T-28 | Typosquatted package or server | MCP04, Wiz-RG, AML.T0104 | CI and Client | Exact names, `--require-hashes` installs; users install from the signed release only | requirements/ci-tools.txt | Enforced |
-| T-29 | Compromised GitHub Action through a moved tag | CICD-SEC-3, CICD-SEC-8 | CI | Every `uses:` pinned to a 40-hex commit; actionlint and zizmor in CI | tests/test_cnsa_policy.py::test_workflow_actions_are_pinned_to_full_commits | Tested |
+| T-29 | Compromised GitHub Action through a moved tag | CICD-SEC-3, CICD-SEC-8 | CI | Every `uses:` pinned to a 40-hex commit; actionlint and zizmor run in CI (ci.yml) | tests/test_cnsa_policy.py::test_workflow_actions_are_pinned_to_full_commits | Tested |
 | T-30 | Container base image swapped behind a mutable tag | Wiz-BP, CICD-SEC-3 | CI | Base image pinned by digest; no `latest` tag published | tests/test_cnsa_policy.py::test_container_base_images_pinned_by_digest | Tested |
 | T-31 | Unsigned or unattested release artifacts | CICD-SEC-9, SLSA, CNSA 2.0 | CI | SHA-512 checksums, build provenance and SBOM attestations, ML-DSA-87 signature (scripts/pqc_sign.sh) | tests/test_cnsa_policy.py::test_release_checksums_are_sha512_and_signed_with_provenance | Tested |
 | T-32 | Skills library tampered with (knowledge poisoning) | LLM04, AML.T0099, AML.T0070 | Server | SHA-512 manifest verified at load; tampering detected | tests/test_skills_server.py::test_tampered_content_detected | Tested |
@@ -105,7 +105,7 @@ Every item on each OWASP top 10 below maps to at least one row.
 | T-38 | Build cache poisoning | CICD-SEC-9 | CI | Package-manager cache off in the release job; zizmor gate | .github/workflows/release.yml | Enforced |
 | T-39 | CI runner keeps state between jobs | CICD-SEC-7 | CI | All workflows run exclusively on fresh ephemeral GitHub-hosted runners (`ubuntu-latest`, `windows-latest`, `macos-latest`) destroyed after each job | .github/workflows/ci.yml | Enforced |
 | T-40 | Weak pipeline visibility: changes and runs not traceable | CICD-SEC-10 | CI and Ops | GitHub run logs, SBOM and provenance per release. OTel export of runner metrics is planned | .github/workflows/release.yml | Partial |
-| T-41 | Script injection through untrusted workflow context | CICD-SEC-4 | CI | zizmor template-injection audit and actionlint on every run | .github/workflows/ci.yml (static job) | Enforced |
+| T-41 | Script injection through untrusted workflow context | CICD-SEC-4 | CI | zizmor template-injection audit and actionlint run in CI (ci.yml) | .github/workflows/ci.yml (static job) | Enforced |
 
 ### F. Agentic system level
 
@@ -129,7 +129,6 @@ Every item on each OWASP top 10 below maps to at least one row.
 
 ## Open items
 
-- T-26: rename `skills_*` tools to `pqc_skills_*` in the next major version, with an alias period.
 - T-40: export pipeline metrics through OpenTelemetry.
 - T-43: mTLS between the reverse proxy and the server container (see `docs/ENTERPRISE-INTEGRATION.md`).
 - T-50: LMS or XMSS (SP 800-208) signing from a hardware module when one is available. Until then,

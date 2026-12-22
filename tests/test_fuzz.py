@@ -17,7 +17,7 @@ import pytest
 from hypothesis import HealthCheck, given, settings
 from hypothesis import strategies as st
 
-from pqc_posture_mcp import lint
+from pqc_posture_mcp import codescan, lint
 from pqc_posture_mcp.scope import (
     ALWAYS_DENIED, DEFAULT_ALLOWED, ScopeError, _collapse_embedded_ipv4, is_denied, load_scope, resolve_target,
 )
@@ -92,3 +92,18 @@ def test_resolve_target_rejects_garbage_without_crashing(monkeypatch, text):
 def test_lint_never_crashes_on_hostile_config(kind, text, profile, role):
     out = lint.lint_config(kind, text, profile=profile, role=role)
     assert isinstance(out, dict) and "grade" in out
+
+
+@given(
+    filename=st.sampled_from([
+        "app.py", "svc.go", "web.ts", "cfg.yaml", "data.json", "cfg.toml",
+        "main.tf", "Dockerfile", "nginx.conf", ".env.example", "cert.pem",
+        "doc.md", "nb.ipynb", "pyproject.toml",
+    ]),
+    text=st.text(max_size=3000),
+    profile=st.sampled_from(["S", "T"]),
+)
+def test_codescan_never_crashes_on_hostile_multi_format_input(filename, text, profile):
+    res = codescan.scan_files([{"path": filename, "content": text}], profile=profile)
+    summ = codescan.summarize(res)
+    assert isinstance(summ, dict) and "verdict" in summ

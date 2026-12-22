@@ -9,7 +9,8 @@
 #   powershell -ExecutionPolicy Bypass -File .\install-all.ps1
 #
 # What it does (add -DryRun to see the steps without changing anything):
-#   1. Finds uv (a Python tool manager). If missing, installs it from astral.sh unless you pass -NoUvInstall.
+#   1. Finds uv (a Python tool manager). If missing, downloads the uv installer for a pinned uv version
+#      from uv's GitHub release, checks its SHA-512 against the value below, then runs it (skip: -NoUvInstall).
 #   2. Downloads the program (one wheel file) and SHA512SUMS from this project's GitHub release.
 #   3. Verifies the wheel's GitHub build provenance (when gh is authenticated, or fail-closed with
 #      -RequireAttestation) and checks its SHA-512 checksum.
@@ -45,6 +46,29 @@ $Repo = 'davejroy/pqc-posture-mcp'
 $BaseUrl = if ($env:PQC_BASE_URL) { $env:PQC_BASE_URL } else { "https://github.com/$Repo/releases/download/v$Version" }
 if ($BaseUrl -notmatch '^https://' -and $BaseUrl -notmatch '^http://(127\.0\.0\.1|localhost)[:/]') { throw 'Stopped: downloads must use https.' }
 $Wheel = "pqc_posture_mcp-$Version-py3-none-any.whl"
+# Pinned uv bootstrap: the version-specific installer from uv's GitHub release, checked by SHA-512.
+# That installer in turn checks the SHA-256 of the uv archive it downloads.
+$UvBootstrapVersion = '0.14.0'
+$UvBootstrapUrl = "https://github.com/astral-sh/uv/releases/download/$UvBootstrapVersion/uv-installer.ps1"
+$UvBootstrapSha512 = 'ef4cb941eadd8adcfe2f66e056cd1a39fd3e2c547aa617107bebaca8fa164291e37b57db1cae1302f78f9ff801922c0a336535c59204e1ccf3b1bcc5e4a31721'
+# TLS floor 1.2, plus 1.3 where the OS has it (Windows 11 / Server 2022, build 20348+, and non-Windows).
+# Forcing 1.3 alone breaks Windows 10 / Server 2019, whose SChannel has no TLS 1.3.
+$TlsHas13 = ([Environment]::OSVersion.Platform -ne 'Win32NT') -or ([Environment]::OSVersion.Version.Build -ge 20348)
+$TlsProtocols = if ($TlsHas13) { @('Tls12', 'Tls13') } else { @('Tls12') }
+if ($PSVersionTable.PSEdition -ne 'Core') {
+  # Windows PowerShell 5.1 (.NET Framework) defaults lower; this applies to every web call in this session.
+  $sp = [Net.SecurityProtocolType]::Tls12
+  if ($TlsHas13 -and [enum]::IsDefined([Net.SecurityProtocolType], 'Tls13')) { $sp = $sp -bor [Net.SecurityProtocolType]::Tls13 }
+  [Net.ServicePointManager]::SecurityProtocol = $sp
+}
+function Get-Https([string]$Uri, [string]$OutFile) {
+  # PowerShell 7 ignores ServicePointManager, so pass the same floor per request.
+  if ($PSVersionTable.PSEdition -eq 'Core') {
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile -SslProtocol $TlsProtocols
+  } else {
+    Invoke-WebRequest -UseBasicParsing -Uri $Uri -OutFile $OutFile
+  }
+}
 $Exe = if ([Environment]::OSVersion.Platform -eq 'Win32NT') { '.exe' } else { '' }
 
 function Say($m) { Write-Host $m }
@@ -81,11 +105,16 @@ if ($Uninstall) {
 # 1. uv
 if (-not $uv) {
   if ($NoUvInstall) { throw 'Stopped: uv is not installed. Install it from https://docs.astral.sh/uv/ and run this again.' }
-  Say 'Step 1: uv is not installed. Installing it from https://astral.sh/uv/install.ps1 (the official installer).'
-  if ($DryRun) { Say '  would run: irm https://astral.sh/uv/install.ps1 | iex'; $uv = 'uv' }
+  Say "Step 1: uv is not installed. Installing uv $UvBootstrapVersion with its official installer from"
+  Say "  $UvBootstrapUrl (SHA-512 pinned in this script)."
+  if ($DryRun) { Say "  would download, verify the SHA-512 of, and run: $UvBootstrapUrl"; $uv = 'uv' }
   else {
     $tmpuv = Join-Path ([IO.Path]::GetTempPath()) ("uv-install-" + [guid]::NewGuid() + '.ps1')
-    Invoke-WebRequest -UseBasicParsing -Uri 'https://astral.sh/uv/install.ps1' -OutFile $tmpuv
+    Get-Https $UvBootstrapUrl $tmpuv
+    if ((Get-FileHash -Algorithm SHA512 $tmpuv).Hash.ToLower() -ne $UvBootstrapSha512) {
+      Remove-Item $tmpuv -Force -ErrorAction SilentlyContinue
+      throw 'Stopped: SHA-512 of the uv installer does not match the pinned value. Nothing was run.'
+    }
     & powershell -NoProfile -ExecutionPolicy Bypass -File $tmpuv | Out-Null
     Remove-Item $tmpuv -Force -ErrorAction SilentlyContinue
     $uv = Find-Uv
@@ -101,8 +130,8 @@ try {
   $wheelPath = Join-Path $tmp $Wheel
   if ($DryRun) { Say '  would verify GitHub build provenance and the SHA-512 of the wheel' }
   else {
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/SHA512SUMS" -OutFile (Join-Path $tmp 'SHA512SUMS')
-    Invoke-WebRequest -UseBasicParsing -Uri "$BaseUrl/$Wheel" -OutFile $wheelPath
+    Get-Https "$BaseUrl/SHA512SUMS" (Join-Path $tmp 'SHA512SUMS')
+    Get-Https "$BaseUrl/$Wheel" $wheelPath
     $line = Get-Content (Join-Path $tmp 'SHA512SUMS') | Where-Object { $_ -match ('\s\*?' + [regex]::Escape($Wheel) + '$') } | Select-Object -First 1
     if (-not $line) { throw "Stopped: SHA512SUMS has no entry for $Wheel." }
     $want = ($line -split '\s+')[0].ToLower()
@@ -128,6 +157,9 @@ try {
       Say "  Note: GitHub CLI (gh) is not installed or authenticated; skipped online SLSA provenance check."
       Say "  For fail-closed provenance verification, run 'gh auth login' and re-run with -RequireAttestation."
     }
+    Say '  Trust: SHA512SUMS comes from the same GitHub release as the wheel, so on its own it only proves the'
+    Say '  download is intact (not corrupted). Proof that this repository''s release workflow built the wheel'
+    Say '  comes from the GitHub/Sigstore build provenance check (gh attestation verify, -RequireAttestation).' 
   }
 
   # 4. install

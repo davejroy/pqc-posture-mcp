@@ -14,7 +14,7 @@
 | Meets Profile T | 4 of 6 [########....] 67% | ACTION REQUIRED |
 | Post-Quantum Key Exchange (S / H1024 / H768 / P768) | 3 of 6 [######......] 50% | MIXED |
 | Immediate Remediation (Classical C / Non-NIST HX) | 2 | URGENT - FIX FIRST |
-| Ecosystem Blocked / Needs Retest (FAIL) | 1 blocked \| 1 FAIL | TRACK EXCEPTIONS |
+| Ecosystem Blocked / Needs Retest (FAIL / UNVERIFIED) | 1 blocked \| 1 FAIL | TRACK EXCEPTIONS |
 
 - Run date: 2026-10-17
 - Tool version: pqc-posture-mcp {{VERSION}}
@@ -107,7 +107,7 @@ Next step: Nothing is listening on that port. Probe the right port (for example 
 1. **Classical only (C) on any protocol**: 192.0.2.111:22 (ssh, C). Fix first: recorded traffic can be decrypted later. Use the fix_steps in each gap block.
 2. **Not a NIST algorithm (HX)**: 192.0.2.112:22 (ssh, HX). Add the ML-KEM option first and keep the old one as a fallback.
 3. **TLS hybrid-768 that can reach hybrid-1024**: 192.0.2.121:443 (tls, H768). Add SecP384r1MLKEM1024 to the group list (per-stack steps in each gap block).
-4. **FAIL hosts needing a retest or an allowlist change**: 192.0.2.123:9443 (tls, FAIL). See fail_breakdown for the reason and step per host. A FAIL is not a verdict on the host's security.
+4. **FAIL / UNVERIFIED hosts needing a retest or an allowlist change**: 192.0.2.123:9443 (tls, FAIL). See fail_breakdown for the reason and step per host. A FAIL or UNVERIFIED is not a verdict on the host's security, and neither counts as meeting a profile.
 5. **Open exceptions without a close-by date**: E-04 (exception, SSH tops out at hybrid-768), E-15 (exception, TLS at hybrid SecP384r1MLKEM1024 instead of pure ML-KEM-1024). Name an owner and a close-by date for each, or record them in the exception register.
 6. **Signature and host-key migration (ML-DSA roadmap)**: all certificates, SSH host keys, code and firmware signing. Probes cover key exchange only. Plan the ML-DSA move for signatures; timelines are in nist-ir8547 and cnsa2-dates.
 

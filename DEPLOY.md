@@ -59,7 +59,7 @@ openssl s_client -connect <proxy-ip>:443 -servername pqc-posture.example.interna
   -tls1_3 -groups SecP384r1MLKEM1024 -brief </dev/null 2>&1 | grep -E "Protocol|group"   # OpenSSL 3.5+
 ```
 
-Then from a connected client: "pqc_probe_tls on the proxy address, port 443, sni pqc-posture.example.internal". Expect H1024, which is Traefik's ceiling today.
+Then from a connected client: "pqc_probe_network protocol=tls on the proxy address, port 443, sni pqc-posture.example.internal". Expect H1024, which is Traefik's ceiling today.
 
 ## 8. Rollback
 

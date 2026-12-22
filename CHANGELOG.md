@@ -4,16 +4,124 @@ All notable changes to `pqc-posture-mcp` are documented here, including pull-req
 
 ## Unreleased — Pure ML-KEM Grades & Strict HelloRetryRequest Evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21))
 
-- Added `P768` (pure ML-KEM-768) and `P512` (pure ML-KEM-512) grades. They were previously reported as the hybrid `H768` grade and as classical `C`. Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL`, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph.
+- Added `P768` (pure ML-KEM-768) and `P512` (pure ML-KEM-512) grades. They were previously reported as the hybrid `H768` grade and as classical `C`. Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL / UNVERIFIED`, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph.
 - Tightened HelloRetryRequest parsing: exact handshake and extension lengths, no duplicate extensions, and no credit for a plain ServerHello or an HRR without a selected group.
 - Updated the reviewed tool-surface and gap-report snapshots, the generated reference profile and the skills manifest; added `docs/research/pqc-readiness-evidence-2026-12.md`.
 
 ---
 
-## Unreleased — Claude Plugin Directory Preparation ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19))
+## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
-- Added a 1024×1024 listing icon at `plugin/.claude-plugin/icon.png` for the `pqc-toolkit` Claude Code plugin, ahead of submission to the Claude plugin directory (`claude plugin validate ./plugin` now passes with no warnings).
-- Documented in `README.md` and `docs/INSTALL.md` that the Claude Code plugin requires `uv`, since it starts its MCP server with `uvx`.
+2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
+
+- **Upgrade notes (stricter defaults):** probes are limited to a default port list (`PQC_ALLOWED_PORTS='*'` restores the old behaviour) and a per-process budget; SSH PQ grades need a completed key exchange (`PQC_SSH_NEGOTIATE=1`, on by default in the container); a non-loopback HTTP bind needs `MCP_ALLOWED_HOSTS` or `MCP_ALLOW_ANY_HOST=1`; a broken audit chain stops the server unless `MCP_AUDIT_ON_BROKEN_CHAIN=rotate`; an empty scan scores `N/A` and a partial scan fails a `--fail-on` gate unless `--allow-incomplete`.
+- **Remote server and auth ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40)):** ReDoS in config linting fixed; rate limits key on the verified client; one audit chain across mounted servers; fail-closed tokens file; per-tool time budget `MCP_TOOL_TIMEOUT_S` (default 300 s).
+- **Scanner output and gates ([#44](https://github.com/davejroy/pqc-posture-mcp/pull/44)):** repository text is fenced as untrusted; large files are chunked, not skipped; skips are reported; repo-controlled ignores are off on pull-request scans; new Java, Go and Python rules.
+- **Probes and grading ([#45](https://github.com/davejroy/pqc-posture-mcp/pull/45)):** non-blocking probes with a server-wide concurrency cap; tighter default scope; SSH PQ grades only after a completed key exchange.
+- **Math engine ([#43](https://github.com/davejroy/pqc-posture-mcp/pull/43)):** firewall verifier reports unauthorized and admin-plane exposure; zero-trust graph fails closed on bad input; wording matches what the math guarantees.
+- **Remediation ([#41](https://github.com/davejroy/pqc-posture-mcp/pull/41)):** syntax-valid fixes with `hazards` and `validation`; safe Dockerfile, swanctl, Terraform and sshd handling; SBOM and sshd/nginx detection gaps closed.
+- **Build and release ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71)):** draft releases signed offline with ML-DSA-87 before publishing; PyPI and GHCR uploads run behind the `pypi` and `ghcr` approval environments; Cosign-signed GHCR image; containers built from the hash-locked `uv.lock`; all Actions SHA-pinned to newest stable; both images built on every PR; Dependabot roll-up and `uv` 0.14.0 everywhere.
+- **Docs ([#58](https://github.com/davejroy/pqc-posture-mcp/pull/58)):** `SECURITY.md` publishes the Ed25519 tag-signing key.
+- **Version:** bumped to `2.1.0` across the package, plugin manifests, `server.json`, man pages, compose and Kubernetes files, and container tags in the docs.
+
+---
+
+## 2.0.2 (2026-12-18, not published; ships in 2.1.0): Lint, Secret-Scan and Test Fixes from the Dogfood Run ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47), [#48](https://github.com/davejroy/pqc-posture-mcp/pull/48), [#54](https://github.com/davejroy/pqc-posture-mcp/pull/54), [#55](https://github.com/davejroy/pqc-posture-mcp/pull/55), [#57](https://github.com/davejroy/pqc-posture-mcp/pull/57))
+
+- **sshd lint, Profile T ([#47](https://github.com/davejroy/pqc-posture-mcp/pull/47)):** An `sshd_config` whose `KexAlgorithms` left only classical key exchange used to pass Profile T. It now fails with `SSH-07`. The `+`, `-` and `^` modifiers are resolved against the OpenSSH 10.x default list, and a list that resolves to nothing is graded `FAIL` with a high `SSH-01` finding.
+- **Secret scan ([#48](https://github.com/davejroy/pqc-posture-mcp/pull/48)):** The stock Ubuntu `openssl.cnf` no longer raises a false secret hit. OpenSSL references (`$section::name`, `env:`, `fd:`, `file:`, `stdin`, short `pass:` values) are skipped only when the reference is the whole value, so a real secret that starts with one of those words is still flagged.
+- **Review follow-ups ([#57](https://github.com/davejroy/pqc-posture-mcp/pull/57)):** A `KexAlgorithms` line that uses a wildcard with `+` or `^` (for example `^curve*`) is now graded `FAIL` with a high `SSH-01` finding, because sshd rejects that line and will not start. Wildcards are still allowed with `-`. The secret scan no longer treats a `pass:` value with a backslash as short, so `pass:abc\#defghijk` is flagged again; OpenSSL reads an escaped space or `#` as part of the passphrase.
+- **README ratings ([#54](https://github.com/davejroy/pqc-posture-mcp/pull/54)):** Ratings rows refreshed from the Dec 18 re-score.
+- **Test reliability ([#55](https://github.com/davejroy/pqc-posture-mcp/pull/55)):** The TLS test servers no longer race for a port, which had made some grading tests flaky in CI.
+- **Version:** bumped to `2.0.2` across the package, plugin manifests, `server.json`, man pages and container tags in the docs.
+
+---
+
+## 2.0.1 (2026-12-16) — SonarQube Cloud `A/A/A/A` Hardening, `80%` Coverage, Codecov, `CODE_OF_CONDUCT.md` & SSH-Signed Release Tags ([#27](https://github.com/davejroy/pqc-posture-mcp/pull/27), [#28](https://github.com/davejroy/pqc-posture-mcp/pull/28), [#29](https://github.com/davejroy/pqc-posture-mcp/pull/29), [#30](https://github.com/davejroy/pqc-posture-mcp/pull/30), [#31](https://github.com/davejroy/pqc-posture-mcp/pull/31))
+
+- **SonarQube Cloud `A/A/A/A` & `Quality Gate: PASSED` (`0` open issues):** Hardened regexes across `remediate.py`, `codescan_structured.py`, `lint.py`, `certs.py`, `http_guard.py`, `secrets.py`, and `content.py` against super-linear backtracking; replaced sleep polling in `scheduler.py` with `asyncio.Condition`; removed dead branch in `tls_handshake.py`; escaped Trojan-Source bidi literals in `governance.py`; tightened `.clusterfuzzlite/Dockerfile`, `deploy/fips/Dockerfile.fips` (`--only-binary :all:`), and `deploy/kubernetes/pqc-mcp.yaml` (`ephemeral-storage` limits + pinned tag); added `.sonarcloud.properties`.
+- **80% Statement Coverage & Codecov Integration:** Added `tests/test_scope_and_store_coverage.py` and `tests/test_parsers_coverage.py` reaching **80%** statement coverage on Linux CI (`517+` tests), wired SHA-pinned `codecov/codecov-action@v5` in `.github/workflows/ci.yml`, and added live SonarQube Cloud + Codecov badges to `README.md`.
+- **OpenSSF Silver Governance & SSH-Signed Tags:** Added Contributor Covenant v2.1 [`CODE_OF_CONDUCT.md`](CODE_OF_CONDUCT.md), documented SSH-signed tag & Sigstore Cosign/SLSA verification in [`SECURITY.md`](SECURITY.md), and signed the `v2.0.1` release tag with Ed25519 SSH.
+
+---
+
+## 2.0.0 (2026-12-15) — Unified `pqc_<verb>_<noun>` Tool Surface, Fleet SBOM Auditing & OpenSSF Silver Governance
+
+### Breaking Changes — Unified v2.0.0 MCP Tool Surface
+To eliminate LLM tool-selection ambiguity, shrink prompt context overhead, and align with Glama `5.0/5.0` TDQS best practices, `v2.0.0` consolidates the `v1.x` tool catalogue into a consistent `pqc_<verb>_<noun>` surface:
+- **`pqc-posture-mcp`:** **15** unified tools (opt-in `pqc_acknowledge_backslide` when `PQC_ENABLE_ACK_BACKSLIDE=1`).
+- **`pqc-skills-mcp`:** **4** core `pqc_skills_*` tools (`8` with FastMCP resource/prompt compatibility wrappers).
+- **`pqc-all-mcp`:** **19** core unified tools (`23` with compat wrappers).
+- **`pqc-remote-mcp`:** **14** strictly read-only, zero-network Streamable HTTP tools (`10` stateless posture tools + `4` `pqc_skills_*` tools).
+
+| Legacy `v1.x` Tool(s) | New `v2.0.0` Unified Tool |
+|---|---|
+| `pqc_probe_tls`, `pqc_probe_tls_versions`, `pqc_probe_ssh`, `pqc_probe_ike`, `pqc_probe_many` | `pqc_probe_network(protocol='tls' \| 'tls_versions' \| 'ssh' \| 'ike' \| 'many')` |
+| `pqc_inspect_certs` | `pqc_inspect_certificates` |
+| `pqc_scan_code` | `pqc_audit_codebase(mode='files' \| 'repo')` |
+| `pqc_lint_config` | `pqc_lint_configuration` |
+| `pqc_cnsa_score` | `pqc_score_readiness` |
+| `pqc_ingest_sbom` | `pqc_analyze_sbom` |
+| `pqc_generate_fix` | `pqc_generate_remediation` |
+| `pqc_cbom_export`, `pqc_cbom_history`, `pqc_cbom_diversity`, `pqc_compare_posture` | `pqc_read_cbom(action='export' \| 'history' \| 'diversity' \| 'compare')` |
+| `pqc_cbom_record`, `pqc_cbom_add_asset` | `pqc_write_cbom` |
+| `pqc_cmvp_lookup`, `pqc_check_kms_agility`, `pqc_get_profile`, `pqc_search_facts`, `pqc_facts_freshness`, `pqc_list_exceptions`, `pqc_get_exception`, `pqc_zt_touchpoints` | `pqc_verify_compliance(check='cmvp' \| 'kms_agility' \| 'profile' \| 'facts_search' \| 'facts_freshness' \| 'exceptions' \| 'zt_touchpoints')` |
+| `pqc_gap_report`, `pqc_evidence_pack` | `pqc_generate_report(kind='gap_report' \| 'evidence_pack')` |
+| `zt_analyze_topology`, `zt_optimize_segmentation`, `zt_verify_firewall_rules` | `pqc_verify_zero_trust(mode='topology' \| 'segmentation' \| 'firewall')` |
+| `pqc_plan_migration` | `pqc_plan_migration` *(unchanged)* |
+| `pqc_drift_watch` | `pqc_watch_drift` |
+| `pqc_health_check`, `pqc_local_checks` | `pqc_check_health` |
+| `skills_list`, `skills_list_docs`, `skills_list_checks`, `skills_list_templates` | `pqc_skills_list` |
+| `skills_get_section`, `skills_get_doc_section`, `skills_get_check`, `skills_get_exception` | `pqc_skills_read` |
+| `skills_search` | `pqc_skills_search` |
+| `skills_render_template` | `pqc_skills_render_template` |
+
+### Fleet Dogfood Upgrades (`sbom_bridge.py` & `scan_cli.py`)
+- **Debian/RPM Epoch Version Stripping:** Strips numeric package epochs (`^\d+:`, e.g., `1:10.0p1` -> `10.0p1`) before semantic version comparison, eliminating false-positive OpenSSH/OpenSSL findings on Debian/Ubuntu/RHEL SBOMs.
+- **Compressed & Large Fleet SBOM Support:** Added `analyze_sbom_file()` supporting `.json` and gzipped `.json.gz` / `.cdx.json.gz` files with bounded 25 MB CLI / 50 MB decompressed safety caps.
+- **PURL-Aware Ecosystem Guards & Deduplication:** Prevents Rust crate bindings (`pkg:cargo/openssl`), non-stdlib Go third-party modules, and Node.js wrapper packages from triggering base-runtime version alerts, and deduplicates findings per `(library, version)`.
+- **Multi-SBOM Fleet Directory Mode (`--sbom-dir <DIR>`):** `pqc-scan --only sbom --sbom-dir <DIR>` aggregates an entire multi-host Linux/container fleet's CycloneDX/SPDX SBOMs into a single CNSA 2.0 scorecard, HTML report, CBOM, SARIF, or OSCAL bundle.
+- **Tyrvant Attribution Footer:** `pqc-scan` `table` and `markdown` outputs now include the Tyrvant Technologies LLC attribution, contact, and Apache-2.0 footer (respecting `PQC_BRAND=none`).
+
+### OpenSSF Silver Governance & MCP Registry Metadata
+- Added [`GOVERNANCE.md`](GOVERNANCE.md) (maintainer model, DCO 1.1, bus-factor roadmap) and [`ROADMAP.md`](ROADMAP.md) (public CNSA 2.0 & OpenSSF Gold milestones).
+- Updated [`CONTRIBUTING.md`](CONTRIBUTING.md) with explicit coding standards (`ruff` / `mypy` / PEP 8) and mandatory unit-test policy; updated [`SECURITY.md`](SECURITY.md) with explicit 72-hour acknowledgment and 14–30 day remediation SLAs.
+- Added `remotes` Streamable HTTP endpoint (`https://mcp.tyrvant.com/pqc/mcp`) to `server.json` for Official MCP Registry discovery.
+- Closed Threat Model item `T-26` (`tests/test_v2_surface_and_remediation.py` + `docs/THREAT-MODEL.md`).
+
+---
+
+## 1.3.0 (2026-12-15) — Multi-Format CNSA 2.0 Auditor Platform, Zero-LLM `pqc-scan` CLI, Scholarly Citations, Unix Man Pages & OpenSSF/Glama SDLC Gates ([#24](https://github.com/davejroy/pqc-posture-mcp/pull/24))
+
+- **CLI Module Selector, `.pqcignore` & Man Pages:** Added `--only <all|code|iac|docs|secrets|sbom>`, repeatable `--exclude <GLOB>`, automatic `.pqcignore`, `--examples`, complete CLI/env manual (`docs/CLI-REFERENCE.md`), and bundled Unix/POSIX man pages (`man/pqc-posture-mcp.1`, `man/pqc-scan.1`).
+- **Scholarly Citations, Legal Ownership & OpenSSF/Glama SDLC Gates:** Added triple-verified DOIs across `docs/MATHEMATICAL-FOUNDATIONS.md`, `ARCHITECTURE.md`, and 14 source module docstrings; added Tyrvant Technologies LLC Trademark Reservation (Apache-2.0 Sec. 6), DCO 1.1, and Authorized Use & Limitation of Liability notices; added lockfile-pinned `ruff`, `mypy`, `pytest-cov`, `.github/CODEOWNERS`, and `.pre-commit-config.yaml`.
+
+- **Multi-Language & Multi-Format Cryptographic Auditor (`codescan` upgrade):** Expanded `pqc_scan_code` beyond Python line-regex matching into a modular AST + structured-parser cryptographic auditor with zero new third-party dependencies:
+  - **Python AST + Constant Propagation (`codescan_ast.py`):** Pure-stdlib `ast` analyzer resolving multi-line calls, key sizes (`RSA-1024`/`2048`/`3072`/`4096`), elliptic curves, weak hashes (`MD5`/`SHA-1`/`hashlib.new`/`hmac`, respecting `usedforsecurity=False`), weak ciphers/modes/padding (`ECB`, `CBC`, `3DES`, `RC4`, `Blowfish`, `PKCS1v15`), low-iteration/weak-hash KDFs, non-CSPRNG `random.*` in crypto contexts, `ssl` legacy TLS floors/`CERT_NONE`/`verify=False`/weak ciphers, JWT `alg="none"` / disabled signature checks / hardcoded `HS*` secrets / classical `RS*`/`ES*` / PQC `ML-DSA`, and NIST SP 800-227 naive hybrid KEM combiners, while suppressing docstrings, comments, and regex/rule definitions.
+  - **Structured Config, IaC & Manifest Parsers (`codescan_structured.py`):** Bounded `yaml.safe_load_all` (YAML-bomb guarded) for GitHub Actions, Kubernetes, Helm (`{{ ... }}` aware), Docker Compose, Traefik, Envoy, and OpenAPI; `json` (including JWK private-key detection); stdlib `tomllib` (`pyproject.toml`, `Cargo.toml`, Traefik TOML); instruction-aware `Dockerfile` (OpenSSL 3.0 base-image & `curl -k` checks); pure-stdlib Terraform/HCL (`.tf`, `.tfvars`); Nginx/HAProxy/Apache/OpenSSL/SSH/strongSwan/PostgreSQL configs; placeholder-aware dotenv templates; and offline X.509 `.pem`/`.crt` certificate inspection via `certs.inspect_pem`.
+  - **Markdown & Jupyter Notebook Auditing (`codescan_docs.py`):** Suppresses plain-prose false positives in `.md`/`.mdx`/`.rst` while auditing fenced code/config snippets (`context="doc-snippet"`), and audits `.ipynb` code cells via AST plus cell outputs strictly for leaked secrets (never echoed).
+  - **False-Positive Suppression, CBOM Parity & MCP TDQS A:** Added inline `# pqc-scan: ignore[rule]` tracking (`suppressed_count`, never suppressing secrets), comment-stripped multi-language rules, `context="test"` / `"doc-snippet"` exclusion from production `verdict` escalation, fixed `files_scanned` accounting, expanded `cbom.py` algorithm catalogue, added optional `profile`, `include_docs`, and `include_tests` parameters to `pqc_scan_code` across both `pqc-posture-mcp` and `pqc-remote-mcp` with 100% `Field(description=...)` TDQS A coverage, updated `tests/snapshots/tool_surface.sha512.json`, and added Hypothesis + ClusterFuzzLite fuzzing targets.
+- **CNSA 2.0 End-to-End Platform (`pqc-scan` CLI, Hardened GitHub Action, SBOM-to-CBOM, Auto-Remediation, SARIF/OSCAL/HTML):**
+  - **Standalone `pqc-scan` CLI (`scan_cli.py`), SHA-Pinned Composite GitHub Action (`action.yml`) & Self-Dogfood Workflow (`.github/workflows/pqc-dogfood.yml`):** Zero-LLM local and CI/CD auditing with `--format table|markdown|json|sarif|cbom|oscal|html|badge`, `--baseline <file>` regression-only diff gating, `--fail-on high|medium|any|score:<N>` PR gates, `$GITHUB_STEP_SUMMARY` Markdown reports, native GitHub Code Scanning SARIF 2.1.0 upload, and env-scoped shell inputs immune to OWASP CICD-SEC-4 template injection.
+  - **Google Gemini CLI Extension Manifest (`gemini-extension.json`):** Added standard extension manifest alongside Claude (`plugin/`) and OpenAI (`pqc-remote-mcp` / `pqc-setup install --client codex`) for multi-ecosystem submission.
+  - **CNSA 2.0 Readiness Scorecard & Threat Exporters (`cnsa_score.py`, `exporters.py`):** Deterministic 0–100 5-pillar CNSA 2.0 score (`A+`..`F`), CNSSP 15 / EO 14412 / EO 14306 deadline risk matrix, MITRE ATT&CK + OWASP Top 10:2025 mappings, SARIF 2.1.0, NIST OSCAL 1.1.2 Assessment Results JSON (SHA-512), offline CSP-locked XSS-escaped executive HTML reports, and dark-mode Tyrvant Navy & Gold SVG badges.
+  - **SBOM-to-CBOM Capability Engine (`sbom_bridge.py` / `pqc_ingest_sbom`):** Ingests CycloneDX and SPDX SBOM JSON to pinpoint exact version-level PQC/CNSA 2.0 library blockers (`OpenSSL <3.5`, `Go <1.26`, `Node <22.20`, `strongSwan <6.0.2`, `PostgreSQL <18`, `liboqs`, `pycrypto`) and emit CBOM candidates.
+  - **Read-Only CNSA 2.0 Auto-Remediation Diffs (`remediate.py` / `pqc_generate_fix`):** Generates unified diffs, verification commands, and rollback checklists across OpenSSL, Traefik, Nginx, PostgreSQL, OpenSSH, strongSwan, Dockerfile, Terraform, and Python while refusing secret inputs.
+  - **Migration Lab (`examples/cnsa2-migration-lab/`):** Before (`F`) → After (`A+`) demonstration fixtures.
+
+---
+
+## 1.2.0 (2026-12-13) — Public Zero-Network Read-Only Streamable HTTP Server (`pqc-remote-mcp`), Privacy Policy & Claude Plugin Icon ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19), [#20](https://github.com/davejroy/pqc-posture-mcp/pull/20))
+
+- **New `pqc-remote-mcp` Entrypoint (`src/pqc_remote_mcp/server.py`):** Added a dedicated, stateless, zero-network, strictly read-only Streamable HTTP MCP server designed for safe public hosting (such as `https://mcp.tyrvant.com/pqc/mcp` and the Claude.ai Connector Directory).
+  - Exposes **29 strictly read-only, closed-world tools** (`readOnlyHint=true`, `destructiveHint=false`, `idempotentHint=true`, `openWorldHint=false`, explicit `title`, and 100% parameter schema descriptions): all 7 Zero-Trust & PQC mathematical solvers, 11 offline auditing/linting/PEM cert/inline code-scan/offline CMVP/KMS/standards/reporting tools, and 11 citation-verified assessment skills/checks/docs/templates tools (mounted without unannotated `ResourcesAsTools`/`PromptsAsTools` compatibility wrappers).
+  - Excludes all live network probes (`pqc_probe_*`), server-side filesystem scanning (`directory`), stateful CBOM writes (`pqc_cbom_*`), and host-local diagnostics (`pqc_health_check`, `pqc_local_checks`).
+  - Adds a secret-free `/healthz` JSON healthcheck endpoint for reverse-proxy and container liveness monitoring.
+- **Scoped Public Read-Only Runtime Mode (`runner.py`):** Added explicit opt-in `allow_public_readonly=True` + `MCP_PUBLIC_READONLY=1` exclusively for `pqc-remote-mcp`, while keeping `pqc-posture-mcp`, `pqc-skills-mcp`, and `pqc-all-mcp` strictly fail-closed on non-loopback HTTP without `MCP_TOKENS_FILE`.
+- **100% Skills Parameter Descriptions (`src/pqc_skills_mcp/server.py`):** Added `Field(description=...)` to remaining skills parameters (`include_subsections`, `scope`, `limit`) for complete top-level JSON schema coverage.
+- **Privacy Policy (`PRIVACY.md`):** Published a clear Privacy Policy covering local zero-telemetry installs, stateless zero-retention remote MCP processing, and optional release-alert sign-up.
+- **Claude Plugin Directory Preparation ([#19](https://github.com/davejroy/pqc-posture-mcp/pull/19)):** Added a 1024×1024 listing icon at `plugin/.claude-plugin/icon.png` (preserved by `scripts/build_plugin.py`) and documented the `uv` requirement in `README.md` and `docs/INSTALL.md`.
+- **Tests & Packaging:** Added `tests/test_remote_server.py` verifying tool annotations, 100% schema coverage, forbidden-tool exclusion, fail-closed auth invariants, and `/healthz`; updated `Dockerfile`, `pyproject.toml`, `server.json`, `plugin/`, and `tests/snapshots/tool_surface.sha512.json`.
 
 ---
 

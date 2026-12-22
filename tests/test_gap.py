@@ -168,7 +168,13 @@ def test_report_has_all_sections_and_footers():
 
 
 def test_report_snapshot():
-    md = render(title="Example gap report")["markdown"].replace(__version__, "{{VERSION}}")
+    # Bounded match: a bare replace would also hit 192.0.2.x (TEST-NET-1) when the
+    # version is 2.0.2.
+    md = re.sub(
+        rf"(?<![\d.]){re.escape(__version__)}(?![\d.])",
+        "{{VERSION}}",
+        render(title="Example gap report")["markdown"],
+    )
     if os.environ.get("UPDATE_SNAPSHOT") == "1" or not SNAP.exists():
         SNAP.write_text(md, encoding="utf-8")
     assert md == SNAP.read_text(encoding="utf-8")
@@ -183,13 +189,13 @@ def test_lint_has_gap_block():
     assert r["grade"] == "C" and r["gap"]["next_grade"] == "CPSK"
 
 
-async def test_probe_many_and_report_end_to_end(fake_ssh, store):
+async def test_probe_many_and_report_end_to_end(fake_ssh, store, ssh_negotiated):
     from conftest import free_port
     p1 = fake_ssh(["mlkem768x25519-sha256"], banner=b"SSH-2.0-OpenSSH_X\r\n")
     p2 = fake_ssh(["curve25519-sha256"])
     closed_port = free_port()
     async with Client(create_server(store=store)) as c:
-        d = (await c.call_tool("pqc_probe_many", {"authorized_to_scan": True, "targets": [
+        d = (await c.call_tool("pqc_probe_network", {"protocol": "many", "authorized_to_scan": True, "targets": [
             {"host": "127.0.0.1", "port": p1, "protocol": "ssh"},
             {"host": "127.0.0.1", "port": p2, "protocol": "ssh"},
             {"host": "127.0.0.1", "port": closed_port, "protocol": "tls"}]})).data
@@ -198,11 +204,11 @@ async def test_probe_many_and_report_end_to_end(fake_ssh, store):
         h768 = next(r for r in d["results"] if r["grade"] == "H768")
         assert h768["gap"]["blocked"] and "H1024" not in h768["action"]
         assert next(r for r in d["results"] if r["grade"] == "FAIL")["gap"]["fail_reason"] in ("refused", "timeout_or_filtered")
-        rep = (await c.call_tool("pqc_gap_report", {})).data
+        rep = (await c.call_tool("pqc_generate_report", {"kind": "gap_report"})).data
         assert len(re.findall(r"^## \d+\. ", rep["markdown"], re.MULTILINE)) == 11 and rep["summary"]["endpoints"] == 3
-        rep = (await c.call_tool("pqc_gap_report", {"source": "history", "profile": "S"})).data
+        rep = (await c.call_tool("pqc_generate_report", {"kind": "gap_report", "source": "history", "profile": "S"})).data
         assert rep["summary"]["profile"] == "S"
-        got = (await c.call_tool("pqc_gap_report", {"source": "results", "results": FIXTURE})).data
+        got = (await c.call_tool("pqc_generate_report", {"kind": "gap_report", "source": "results", "results": FIXTURE})).data
         assert got["summary"]["endpoints"] == 6
         tpl = await c.read_resource("pqc://report-template")
         assert "Engineering guidance" in tpl[0].text
@@ -213,7 +219,7 @@ async def test_probe_many_and_report_end_to_end(fake_ssh, store):
 async def test_report_needs_data(store):
     async with Client(create_server(store=store)) as c:
         with pytest.raises(Exception, match="no last run"):
-            await c.call_tool("pqc_gap_report", {})
+            await c.call_tool("pqc_generate_report", {"kind": "gap_report"})
 
 
 # Review finding 3.2: profile S is CNSA 2.0, which allows only pure ML-KEM-1024 for TLS and SSH.

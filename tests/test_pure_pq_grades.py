@@ -70,7 +70,7 @@ def test_pure_mlkem_groups_are_not_graded_as_hybrid():
 
 def test_grade_scale_order_is_consistent():
     order = list(standards.GRADE_LEGEND)
-    assert order == ["S", "H1024", "H768", "P768", "HX", "P512", "CPSK", "C", "FAIL"]
+    assert order == ["S", "H1024", "H768", "P768", "HX", "P512", "CPSK", "C", "FAIL", "UNVERIFIED"]
     assert sorted(GRADE_RANK, key=GRADE_RANK.get) == order
     for g in order:
         assert g in standards.GRADE_MEANING

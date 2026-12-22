@@ -35,12 +35,12 @@ async def test_union_of_both_servers():
     assert pt <= allt and st <= allt
     assert pr <= allr and sr <= allr
     assert pp <= allp and sp <= allp
-    assert len(allt) >= 28 and len(allp) >= 6
+    assert len(allt) >= 19 and len(allp) >= 6
 
 
 async def test_no_tool_renamed():
     names, _, _ = await _names(create_server())
-    assert {"pqc_probe_tls", "pqc_get_profile", "skills_search", "skills_list"} <= names
+    assert {"pqc_probe_network", "pqc_verify_compliance", "pqc_skills_search", "pqc_skills_list"} <= names
 
 
 @pytest.fixture
@@ -60,12 +60,12 @@ def http_all(tokens_file):  # noqa: F811
 async def test_http_scopes_on_combined_server(http_all):
     async with Client(http_all, auth=READ_TOKEN) as c:
         names = {t.name for t in await c.list_tools()}
-        assert "pqc_get_profile" in names and "skills_list" in names
-        assert "pqc_cbom_add_asset" not in names
+        assert "pqc_verify_compliance" in names and "pqc_skills_list" in names
+        assert "pqc_write_cbom" not in names
         with pytest.raises(ToolError):
-            await c.call_tool("pqc_cbom_add_asset", {"name": "nope", "asset_type": "protocol"})
+            await c.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "nope", "asset_type": "protocol", "location": "192.0.2.10:443"})
     async with Client(http_all, auth=WRITE_TOKEN) as c:
-        r = await c.call_tool("pqc_cbom_add_asset", {"name": "ok asset", "asset_type": "protocol", "protocol": "tls"})
+        r = await c.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "ok asset", "asset_type": "protocol", "location": "192.0.2.10:443"})
         assert r.data["name"] == "ok asset"
-        r = await c.call_tool("skills_list", {})
+        r = await c.call_tool("pqc_skills_list", {})
         assert r.data

@@ -153,6 +153,13 @@ class TlsProbeResult:
     notes: list[str] = field(default_factory=list)
     sni: str | None = None
     sni_auto_discovered: bool = False
+    # verified: grade from completed handshakes; unverified: PQ groups could not be tested on this
+    # probe host, so the grade is UNVERIFIED (no verdict; ranked like FAIL) and classical_grade holds
+    # what did complete.
+    grade_status: str = "verified"
+    pq_testable: bool = True
+    classical_grade: str | None = None
+    legacy_versions: list[str] = field(default_factory=list)
 
 
 def _ext(ext_type: int, data: bytes) -> bytes:
@@ -321,7 +328,7 @@ def probe_group(host: str, port: int, group: str, *, sni: str | None,
         ciphersuites = ["TLS_AES_256_GCM_SHA384"]
     deadline = Deadline.after(timeout)
     if group_needs_openssl35(group) and not pq_handshake_possible():
-        return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
+        return _untestable_group(host, port, group, sni=sni, starttls=starttls, deadline=deadline)
     try:
         hs = complete_handshake(host, port, group, sni=sni, starttls=starttls, deadline=deadline,
                                 ciphersuites=ciphersuites)
@@ -371,6 +378,25 @@ def probe_group(host: str, port: int, group: str, *, sni: str | None,
         )
     verification = "timeout" if detail == "timeout" else "rejected"
     return GroupResult(group, False, detail, suite_name, advertised=False, verification=verification)
+
+
+def _untestable_group(host: str, port: int, group: str, *, sni: str | None,
+                      starttls: str | None, deadline: Deadline) -> GroupResult:
+    """This host cannot complete a PQ handshake. A raw ClientHello offering only `group` still
+    tells "server declines it" (verified negative) from "server would use it" (unverified)."""
+    try:
+        advertised, detail, suite_name = _hrr_probe(
+            host, port, group, sni=sni, starttls=starttls, deadline=deadline)
+    except Exception:  # noqa: BLE001 - any doubt (incl. connect failure) keeps the group untestable (B-2)
+        return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
+    if advertised:
+        return GroupResult(
+            group, False, f"advertised, unverified ({detail}); {pq_untestable_detail()}", suite_name,
+            advertised=True, verification="untestable", evidence={"hrr": True})
+    if detail == "timeout" or detail.startswith("no-tls13:") or detail == "malformed ServerHello":
+        return GroupResult(group, False, pq_untestable_detail(), verification="untestable")
+    # Alert, "server picked <other>", or no TLS 1.3: the server declined the group itself.
+    return GroupResult(group, False, detail, suite_name, verification="rejected")
 
 
 def grade_from(accepted: list[str]) -> str:
@@ -452,10 +478,10 @@ def _ptr_hostnames(host: str, timeout: float) -> list[tuple[str, str]]:
 
 def _cert_hostnames_without_sni(host: str, port: int, timeout: float) -> list[tuple[str, str]]:
     """Extract valid DNS SANs / CN from a default server certificate presented without SNI."""
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3  # project policy: TLS 1.3 floor (CNSA 2.0, NIST SP 800-52r2)
-    ctx.check_hostname = False
-    ctx.verify_mode = ssl.CERT_NONE
+    ctx.check_hostname = False  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
+    ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
     der: bytes | None = None
     try:
         with socket.create_connection((host, port), timeout=min(timeout, 2.0)) as raw:
@@ -507,6 +533,7 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
               starttls: str | None = None, groups: list[str] | None = None,
               timeout: float = 5.0, _allow_sni_discovery: bool = True) -> TlsProbeResult:
     start = time.monotonic()
+    restricted_groups = groups is not None
     groups = groups or DEFAULT_ORDER
     results: list[GroupResult] = []
     errors: list[str] = []
@@ -568,7 +595,8 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
             except ProbeError as exc:
                 errors.append(sanitize_text(str(exc), max_len=200))
                 aes256 = "unknown"
-    if any(r.verification == "untestable" for r in results):
+    untestable = [r.group for r in results if r.verification == "untestable"]
+    if untestable:
         notes.append(pq_untestable_note())
     if any(g in GRADE_FOR_GROUP for g in accepted) and any(is_classical_group(g) for g in accepted):
         classical = [g for g in accepted if is_classical_group(g)]
@@ -580,8 +608,38 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
     tls13 = bool(accepted) or any(
         r.detail.startswith("server picked") or r.advertised for r in results)
     grade = grade_from(accepted) if not errors or results else "FAIL"
+    grade_status = "verified"
+    classical_grade: str | None = None
+    if untestable and not any(g in GRADE_FOR_GROUP for g in accepted) and (grade != "FAIL" or not errors):
+        # The PQ groups could not be tested here. C would claim "classical only, fix first" about a
+        # server that may well do ML-KEM, so no verdict is given; classical_grade keeps what completed.
+        classical_grade = grade if grade != "FAIL" else None
+        grade = "UNVERIFIED"
+        grade_status = "unverified"
+        claimed = [r.group for r in results if r.verification == "untestable" and r.advertised]
+        done = (f"classical groups completed (would grade {classical_grade})" if classical_grade
+                else "no classical group completed")
+        errors.append(
+            "post-quantum groups untestable on this probe host"
+            + (f" (server advertised {', '.join(claimed)})" if claimed else "")
+            + f"; {done}. No grade is given: install OpenSSL 3.5+ (or set PQC_HANDSHAKE_PYTHON to a "
+            "Python linked to OpenSSL 3.5+) and retry")
+    legacy: list[str] = []
+    answered_no_tls13 = any(
+        r.detail.startswith(("alert:", "server did not negotiate TLS 1.3", "ServerHello without extensions"))
+        for r in results)
+    if (grade == "FAIL" and not accepted and not tls13 and not untestable and answered_no_tls13
+            and not restricted_groups and not errors and not overall.expired()):
+        legacy = _legacy_versions(host, port, sni=sni, starttls=starttls,
+                                  timeout=min(timeout, max(overall.remaining(), 0.5)))
+    if legacy:
+        # Verified: the server answered a TLS 1.2-or-older ClientHello and declined every TLS 1.3 offer.
+        grade = "C"
+        notes.append(
+            f"legacy TLS only (accepts {', '.join(legacy)}; no TLS 1.3): post-quantum key exchange needs "
+            "TLS 1.3, so this endpoint cannot do PQC. Enable TLS 1.3 with a hybrid ML-KEM group")
     tried_snis: list[str] = []
-    if grade == "FAIL" and not errors and results:
+    if grade == "FAIL" and not errors and results and grade_status == "verified":
         alerts = sorted({r.detail for r in results if r.detail and r.detail.startswith("alert:")})
         if alerts and not sni and _allow_sni_discovery and starttls is None and not overall.expired():
             for cand_sni, src in _discover_sni_candidates(host, port, min(timeout, 2.0)):
@@ -621,8 +679,27 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
         aes256_gcm_sha384=aes256, results=results, errors=errors,
         elapsed_ms=int((time.monotonic() - start) * 1000),
         certificates=certs, cert_downgrade_notes=cert_notes, handshake_method=method,
-        notes=notes, sni=sni,
+        notes=notes, sni=sni, grade_status=grade_status, pq_testable=not untestable,
+        classical_grade=classical_grade, legacy_versions=legacy,
     )
+
+
+def _legacy_versions(host: str, port: int, *, sni: str | None, starttls: str | None,
+                     timeout: float) -> list[str]:
+    """TLS 1.2 / 1.1 / 1.0 versions the server completes a ServerHello for (raw, read-only)."""
+    from pqc_posture_mcp import tls_versions  # local import: tls_versions imports this module
+
+    found: list[str] = []
+    offer = list(tls_versions.ALL_TLS12)
+    for name in ("TLS1.2", "TLS1.1", "TLS1.0"):
+        code = tls_versions.VERSIONS[name]
+        try:
+            ver, _cipher, _detail = tls_versions._try_legacy(host, port, code, offer, sni, starttls, timeout)
+        except (OSError, ProbeError):
+            break
+        if ver == code:
+            found.append(name)
+    return found
 
 
 def result_asdict(res: TlsProbeResult) -> dict[str, Any]:

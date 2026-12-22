@@ -5,6 +5,10 @@
 Pure parsing: nothing is executed or fetched. Inputs should have secret values
 redacted (replace keys with <redacted>). If secrets are detected they are never
 echoed back; the result only says that they were present.
+
+Line-start patterns use ``[ \\t]*``, never ``\\s*``: under MULTILINE the whitespace
+class also matches newlines, which made a search quadratic in the number of blank
+lines (32,000 newlines blocked the event loop for ~17 s). See pqc_mcp_common.secrets.
 """
 
 from __future__ import annotations
@@ -26,7 +30,8 @@ CLASSICAL_TLS = {"x25519", "x448", "secp256r1", "prime256v1", "secp384r1", "secp
 PQ_TLS_GRADE = {"mlkem1024": "S", "secp384r1mlkem1024": "H1024",
                 "x25519mlkem768": "H768", "secp256r1mlkem768": "H768",
                 "mlkem768": "P768", "mlkem512": "P512"}
-GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "P768": 3, "HX": 4, "P512": 5, "CPSK": 6, "C": 7, "FAIL": 8}
+# UNVERIFIED (PQ advertised, not confirmed) ranks with FAIL: no verdict, fail-closed in every gate.
+GRADE_RANK = {"S": 0, "H1024": 1, "H768": 2, "P768": 3, "HX": 4, "P512": 5, "CPSK": 6, "C": 7, "FAIL": 8, "UNVERIFIED": 8}
 
 
 @dataclass
@@ -76,11 +81,11 @@ def _tls_groups(groups: list[str], role: str, profile: str, where: str,
 
 def lint_openssl(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
-    m = re.search(r"(?im)^\s*Groups\s*=\s*(.+)$", text)
+    m = re.search(r"(?im)^[ \t]*Groups[ \t]*=[ \t]*([^\n]+)", text)
     raw = m.group(1) if m else text.strip()
     groups = re.split(r"[:/,\s]+", raw)
     grade = _tls_groups(groups, role, profile, "openssl Groups", f)
-    mp = re.search(r"(?im)^\s*MinProtocol\s*=\s*(\S+)", text)
+    mp = re.search(r"(?im)^[ \t]*MinProtocol[ \t]*=[ \t]*(\S+)", text)
     if not mp or mp.group(1).lower() not in ("tlsv1.3",):
         f.append(Finding("TLS-ALL-02", "high" if profile == "S" else "medium",
                          "MinProtocol is not TLSv1.3", "Set MinProtocol = TLSv1.3 in [system_default_sect]"))
@@ -121,7 +126,7 @@ def lint_traefik(text: str, role: str, profile: str) -> tuple[str, list[Finding]
 def lint_postgres(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
     def val(key: str) -> str | None:
-        m = re.search(rf"(?im)^\s*{key}\s*=\s*'?([^'#\n]+)'?", text)
+        m = re.search(rf"(?im)^[ \t]*{key}[ \t]*=[ \t]*'?([^'#\n]+)'?", text)
         return m.group(1).strip() if m else None
     if (val("ssl") or "off").lower() not in ("on", "true", "1"):
         f.append(Finding("PG-01", "high", "ssl is not on", "ssl = on"))
@@ -137,13 +142,58 @@ def lint_postgres(text: str, role: str, profile: str) -> tuple[str, list[Finding
     return grade, f
 
 
+_OPENSSH10_DEFAULT_KEX = [
+    "mlkem768x25519-sha256", "sntrup761x25519-sha512", "sntrup761x25519-sha512@openssh.com",
+    "curve25519-sha256", "curve25519-sha256@libssh.org",
+    "ecdh-sha2-nistp256", "ecdh-sha2-nistp384", "ecdh-sha2-nistp521",
+]
+# Names outside the default that a + or ^ wildcard can still select (OpenSSH matches against all it supports).
+_OPENSSH_OTHER_KEX = [
+    "diffie-hellman-group-exchange-sha256", "diffie-hellman-group16-sha512", "diffie-hellman-group18-sha512",
+    "diffie-hellman-group14-sha256", "diffie-hellman-group14-sha1", "diffie-hellman-group1-sha1",
+    "diffie-hellman-group-exchange-sha1",
+]
+
+
 def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     from pqc_posture_mcp.ssh_probe import grade_kex
     f: list[Finding] = []
     def lst(key: str) -> list[str] | None:
-        m = re.search(rf"(?im)^\s*{key}\s+(\S+)", text)
+        m = re.search(rf"(?im)^[ \t]*{key}[ \t]+(\S+)", text)
         return [x for x in m.group(1).split(",") if x] if m else None
     kex = lst("KexAlgorithms")
+    if kex and kex[0][:1] in "+-^":
+        # +, - and ^ change the built-in default instead of replacing it. Resolve them against the
+        # OpenSSH 10.x default, the same assumption the unset case makes, so a line that only adds
+        # or removes a classical name keeps the ML-KEM hybrid the server still offers.
+        from fnmatch import fnmatchcase
+        op, names = kex[0][0], [kex[0][1:], *kex[1:]]
+        names = [n for n in names if n]
+        if op in "+^" and any(c in n for n in names for c in "*?"):
+            # sshd only takes wildcards with '-'. With '+' or '^' it rejects the line and does not start.
+            f.append(Finding("SSH-01", "high", f"KexAlgorithms uses a wildcard with '{op}': sshd only accepts wildcards with '-' and would refuse this config",
+                             "KexAlgorithms mlkem768x25519-sha256"))
+            return "FAIL", f
+        def expand(pats: list[str]) -> list[str]:
+            # Only reached for '-' wildcards or plain names; a plain name is kept even if it is not known.
+            out: list[str] = []
+            for n in pats:
+                hits = [k for k in _OPENSSH10_DEFAULT_KEX + _OPENSSH_OTHER_KEX if fnmatchcase(k, n)] if any(c in n for c in "*?") else [n]
+                out += [h for h in hits if h not in out]
+            return out
+        if op == "+":
+            kex = _OPENSSH10_DEFAULT_KEX + [n for n in expand(names) if n not in _OPENSSH10_DEFAULT_KEX]
+        elif op == "^":
+            front = expand(names)
+            kex = front + [k for k in _OPENSSH10_DEFAULT_KEX if k not in front]
+        else:
+            kex = [k for k in _OPENSSH10_DEFAULT_KEX if not any(fnmatchcase(k, n) for n in names)]
+        f.append(Finding("SSH-01", "medium", f"KexAlgorithms uses '{op}' to change the OpenSSH default: graded against the 10.x default, older OpenSSH differs",
+                         "KexAlgorithms mlkem768x25519-sha256"))
+    if kex == []:
+        f.append(Finding("SSH-01", "high", "KexAlgorithms resolves to an empty list: sshd would have no usable KEX",
+                         "KexAlgorithms mlkem768x25519-sha256"))
+        return "FAIL", f
     if kex is None:
         f.append(Finding("SSH-01", "medium", "KexAlgorithms not set: the OpenSSH default applies (10.x: mlkem768x25519 first, classical fallbacks allowed)",
                          "KexAlgorithms mlkem768x25519-sha256"))
@@ -153,6 +203,8 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
         classical = [k for k in kex if k.startswith(("curve25519", "ecdh-", "diffie-hellman"))]
         if classical and profile == "S":
             f.append(Finding("SSH-02", "high", f"classical KEX enabled ({', '.join(classical)})", "Remove classical KEX; SSH only inside the IPsec core"))
+        if grade == "C" and profile != "S":
+            f.append(Finding("SSH-07", "high", "no post-quantum KEX enabled", "Add mlkem768x25519-sha256 first in KexAlgorithms (OpenSSH 9.9+)"))
         if grade == "HX":
             f.append(Finding("SSH-03", "medium", "only sntrup761 hybrid (not NIST)", "Prefer mlkem768x25519-sha256 (OpenSSH 9.9+)"))
         if grade in ("H768", "HX") and profile == "S":
@@ -166,7 +218,7 @@ def lint_sshd(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     return grade, f
 
 
-_PROPOSAL = re.compile(r"(?im)^\s*(proposals|esp_proposals)\s*=\s*(.+)$")
+_PROPOSAL = re.compile(r"(?im)^[ \t]*(proposals|esp_proposals)[ \t]*=[ \t]*([^\n]+)")
 
 
 def lint_swanctl(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
@@ -197,27 +249,27 @@ def lint_swanctl(text: str, role: str, profile: str) -> tuple[str, list[Finding]
                 f.append(Finding("IPSEC-05", "low", f"{key}: '{prop}' first exchange is not ECP-384 (CNSA 2.0 IPsec profile shape)", "Use ecp384 as the first key exchange"))
             if weak:
                 f.append(Finding("IPSEC-06", "high", f"{key}: weak or non-CNSA transforms {weak}", "Remove them"))
-    if not re.search(r"(?im)^\s*ppk_required\s*=\s*yes", text):
+    if not re.search(r"(?im)^[ \t]*ppk_required[ \t]*=[ \t]*yes", text):
         f.append(Finding("IPSEC-07", "high" if profile == "S" else "low", "ppk_required = yes is missing (RFC 8784 PPK, second hard problem)", "Add ppk_id and ppk_required = yes"))
-    if re.search(r"(?im)^\s*version\s*=\s*1\b", text):
+    if re.search(r"(?im)^[ \t]*version[ \t]*=[ \t]*1\b", text):
         f.append(Finding("IPSEC-08", "high", "IKEv1 configured", "version = 2"))
-    if not re.search(r"(?im)^\s*fragmentation\s*=\s*(yes|force)", text):
+    if not re.search(r"(?im)^[ \t]*fragmentation[ \t]*=[ \t]*(yes|force)", text):
         f.append(Finding("IPSEC-09", "medium", "IKE fragmentation not enabled (ML-KEM-1024 payloads are large)", "fragmentation = yes"))
-    if re.search(r"(?im)^\s*auth\s*=\s*psk\b", text):
+    if re.search(r"(?im)^[ \t]*auth[ \t]*=[ \t]*psk\b", text):
         f.append(Finding("IPSEC-10", "info", "PSK authentication: symmetric and quantum-resistant, but not the CNSA 2.0 IPsec profile shape", "Prefer ECDSA P-384 certs now, ML-DSA-87 later (E-13)"))
     return _best(grades), f
 
 
 def lint_wireguard(text: str, role: str, profile: str) -> tuple[str, list[Finding]]:
     f: list[Finding] = []
-    peers = re.split(r"(?im)^\s*\[Peer\]\s*$", text)[1:]
+    peers = re.split(r"(?im)^[ \t]*\[Peer\][ \t\r]*$", text)[1:]
     if not peers:
         return "FAIL", [Finding("WG-00", "high", "no [Peer] sections found", "Paste the full config with keys redacted")]
-    missing = [i + 1 for i, p in enumerate(peers) if not re.search(r"(?im)^\s*PresharedKey\s*=", p)]
+    missing = [i + 1 for i, p in enumerate(peers) if not re.search(r"(?im)^[ \t]*PresharedKey[ \t]*=", p)]
     if missing:
         f.append(Finding("WG-01", "high", f"peer(s) {missing} have no PresharedKey: classical-only key exchange (HNDL)", "wg genpsk per peer; store it in your secrets manager; add PresharedKey on both ends"))
     for i, p in enumerate(peers, 1):
-        if re.search(r"(?im)^\s*Endpoint\s*=", p) and re.search(r"(?im)^\s*AllowedIPs\s*=.*0\.0\.0\.0/0", p) and role == "site":
+        if re.search(r"(?im)^[ \t]*Endpoint[ \t]*=", p) and re.search(r"(?im)^[ \t]*AllowedIPs[ \t]*=.*0\.0\.0\.0/0", p) and role == "site":
             f.append(Finding("WG-02", "high", f"peer {i}: 0.0.0.0/0 on a site-to-site link", "Restrict AllowedIPs"))
     if profile == "S":
         f.append(Finding("WG-03", "info", "WireGuard is fixed to Curve25519/ChaCha20/BLAKE2s and cannot meet CNSA 2.0",

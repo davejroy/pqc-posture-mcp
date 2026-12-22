@@ -1,5 +1,11 @@
-# docker compose up -d --build
-# Both servers sit behind Traefik (tls option m2m@file, internal allow-list). No ports are published.
+# docker compose up -d --build                        (builds the image locally from uv.lock)
+# or pull the signed release instead of building: set PQC_IMAGE to the GHCR version tag pinned by digest,
+#   PQC_IMAGE=ghcr.io/davejroy/pqc-posture-mcp:v2.1.0@sha256:<digest from the release job summary>
+#   docker compose up -d --no-build
+# Every server sits behind Traefik (tls option m2m@file, internal allow-list). No ports are published.
+# PROXY_TRUSTED_IP is Traefik's own fixed address on $PROXY_NETWORK (one IP, not the network's CIDR, so no
+# other container on that network can fake X-Forwarded-For). uvicorn trusts X-Forwarded-For only from it,
+# so rate limits and audit lines see the real client, not Traefik. Unset falls back to 127.0.0.1 (trust none).
 name: pqc-mcp
 
 x-hardening: &hardening
@@ -18,7 +24,7 @@ x-hardening: &hardening
 services:
   pqc-posture-mcp:
     <<: *hardening
-    image: pqc-posture-mcp:0.3.0
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.1.0}
     build: .
     command: ["pqc-posture-mcp"]
     environment:
@@ -27,6 +33,8 @@ services:
       MCP_ALLOWED_HOSTS: ${POSTURE_HOSTNAME}
       PQC_DATA_DIR: /data
       PQC_ALLOWED_TARGETS: ${PQC_ALLOWED_TARGETS:-}
+      PQC_SSH_NEGOTIATE: ${PQC_SSH_NEGOTIATE:-1}
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
     volumes:
       - ./secrets/pqc-tokens.json:/etc/pqc-mcp/pqc-tokens.json:ro
       - pqc-data:/data
@@ -47,13 +55,14 @@ services:
 
   pqc-skills-mcp:
     <<: *hardening
-    image: pqc-posture-mcp:0.3.0
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.1.0}
     command: ["pqc-skills-mcp"]
     environment:
       MCP_PORT: "8712"
       MCP_TOKENS_FILE: /etc/pqc-mcp/skills-tokens.json
       MCP_ALLOWED_HOSTS: ${SKILLS_HOSTNAME}
       SKILLS_REQUIRE_MANIFEST: "1"
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
     volumes:
       - ./secrets/skills-tokens.json:/etc/pqc-mcp/skills-tokens.json:ro
     healthcheck:
@@ -70,6 +79,40 @@ services:
       traefik.http.routers.pqc-skills.tls.options: "m2m@file"
       traefik.http.routers.pqc-skills.middlewares: "pqc-mcp-allow@file,pqc-mcp-ratelimit@file,pqc-mcp-headers@file"
       traefik.http.services.pqc-skills.loadbalancer.server.port: "8712"
+
+  # Optional zero-network, read-only server (no probes, no disk writes). Start it with:
+  #   docker compose --profile remote up -d
+  # Default: token auth like the others. MCP_PUBLIC_READONLY=1 drops auth entirely; set it ONLY when
+  # this router is meant to be public (then also widen pqc-mcp-allow for this router alone and keep
+  # the rate limit). Never set MCP_PUBLIC_READONLY on pqc-posture-mcp / pqc-skills-mcp (it is ignored there).
+  pqc-remote-mcp:
+    <<: *hardening
+    profiles: ["remote"]
+    image: ${PQC_IMAGE:-pqc-posture-mcp:2.1.0}
+    command: ["pqc-remote-mcp"]
+    environment:
+      MCP_PORT: "8713"
+      MCP_PATH: /pqc/mcp
+      MCP_TOKENS_FILE: /etc/pqc-mcp/remote-tokens.json
+      MCP_ALLOWED_HOSTS: ${REMOTE_HOSTNAME:-pqc-remote.example.internal}
+      MCP_FORWARDED_ALLOW_IPS: ${PROXY_TRUSTED_IP:-127.0.0.1}
+      # MCP_PUBLIC_READONLY: "1"   # public read-only mode; remove MCP_TOKENS_FILE and the secret mount too
+    volumes:
+      - ./secrets/remote-tokens.json:/etc/pqc-mcp/remote-tokens.json:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import socket; socket.create_connection(('127.0.0.1', 8713), 2)"]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${PROXY_NETWORK}"
+      traefik.http.routers.pqc-remote.rule: "Host(`${REMOTE_HOSTNAME:-pqc-remote.example.internal}`) && PathPrefix(`/pqc/`)"
+      traefik.http.routers.pqc-remote.entrypoints: "${PROXY_ENTRYPOINT:-websecure}"
+      traefik.http.routers.pqc-remote.tls: "true"
+      traefik.http.routers.pqc-remote.tls.options: "m2m@file"
+      traefik.http.routers.pqc-remote.middlewares: "pqc-mcp-allow@file,pqc-mcp-ratelimit@file,pqc-mcp-headers@file"
+      traefik.http.services.pqc-remote.loadbalancer.server.port: "8713"
 
 volumes:
   pqc-data:

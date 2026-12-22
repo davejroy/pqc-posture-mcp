@@ -277,7 +277,13 @@ GRADE_MEANING = {
     "CPSK": "classical key exchange mixed with a 256-bit pre-shared key (WireGuard PSK): quantum-resistant only if the PSK never crossed a classical channel",
     "C": "classical only: harvest-now-decrypt-later exposed",
     "FAIL": "no TLS 1.3 / unreachable / not the expected protocol",
+    "UNVERIFIED": ("post-quantum key exchange advertised but not confirmed by a completed handshake on this probe "
+                   "host (local OpenSSL < 3.5, or SSH negotiation off); no verdict, scored like FAIL"),
 }
+
+# Grades that carry no verdict. Every gate, score and weakest-link calculation treats them alike
+# (rank/level 0, fail-closed); reports still show them separately.
+NO_VERDICT_GRADES = frozenset({"FAIL", "UNVERIFIED"})
 
 
 # Plain-English legend. `plain` is written for someone who has never heard of ML-KEM.
@@ -310,6 +316,9 @@ GRADE_LEGEND = {
     "FAIL": {"level": "Could not grade", "name": "No result",
              "plain": "The check could not finish: the service was unreachable, did not offer modern TLS 1.3, or was not the type of service expected.",
              "action": "Check the address, port and protocol. If it only offers old TLS, it cannot do post-quantum at all."},
+    "UNVERIFIED": {"level": "Not verified", "name": "Post-quantum claimed, not proven",
+                   "plain": "The server says it supports quantum-safe key exchange, but this probe host could not complete that handshake to prove it (its OpenSSL is older than 3.5, or SSH negotiation is switched off). It is not graded as good or bad, and it counts as not meeting any target until it is verified.",
+                   "action": "Re-run from a probe host with OpenSSL 3.5+ (or PQC_HANDSHAKE_PYTHON) for TLS, or with PQC_SSH_NEGOTIATE=1 and a recent OpenSSH client for SSH."},
 }
 
 

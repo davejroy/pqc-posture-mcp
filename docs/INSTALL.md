@@ -17,7 +17,7 @@ Three flavors, any major AI client (**Claude Code, OpenAI Codex CLI, Google Gemi
 | 3 | **Claude Desktop Bundle (`.mcpb`)** | Double-click GUI install for Claude Desktop | Download `pqc-all-<version>.mcpb` from Releases and double-click. |
 | 4 | **Claude Code Plugin** | Claude Code users wanting bundled skills + MCP | `claude plugin marketplace add davejroy/pqc-posture-mcp` then `claude plugin install pqc-toolkit@pqc-toolkit-marketplace` (requires `uv`: the plugin starts its MCP server with `uvx`) |
 | 5 | **FIPS 140-3 Host / VM / Container** | FedRAMP, CMMC 2.0, DoD, and SC-13 workloads | Pass `--fips --fips-strict` and use OS system Python (`--python-preference only-system`). See [FIPS-140-3-INSTALL.md](FIPS-140-3-INSTALL.md). |
-| 6 | **Docker / Kubernetes / Air-Gapped** | Shared team servers & SIEM/mTLS deployments | `docker pull ghcr.io/davejroy/pqc-posture-mcp` — see [`DEPLOY.md`](../DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](ENTERPRISE-INTEGRATION.md). |
+| 6 | **Docker / Kubernetes / Air-Gapped** | Shared team servers & SIEM/mTLS deployments | `docker pull ghcr.io/davejroy/pqc-posture-mcp:v2.1.0` — see [`DEPLOY.md`](../DEPLOY.md) & [`docs/ENTERPRISE-INTEGRATION.md`](ENTERPRISE-INTEGRATION.md). |
 
 ## 3. Connect Your Chosen AI Client
 
@@ -59,7 +59,7 @@ pqc-setup doctor --json   # Secret-free JSON diagnostic report for support
 pqc-setup doctor --fips   # Self-test + host OS/OpenSSL FIPS 140-3 verification
 pqc-setup status          # Show configured clients and FIPS posture
 ```
-You can also ask your AI client to run **`pqc_health_check`** directly in chat. See [ERROR-CODES.md](ERROR-CODES.md) for the full `PQC-E100`–`PQC-E599` reference.
+You can also ask your AI client to run **`pqc_check_health`** directly in chat. See [ERROR-CODES.md](ERROR-CODES.md) for the full `PQC-E100`–`PQC-E599` reference.
 
 ## 5. Uninstall
 

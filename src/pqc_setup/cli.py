@@ -38,6 +38,7 @@ import subprocess
 import sys
 import tempfile
 import tomllib
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 from pqc_setup import __version__
@@ -49,9 +50,10 @@ FLAVORS: dict[str, dict[str, str]] = {
 }
 MANAGED = {name for entries in FLAVORS.values() for name in entries}
 FLAVOR_BLURB = {
-    "posture": "probes, CBOM, compliance & 7 ZT/PQC math solvers (pqc_* / zt_* tools)",
-    "skills": "offline assessment skills, docs & templates only (skills_* tools, zero network)",
-    "all": "everything: probes, CBOM, compliance, 7 ZT/PQC math solvers & skills",
+    "posture": "probes, CBOM, compliance & 8 ZT/PQC math solvers (pqc_probe_network, "
+               "pqc_verify_zero_trust, pqc_plan_migration, pqc_watch_drift, ... tools)",
+    "skills": "offline assessment skills, docs & templates only (pqc_skills_* tools, zero network)",
+    "all": "everything: probes, CBOM, compliance, 8 ZT/PQC math solvers & skills (pqc_* + pqc_skills_*)",
 }
 ALL_CLIENTS = ("auto", "desktop", "code", "codex", "gemini", "cursor", "print")
 
@@ -62,7 +64,7 @@ class SetupError(Exception):
 
 # ----------------------------------------------------------------- locating clients
 
-def desktop_config_candidates(system: str | None = None, env: dict | None = None,
+def desktop_config_candidates(system: str | None = None, env: Mapping[str, str] | None = None,
                               home: Path | None = None) -> list[Path]:
     system = system or platform.system()
     env = os.environ if env is None else env
@@ -93,7 +95,7 @@ def find_desktop_config(candidates: list[Path] | None = None) -> Path | None:
     return None
 
 
-def codex_config_path(home: Path | None = None, env: dict | None = None) -> Path:
+def codex_config_path(home: Path | None = None, env: Mapping[str, str] | None = None) -> Path:
     env = os.environ if env is None else env
     if env.get("CODEX_HOME"):
         return Path(env["CODEX_HOME"]) / "config.toml"
@@ -196,10 +198,18 @@ def remove_config(cfg: dict) -> tuple[dict, list[str]]:
 
 
 def _atomic_write(path: Path, text: str) -> Path | None:
-    """Back up existing file, then replace atomically. Returns backup path or None."""
+    """Back up existing file, then replace atomically. Returns backup path or None.
+
+    A symlinked config (dotfile managers such as stow/chezmoi) is followed: the link target is
+    replaced and the link itself is left in place. An existing file keeps its permission bits.
+    """
     backup = None
+    if path.is_symlink():
+        path = path.resolve()
     path.parent.mkdir(parents=True, exist_ok=True)
+    mode: int | None = None
     if path.exists():
+        mode = path.stat().st_mode & 0o7777
         stamp = dt.datetime.now().strftime("%Y%m%d-%H%M%S")
         backup = path.with_name(f"{path.name}.bak-{stamp}")
         shutil.copy2(path, backup)
@@ -207,6 +217,8 @@ def _atomic_write(path: Path, text: str) -> Path | None:
     try:
         with os.fdopen(fd, "w", encoding="utf-8") as fh:
             fh.write(text)
+        if mode is not None:
+            os.chmod(tmp, mode)
         os.replace(tmp, path)
     except BaseException:
         try:
@@ -228,16 +240,27 @@ def _toml_str(s: str) -> str:
     return json.dumps(s)
 
 
+_TOML_HEADER_RE = re.compile(r"^\s*(\[\[?)\s*([^\[\]]+?)\s*(\]\]?)\s*(?:#.*)?$")
+
+
 def _strip_codex_managed_sections(text: str) -> tuple[str, list[str]]:
-    """Remove any [mcp_servers.<managed>] or [mcp_servers.<managed>.env] blocks, keeping all else."""
+    """Remove any [mcp_servers.<managed>] or [mcp_servers.<managed>.env] blocks, keeping all else.
+
+    A managed block ends at the next table header of either kind: ``[table]`` or ``[[array-of-tables]]``.
+    The caller verifies the result semantically (see ``_verify_codex_strip``), so a header-looking
+    line inside a multi-line string can never silently delete user data.
+    """
     removed: list[str] = []
     out_lines: list[str] = []
     skip = False
-    header_re = re.compile(r"^\s*\[([^\]]+)\]\s*(?:#.*)?$")
     for line in text.splitlines(keepends=True):
-        m = header_re.match(line)
-        if m:
-            sec = m.group(1).strip()
+        m = _TOML_HEADER_RE.match(line)
+        if m and len(m.group(1)) == len(m.group(3)):
+            if m.group(1) == "[[":  # array-of-tables header: never one of ours, always ends a managed block
+                skip = False
+                out_lines.append(line)
+                continue
+            sec = m.group(2).strip()
             parts = [p.strip().strip('"').strip("'") for p in sec.split(".")]
             if len(parts) >= 2 and parts[0] == "mcp_servers" and parts[1] in MANAGED:
                 skip = True
@@ -249,6 +272,41 @@ def _strip_codex_managed_sections(text: str) -> tuple[str, list[str]]:
             out_lines.append(line)
     cleaned = "".join(out_lines).rstrip()
     return (cleaned + "\n") if cleaned else "", removed
+
+
+def _without_managed(data: dict) -> dict:
+    out = copy.deepcopy(data)
+    servers = out.get("mcp_servers")
+    if isinstance(servers, dict):
+        for name in MANAGED:
+            servers.pop(name, None)
+        if not servers:
+            out.pop("mcp_servers")
+    return out
+
+
+def _verify_codex_strip(path: Path, old_data: dict, base: str) -> None:
+    """Fail closed unless stripping removed exactly our managed servers and nothing else."""
+    try:
+        base_data = tomllib.loads(base) if base.strip() else {}
+    except tomllib.TOMLDecodeError as exc:
+        raise SetupError(
+            f"{path}: could not safely remove the old pqc entries ({exc}). Nothing was changed. "
+            "Edit that file by hand or run with --client print."
+        ) from None
+    leftover = sorted(n for n in (base_data.get("mcp_servers") or {}) if n in MANAGED)
+    if leftover:
+        raise SetupError(
+            f"{path} defines {', '.join(leftover)} inline (for example mcp_servers = {{ ... }} or a dotted key) "
+            "rather than as a [mcp_servers.\"<name>\"] table, so pqc-setup will not rewrite it. Nothing was "
+            "changed. Remove that entry by hand, or run with --client print to get the lines to paste."
+        )
+    if _without_managed(base_data) != _without_managed(old_data):
+        raise SetupError(
+            f"{path}: removing the old pqc entries would also change other settings (unusual layout, "
+            "for example a multi-line string that looks like a table header). Nothing was changed. "
+            "Edit that file by hand or run with --client print."
+        )
 
 
 def codex_toml_block(flavor: str, targets: str | None = None, *, fips: bool = False,
@@ -273,15 +331,17 @@ def update_codex_toml(path: Path, flavor: str | None, targets: str | None = None
                       openssl_conf: str | None = None) -> tuple[str, str, list[str]]:
     """Return (old_text, new_text, changes). flavor=None removes managed entries."""
     old_text = path.read_text(encoding="utf-8") if path.exists() else ""
+    old_data: dict = {}
     if old_text.strip():
         try:
-            tomllib.loads(old_text)
+            old_data = tomllib.loads(old_text)
         except tomllib.TOMLDecodeError as exc:
             raise SetupError(
                 f"{path} is not valid TOML ({exc}). Nothing was changed. "
                 "Fix that file or run with --client print."
             ) from None
     base, removed = _strip_codex_managed_sections(old_text)
+    _verify_codex_strip(path, old_data, base)
     changes: list[str] = []
     if flavor is None:
         for name in sorted(removed):
@@ -289,8 +349,18 @@ def update_codex_toml(path: Path, flavor: str | None, targets: str | None = None
         return old_text, base, changes
     block = codex_toml_block(flavor, targets, fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf)
     new_text = (base + "\n" + block) if base else block
-    # Verify our generated TOML is valid before returning
-    tomllib.loads(new_text)
+    # Verify our generated TOML is valid and that every other setting survived before returning
+    try:
+        new_data = tomllib.loads(new_text)
+    except tomllib.TOMLDecodeError as exc:
+        raise SetupError(
+            f"{path}: adding the pqc entry would make the file invalid TOML ({exc}); this usually means "
+            "mcp_servers is written as an inline table (mcp_servers = { ... }). Nothing was changed. "
+            "Run with --client print and add the lines by hand."
+        ) from None
+    if _without_managed(new_data) != _without_managed(old_data):
+        raise SetupError(f"{path}: unexpected change to other settings. Nothing was changed. "
+                         "Run with --client print and add the lines by hand.")
     for name in sorted(set(removed) - set(FLAVORS[flavor])):
         changes.append(f"remove  {name} (replaced by '{flavor}')")
     for name in FLAVORS[flavor]:
@@ -355,7 +425,58 @@ def gemini_commands(flavor: str, targets: str | None = None, *, fips: bool = Fal
 
 
 def _run(cmd: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(cmd, check=False, capture_output=True, text=True, timeout=60)  # noqa: S603  (argv list, no shell)
+    """Run a client CLI (argv list, never a shell) and never raise.
+
+    argv[0] is resolved with shutil.which() so Windows ``claude.cmd`` / ``claude.exe`` shims work.
+    A missing program returns code 127 and a timeout returns code 124, each with a clear message.
+    """
+    exe = shutil.which(cmd[0]) or cmd[0]
+    argv = [exe, *cmd[1:]]
+    try:
+        return subprocess.run(argv, check=False, capture_output=True, text=True, timeout=60)  # noqa: S603
+    except FileNotFoundError:
+        return subprocess.CompletedProcess(argv, 127, "", f"'{cmd[0]}' was not found on PATH")
+    except subprocess.TimeoutExpired:
+        return subprocess.CompletedProcess(argv, 124, "", f"'{cmd[0]} {' '.join(cmd[1:3])}' timed out after 60s")
+    except OSError as exc:
+        return subprocess.CompletedProcess(argv, 126, "", f"could not run '{cmd[0]}': {exc}")
+
+
+def _claude_user_entry(name: str, home: Path | None = None) -> dict | None:
+    """Read-only snapshot of an existing Claude Code user-scope MCP entry (for restore on failure)."""
+    try:
+        data = json.loads(((home or Path.home()) / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = (data.get("mcpServers") or {}).get(name) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _claude_code_replace(name: str, cmd: list[str]) -> tuple[bool, str]:
+    """Add ``name`` to Claude Code without ever leaving it missing.
+
+    Tries ``claude mcp add`` first. Only if the entry already exists is the old one snapshotted,
+    removed and the new one added; if that add fails the snapshot is restored with ``add-json``.
+    """
+    res = _run(cmd)
+    if res.returncode == 0:
+        return True, "Added."
+    err = (res.stderr or res.stdout or "").strip()
+    if "already exists" not in err.lower():
+        return False, err[:300] or f"exit code {res.returncode}"
+    old = _claude_user_entry(name)
+    rm = _run(["claude", "mcp", "remove", "--scope", "user", name])
+    if rm.returncode != 0:
+        return False, f"could not replace the existing entry: {(rm.stderr or rm.stdout).strip()[:300]}"
+    res = _run(cmd)
+    if res.returncode == 0:
+        return True, "Updated."
+    err = (res.stderr or res.stdout or "").strip()[:300]
+    if old is not None:
+        back = _run(["claude", "mcp", "add-json", "--scope", "user", name, json.dumps(old)])
+        if back.returncode == 0:
+            return False, f"{err} (the previous {name} entry was restored)"
+    return False, f"{err} (the previous {name} entry could not be restored; re-run the command above)"
 
 
 # ----------------------------------------------------------------- commands
@@ -385,7 +506,7 @@ def _pick_clients(want: str, desktop_cfg: Path | None, have_code: bool,
 
 def _install_json_client(label: str, path: Path, flavor: str, targets: str | None, *,
                          fips: bool, fips_strict: bool, openssl_conf: str | None,
-                         dry_run: bool, restart_hint: str) -> int:
+                         dry_run: bool, restart_hint: str) -> None:
     cfg = load_config(path)
     new, changes = build_config(
         cfg, flavor, targets, fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
@@ -395,15 +516,14 @@ def _install_json_client(label: str, path: Path, flavor: str, targets: str | Non
         _say(f"  {c}")
     if dry_run:
         _say("  (dry run: nothing was written)")
-        return 0
+        return
     if new == cfg:
         _say("  No change needed.")
-        return 0
+        return
     backup = write_config(path, new)
     if backup:
         _say(f"  Backup saved: {backup}")
     _say(f"  Done. {restart_hint}")
-    return 0
 
 
 def cmd_install(a: argparse.Namespace) -> int:
@@ -440,7 +560,7 @@ def cmd_install(a: argparse.Namespace) -> int:
                      "or use --client print to get the lines to paste.")
                 rc = 1
                 continue
-            rc |= _install_json_client(
+            _install_json_client(
                 "Claude Desktop", desktop_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
@@ -454,20 +574,22 @@ def cmd_install(a: argparse.Namespace) -> int:
                     _say("  " + " ".join(_quote(x) for x in cmd))
                 rc = 1
                 continue
-            for stale in sorted(MANAGED - set(FLAVORS[a.flavor])):
-                if not a.dry_run:
-                    _run(["claude", "mcp", "remove", "--scope", "user", stale])
+            code_ok = True
             for cmd in cmds:
                 _say("Claude Code: " + " ".join(_quote(x) for x in cmd))
                 if a.dry_run:
                     continue
-                _run(["claude", "mcp", "remove", "--scope", "user", cmd[5]])
-                res = _run(cmd)
-                if res.returncode != 0:
-                    _say(f"  Failed: {(res.stderr or res.stdout).strip()[:300]}")
-                    rc = 1
+                ok, msg = _claude_code_replace(cmd[5], cmd)
+                if ok:
+                    _say(f"  {msg} Start a new Claude Code session to use it.")
                 else:
-                    _say("  Added. Start a new Claude Code session to use it.")
+                    _say(f"  Failed: {msg}")
+                    code_ok = False
+                    rc = 1
+            # Only drop entries of other flavors once the new one is in place.
+            if code_ok and not a.dry_run:
+                for stale in sorted(MANAGED - set(FLAVORS[a.flavor])):
+                    _run(["claude", "mcp", "remove", "--scope", "user", stale])
         elif client == "codex":
             old_text, new_text, changes = update_codex_toml(
                 codex_path, a.flavor, targets, fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
@@ -486,14 +608,14 @@ def cmd_install(a: argparse.Namespace) -> int:
                 _say(f"  Backup saved: {backup}")
             _say("  Done. Start a new Codex session to use it.")
         elif client == "gemini":
-            rc |= _install_json_client(
+            _install_json_client(
                 "Gemini CLI / Antigravity", gemini_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
                 restart_hint="Start a new Gemini CLI / Antigravity session to use it.",
             )
         elif client == "cursor":
-            rc |= _install_json_client(
+            _install_json_client(
                 "Cursor", cursor_path, a.flavor, targets,
                 fips=fips, fips_strict=fips_strict, openssl_conf=openssl_conf,
                 dry_run=a.dry_run,
@@ -618,14 +740,22 @@ def cmd_status(a: argparse.Namespace) -> int:
 
 async def _count(flavor: str) -> tuple[int, int, int]:
     from fastmcp import Client
+    create_server: Callable[[], object]
     if flavor == "posture":
-        from pqc_posture_mcp.server import create_server
+        from pqc_posture_mcp.server import create_server as posture_server
+        create_server = posture_server
     elif flavor == "skills":
-        from pqc_skills_mcp.server import create_server
+        from pqc_skills_mcp.server import create_server as skills_server
+        create_server = skills_server
     else:
-        from pqc_all_mcp.server import create_server
+        from pqc_all_mcp.server import create_server as all_server
+        create_server = all_server
     async with Client(create_server()) as c:
         return len(await c.list_tools()), len(await c.list_resources()), len(await c.list_prompts())
+
+
+def _first3(items: object) -> object:
+    return items[:3] if isinstance(items, list) else items
 
 
 def collect_doctor_report(*, check_fips: bool = False) -> dict:
@@ -664,7 +794,7 @@ def collect_doctor_report(*, check_fips: bool = False) -> dict:
             add("skills_manifest", "ok", "skills content files match their SHA-512 manifest")
         else:
             add("skills_manifest", "fail",
-                f"skills content does not match its manifest: {status['problems'][:3]}",
+                f"skills content does not match its manifest: {_first3(status['problems'])}",
                 error_code="PQC-E102")
     except Exception as exc:  # noqa: BLE001
         add("skills_manifest", "fail", f"skills content: {str(exc)[:200]}", error_code="PQC-E102")

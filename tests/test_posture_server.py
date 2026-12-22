@@ -22,45 +22,45 @@ async def client(store):
 
 async def test_tool_inventory_and_annotations(client):
     tools = {t.name: t for t in await client.list_tools()}
-    assert {"pqc_probe_tls", "pqc_probe_ssh", "pqc_probe_many", "pqc_lint_config", "pqc_cbom_export",
-            "pqc_cbom_add_asset", "pqc_cbom_remove_asset", "pqc_get_exception"} <= set(tools)
-    assert tools["pqc_probe_tls"].annotations.read_only_hint is True
-    assert tools["pqc_probe_tls"].annotations.open_world_hint is True
-    assert tools["pqc_cbom_add_asset"].annotations.read_only_hint is False
-    assert tools["pqc_cbom_remove_asset"].annotations.destructive_hint is True
-    assert "pqc_local_checks" not in tools  # gated by PQC_ENABLE_LOCAL_CHECKS
+    assert len(tools) == 15
+    assert {"pqc_probe_network", "pqc_lint_configuration", "pqc_read_cbom",
+            "pqc_write_cbom", "pqc_verify_compliance", "pqc_verify_zero_trust"} <= set(tools)
+    assert tools["pqc_probe_network"].annotations.read_only_hint is True
+    assert tools["pqc_probe_network"].annotations.open_world_hint is True
+    assert tools["pqc_write_cbom"].annotations.read_only_hint is False
+    assert "pqc_local_checks" not in tools
 
 
 async def test_probe_tls_tool_and_history(client, tls_servers):
-    r = await client.call_tool("pqc_probe_tls", {"host": "127.0.0.1", "port": tls_servers["S"],
-                                                "authorized_to_scan": True})
+    r = await client.call_tool("pqc_probe_network", {"protocol": "tls", "host": "127.0.0.1", "port": tls_servers["S"],
+                                                     "authorized_to_scan": True})
     assert r.data["grade"] == "S" and r.data["address"] == "127.0.0.1"
-    h = await client.call_tool("pqc_probe_history", {})
+    h = await client.call_tool("pqc_read_cbom", {"action": "history"})
     assert h.data["items"][0]["grade"] == "S"
 
 
-async def test_probe_many_mixed(client, tls_servers, fake_ssh):
+async def test_probe_many_mixed(client, tls_servers, fake_ssh, ssh_negotiated):
     ssh_port = fake_ssh(["mlkem768x25519-sha256"])
     targets = [{"host": "127.0.0.1", "port": p} for p in tls_servers.values()]
     targets += [{"host": "127.0.0.1", "port": ssh_port, "protocol": "ssh"}, {"host": "8.8.8.8", "port": 443}]
-    r = await client.call_tool("pqc_probe_many", {"targets": targets, "timeout_s": 3, "authorized_to_scan": True})
+    r = await client.call_tool("pqc_probe_network", {"protocol": "many", "targets": targets, "timeout_s": 3, "authorized_to_scan": True})
     assert r.data["grades"] == {"S": 1, "H1024": 1, "H768": 2, "C": 1, "FAIL": 1}
     assert "outside the probe allowlist" in r.data["results"][-1]["errors"][0]
 
 
 async def test_probe_refused_without_authorization(client):
     with pytest.raises(ToolError, match="authorized_to_scan"):
-        await client.call_tool("pqc_probe_tls", {"host": "127.0.0.1", "port": 443})
+        await client.call_tool("pqc_probe_network", {"protocol": "tls", "host": "127.0.0.1", "port": 443})
 
 
 async def test_public_target_refused(client):
     with pytest.raises(ToolError, match="allowlist"):
-        await client.call_tool("pqc_probe_tls", {"host": "1.1.1.1", "port": 443, "authorized_to_scan": True})
+        await client.call_tool("pqc_probe_network", {"protocol": "tls", "host": "1.1.1.1", "port": 443, "authorized_to_scan": True})
 
 
 async def test_probe_many_limit(client):
-    with pytest.raises(ToolError, match="at most 32"):
-        await client.call_tool("pqc_probe_many", {"targets": [{"host": "127.0.0.1"}] * 33, "authorized_to_scan": True})
+    with pytest.raises(ToolError, match="at most 32|too_long"):
+        await client.call_tool("pqc_probe_network", {"protocol": "many", "targets": [{"host": "127.0.0.1"}] * 33, "authorized_to_scan": True})
 
 
 def test_scope_rules(monkeypatch):
@@ -75,34 +75,36 @@ def test_scope_rules(monkeypatch):
 
 
 async def test_lint_and_standards_tools(client):
-    r = await client.call_tool("pqc_lint_config", {"kind": "openssl", "text": "MinProtocol = TLSv1.3\nGroups = MLKEM1024\n"})
+    r = await client.call_tool("pqc_lint_configuration", {"kind": "openssl", "text": "MinProtocol = TLSv1.3\nGroups = MLKEM1024\n"})
     assert r.data["grade"] == "S"
-    r = await client.call_tool("pqc_get_profile", {"profile": "S", "function": "hash"})
-    assert "SHA-512" in r.data["rows"][0]["required"]
-    r = await client.call_tool("pqc_get_exception", {"exception_id": "E-04"})
+    r = await client.call_tool("pqc_verify_compliance", {"check": "profile", "profile": "S"})
+    assert any("SHA-512" in row["required"] for row in r.data["rows"])
+    r = await client.call_tool("pqc_verify_compliance", {"check": "exceptions", "query": "E-04"})
     assert r.data["id"] == "E-04"
-    r = await client.call_tool("pqc_search_facts", {"query": "openssh mlkem"})
+    r = await client.call_tool("pqc_verify_compliance", {"check": "facts_search", "query": "openssh mlkem"})
     assert r.data["count"] >= 1 and all("status" in f for f in r.data["facts"])
 
 
 async def test_cbom_lifecycle_and_validation(client, tls_servers):
-    rec = await client.call_tool("pqc_cbom_record_probe", {"host": "127.0.0.1", "port": tls_servers["H1024"],
-                                                          "protocol": "tls", "exception_id": "E-09",
-                                                          "authorized_to_scan": True})
+    rec = await client.call_tool("pqc_write_cbom", {"action": "record_probe", "host": "127.0.0.1", "port": tls_servers["H1024"],
+                                                    "protocol": "tls", "exception_id": "E-09",
+                                                    "authorized_to_scan": True})
     assert rec.data["asset"]["grade"] == "H1024"
-    again = await client.call_tool("pqc_cbom_record_probe", {"host": "127.0.0.1", "port": tls_servers["H1024"],
-                                                            "protocol": "tls", "authorized_to_scan": True})
+    again = await client.call_tool("pqc_write_cbom", {"action": "record_probe", "host": "127.0.0.1", "port": tls_servers["H1024"],
+                                                      "protocol": "tls", "authorized_to_scan": True})
     assert again.data["asset"]["id"] == rec.data["asset"]["id"]  # upsert, not duplicate
-    await client.call_tool("pqc_cbom_add_asset", {
+    await client.call_tool("pqc_write_cbom", {
+        "action": "add_asset",
         "name": "proxy01 leaf cert", "asset_type": "certificate", "location": "proxy01:443",
         "algorithms": ["ecdsa-p384"], "subject": "CN=proxy01", "issuer": "CN=Example Intermediate",
         "not_after": "2027-01-15T00:00:00Z", "sha512_fingerprint": "AB:" * 63 + "AB", "exception_id": "E-10"})
-    await client.call_tool("pqc_cbom_add_asset", {
+    await client.call_tool("pqc_write_cbom", {
+        "action": "add_asset",
         "name": "WG PSK laptop", "asset_type": "related-crypto-material", "material_type": "secret-key",
         "size_bits": 256, "storage": "secrets manager", "exception_id": "E-01"})
-    lst = await client.call_tool("pqc_cbom_list", {})
+    lst = await client.call_tool("pqc_read_cbom", {"action": "list"})
     assert lst.data["count"] == 3
-    exp = await client.call_tool("pqc_cbom_export", {})
+    exp = await client.call_tool("pqc_read_cbom", {"action": "export"})
     assert exp.data["valid"] is True, exp.data["validation"]
     bom = exp.data["bom"]
     assert exp.data["sha512"] == hashlib.sha512(cbom.canonical_json(bom).encode()).hexdigest()
@@ -112,15 +114,15 @@ async def test_cbom_lifecycle_and_validation(client, tls_servers):
     assert cert["hashes"][0]["alg"] == "SHA-512" and len(cert["hashes"][0]["content"]) == 128
     res = await client.read_resource("pqc://cbom.json")
     assert json.loads(res[0].text)["specVersion"] == "1.6"
-    rm = await client.call_tool("pqc_cbom_remove_asset", {"asset_id": rec.data["asset"]["id"]})
+    rm = await client.call_tool("pqc_write_cbom", {"action": "remove_asset", "asset_id": rec.data["asset"]["id"]})
     assert rm.data["removed"] == rec.data["asset"]["id"]
 
 
 async def test_cbom_rejects_bad_fingerprint_and_exception(client):
     with pytest.raises(ToolError, match="128 hex"):
-        await client.call_tool("pqc_cbom_add_asset", {"name": "x cert", "asset_type": "certificate", "sha512_fingerprint": "abcd"})
+        await client.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "x cert", "asset_type": "certificate", "sha512_fingerprint": "abcd"})
     with pytest.raises(ToolError, match="unknown exception"):
-        await client.call_tool("pqc_cbom_add_asset", {"name": "xx asset", "asset_type": "protocol", "exception_id": "E-99"})
+        await client.call_tool("pqc_write_cbom", {"action": "add_asset", "name": "xx asset", "asset_type": "protocol", "exception_id": "E-99"})
 
 
 async def test_resources_and_prompts(client):
@@ -155,7 +157,7 @@ def test_profile_overrides(tmp_path):
         standards.EXCEPTIONS[:] = saved_exc
 
 
-async def test_grade_legend_in_probe_many(fake_ssh, store):
+async def test_grade_legend_in_probe_many(fake_ssh, store, ssh_negotiated):
     from pqc_posture_mcp import standards
     for g in standards.GRADE_MEANING:
         row = standards.GRADE_LEGEND[g]
@@ -167,7 +169,7 @@ async def test_grade_legend_in_probe_many(fake_ssh, store):
 
     from pqc_posture_mcp.server import create_server
     async with Client(create_server(store=store)) as c:
-        r = await c.call_tool("pqc_probe_many", {"authorized_to_scan": True, "targets": [
+        r = await c.call_tool("pqc_probe_network", {"protocol": "many", "authorized_to_scan": True, "targets": [
             {"host": "127.0.0.1", "port": port, "protocol": "ssh"},
             {"host": "127.0.0.1", "port": port2, "protocol": "ssh"}]})
         d = r.data
