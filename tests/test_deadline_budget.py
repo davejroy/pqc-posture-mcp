@@ -29,7 +29,7 @@ def test_remaining_never_exceeds_budget_on_a_frozen_clock(monkeypatch, tick):
 
 
 def test_capability_probe_timeout_stays_within_budget_on_a_frozen_clock(monkeypatch):
-    """Regression for the Windows failure of test_capability_checks_are_cached_and_deadline_bound."""
+    """Reproduces, with a frozen clock, the assertion that test_capability_checks_are_cached_and_deadline_bound makes."""
     monkeypatch.setattr(deadline_mod.time, "monotonic", lambda: 100.0)
     tls_handshake.clear_capability_cache()
     seen: list[float | None] = []
