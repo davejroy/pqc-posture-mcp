@@ -98,10 +98,17 @@ def _fix_openssl(text: str, profile: str) -> FixResult:
 
 def _nginx_set(out: str, name_re: str, replacement: str, anchor_hazards: list[str]) -> tuple[str, bool]:
     """Replace a directive (even mid-line after `;`/`{`); return (text, found)."""
-    pat = r"(?im)(^|[;{])([ \t]*)" + name_re + r"[ \t]+[^;\n]+;"
-    if re.search(pat, out):
-        return re.sub(pat, lambda m: f"{m.group(1)}{m.group(2)}{replacement}", out), True
-    return out, False
+    pat = re.compile(r"(?i)(^|[;{])([ \t]*)" + name_re + r"[ \t][^;\n]+;")
+    found = False
+    lines = out.split("\n")
+    for i, line in enumerate(lines):
+        # A directive ends at `;`, so text after the last one cannot match; leaving it out keeps this linear.
+        stop = line.rfind(";") + 1
+        head, count = pat.subn(lambda m: f"{m.group(1)}{m.group(2)}{replacement}", line[:stop])
+        if count:
+            lines[i] = head + line[stop:]
+            found = True
+    return "\n".join(lines), found
 
 
 _LISTEN_LINE_RE = re.compile(r"(?i)[ \t]*listen[ \t]")
@@ -346,6 +353,27 @@ _IMAGE_UPGRADES: tuple[tuple[re.Pattern[str], str, str], ...] = (
 )
 
 
+_CURL_TOKEN_RE = re.compile(r"\bcurl\b|(?<=[ \t])(?:-k|--insecure)\b")
+
+
+def _curl_verify_tls(text: str) -> str:
+    """Replace the first -k/--insecure after each `curl` on a line with --tlsv1.3."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        parts: list[str] = []
+        pos = 0
+        after_curl = False
+        for m in _CURL_TOKEN_RE.finditer(line):
+            if m.group() == "curl":
+                after_curl = True
+            elif after_curl:
+                parts += [line[pos:m.start()].rstrip(" \t"), " --tlsv1.3"]
+                pos = m.end()
+                after_curl = False
+        lines[i] = "".join(parts) + line[pos:]
+    return "\n".join(lines)
+
+
 def _fix_dockerfile(text: str, profile: str) -> FixResult:
     changes: list[str] = []
     hazards: list[str] = []
@@ -380,9 +408,9 @@ def _fix_dockerfile(text: str, profile: str) -> FixResult:
     if re.search(r"(?i)NODE_TLS_REJECT_UNAUTHORIZED\s*(?:=\s*)?['\"]?0", out):
         hazards.append("NODE_TLS_REJECT_UNAUTHORIZED=0 also appears inside a multi-variable ENV or RUN line; remove it manually.")
 
-    curl_pat = re.compile(r"(\bcurl\b[^\n]*?)(?:[ \t]+-k\b|[ \t]+--insecure\b)")  # NOSONAR - bounded single-line curl arg
-    if curl_pat.search(out):
-        out = curl_pat.sub(r"\1 --tlsv1.3", out)
+    curl_fixed = _curl_verify_tls(out)
+    if curl_fixed != out:
+        out = curl_fixed
         changes.append("Replace curl -k/--insecure with --tlsv1.3")
         hazards.append("curl now verifies certificates: downloads from hosts with private or broken certificates fail until the CA is trusted.")
     return out, changes, "docker build . && docker run --rm <image> openssl version", hazards

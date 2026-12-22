@@ -56,7 +56,39 @@ def test_nginx_insert_point_is_unchanged(before, after):
     assert generate_fix("nginx", before + groups)["patched_text"] == after.replace("@", ADDED) + groups
 
 
-@pytest.mark.parametrize("unit", ["{listen ssl ", "{listen ", "listen ssl ", "{listen\t \t", "; listen 80", "{ "])
+@pytest.mark.parametrize("before,after", [
+    ("ssl_protocols TLSv1.2 TLSv1.3;", "@"),
+    ("\t SSL_Protocols\tTLSv1.2; # old", "\t @ # old"),
+    ("server { ssl_protocols TLSv1.2; }", "server { @ }"),
+    ("a b;ssl_protocols TLSv1.2;", "a b;@"),
+    ("ssl_protocols  ;", "@"),
+    ("a b; ssl_protocols TLSv1; c d; ssl_protocols TLSv1.1;", "a b; @ c d; @"),
+    ("ssl_protocols TLSv1;ssl_protocols TLSv1.1;", "@ssl_protocols TLSv1.1;"),
+    ("ssl_protocols TLSv1.2;\nssl_protocols TLSv1.1;", "@\n@"),
+    ("ssl_protocols TLSv1.2;\r\nroot /x;\r", "@\r\nroot /x;\r"),
+])
+def test_nginx_directive_replacement_is_unchanged(before, after):
+    groups = "\nssl_conf_command Groups MLKEM1024:SecP384r1MLKEM1024;\n"
+    assert generate_fix("nginx", before + groups)["patched_text"] == after.replace("@", ADDED) + groups
+
+
+@pytest.mark.parametrize("line", [
+    "ssl_protocols ;", "ssl_protocols TLSv1.2", "xssl_protocols TLSv1.2;", "# ssl_protocols TLSv1.2;", "ssl_protocolsx a;",
+])
+def test_nginx_lines_that_are_not_the_directive_are_left_alone(line):
+    patched = generate_fix("nginx", line + "\nlisten 443 ssl;\n")["patched_text"]
+    assert patched.startswith(line + "\n") and patched.count(ADDED) == 1
+
+
+def test_nginx_groups_directive_replacement_is_unchanged():
+    text = f"{ADDED}\n  ssl_ecdh_curve X25519;\n  ssl_conf_command  \tGroups X25519;\n  ssl_conf_command Options KTLS;\n"
+    new = "ssl_conf_command Groups MLKEM1024:SecP384r1MLKEM1024;"
+    assert generate_fix("nginx", text)["patched_text"] == f"{ADDED}\n  {new}\n  {new}\n  ssl_conf_command Options KTLS;\n"
+
+
+@pytest.mark.parametrize("unit", ["{listen ssl ", "{listen ", "listen ssl ", "{listen\t \t", "; listen 80", "{ ",
+                                  "ssl_protocols" + " " * 98_000, "{ssl_protocols x", "{ssl_protocols ;",
+                                  "{ssl_ecdh_curve ", "{ssl_conf_command "])
 def test_nginx_fix_is_linear(unit):
     text = (unit * (99_000 // len(unit) + 1))[:99_000]
     assert _seconds(generate_fix, "nginx", text) < BUDGET_S
@@ -103,9 +135,36 @@ def test_node_tls_leftover_hazard_is_unchanged(assignment, flagged):
     "FROM --a" + " " * 90_000,
     "FROM " + "a" * 90_000,
     "FROM" + " " * 90_000,
+    "RUN " + "curl " * 19_000,
+    "RUN curl" + " " * 90_000 + "x",
+    "RUN curl" + " -kx" * 22_000,
+    "RUN " + "curl -k " * 12_000,
 ])
 def test_dockerfile_fix_is_linear(text):
     assert _seconds(generate_fix, "dockerfile", text) < BUDGET_S
+
+
+@pytest.mark.parametrize("before,after", [
+    ("curl -k https://a", "curl@ https://a"),
+    ("curl \t --insecure https://a", "curl@ https://a"),
+    ("curl -fsSL  -k https://a -o b", "curl -fsSL@ https://a -o b"),
+    ("curl -k a && curl --insecure b", "curl@ a && curl@ b"),
+    ("curl -k a --insecure", "curl@ a --insecure"),
+    ("curl a; curl b -k", "curl a; curl b@"),
+    ("/usr/bin/curl -k a", "/usr/bin/curl@ a"),
+    ("wget -k a && curl -k b", "wget -k a && curl@ b"),
+    ("curl a\\\n -k", "curl a\\\n -k"),
+    ("curl -kL a", "curl -kL a"),
+    ("curl --insecurely a", "curl --insecurely a"),
+    ("curl a-k", "curl a-k"),
+    ("mycurl -k a", "mycurl -k a"),
+    ("curlx -k a", "curlx -k a"),
+    ("CURL -k a", "CURL -k a"),
+])
+def test_curl_flag_replacement_is_unchanged(before, after):
+    result = generate_fix("dockerfile", f"FROM scratch\nRUN {before}\n")
+    assert result["patched_text"] == "FROM scratch\nRUN " + after.replace("@", " --tlsv1.3") + "\n"
+    assert any("curl" in c for c in result["changes"]) is (before != after)
 
 
 # --------------------------------------------------------------------- Codex config.toml headers
