@@ -53,16 +53,19 @@ jobs:
           uv run mypy
       - name: Run pytest
         run: uv run pytest -q -rs
-      - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+      # Line AND branch coverage, one run per OS, so platform-only code (Windows locking, BSD/macOS
+      # symlink errors) is measured where it actually runs. Codecov merges the three uploads.
+      - name: Coverage report (one Python per OS, line + branch, excludes wall-clock timing microbenchmarks)
+        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
+        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
       # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
-      # upload never fails CI. Coverage is also imported by SonarCloud (sonar.python.coverage.reportPaths).
+      # upload never fails CI. The Linux report is also imported by SonarCloud (sonar.python.coverage.reportPaths).
       - name: Upload coverage to Codecov (pinned SHA)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
+          flags: ${{ runner.os }}
           fail_ci_if_error: false
 
   supply-chain:
