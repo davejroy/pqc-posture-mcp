@@ -474,9 +474,13 @@ def test_capability_checks_are_cached_and_deadline_bound(monkeypatch):
     tls_handshake.clear_capability_cache()
     calls: list[tuple] = []
     real = subprocess.run
+    me = threading.get_ident()
 
     def counting(cmd, *a, **kw):
-        calls.append((cmd[0], kw.get("timeout")))
+        # The patch replaces subprocess.run process-wide, so a worker thread left over from an
+        # earlier test can call it too. Count only this test's own calls.
+        if threading.get_ident() == me:
+            calls.append((cmd[0], kw.get("timeout")))
         return real(cmd, *a, **kw)
 
     monkeypatch.setattr(tls_handshake.subprocess, "run", counting)
