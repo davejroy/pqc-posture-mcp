@@ -26,6 +26,8 @@ This release closes the findings from the v2.0.1 security and supply-chain revie
 - **Math engine ([#43](https://github.com/davejroy/pqc-posture-mcp/pull/43)):** The firewall verifier now reports unauthorized exposure and admin-plane exposure. The zero-trust graph fails closed on unknown or invalid input. Planner and drift wording now match what the math guarantees.
 - **Remediation ([#41](https://github.com/davejroy/pqc-posture-mcp/pull/41)):** Suggested fixes stay syntax-valid and come with `hazards` and a `validation` result. Dockerfile digests, swanctl blocks, Terraform replacements and sshd client compatibility are handled safely. SBOM and sshd/nginx detection gaps are closed.
 
+## Grading changes
+
 - **Pure ML-KEM grades and HelloRetryRequest evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21)):** new `P768` and `P512` grades, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph. The HelloRetryRequest parser now needs exact lengths, rejects repeated extensions, and gives no credit for a plain ServerHello or an HRR without a selected group.
 
 ## Build and release
