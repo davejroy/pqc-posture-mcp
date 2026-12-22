@@ -23,7 +23,7 @@ from pqc_posture_mcp import __version__, integrity, standards
 
 DISCLAIMER = ("Engineering evidence produced by automated checks, not a compliance attestation. "
               "Policy text is paraphrased; the cited documents govern.")
-PQ_GOOD = {"S", "H1024", "H768"}
+PQ_GOOD = {"S", "H1024", "H768", "P768"}
 KEX_PROTOCOLS = {"tls", "ssh", "ipsec", "ike", "wireguard"}
 
 REQUIREMENTS: tuple[dict, ...] = (

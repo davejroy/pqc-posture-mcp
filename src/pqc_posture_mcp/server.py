@@ -63,7 +63,7 @@ Use the unified 15-tool v2.0.0 surface (`pqc_<verb>_<noun>`):
 - algorithmic Zero-Trust & PQC solvers: `pqc_verify_zero_trust` (topology, segmentation, firewall),
   `pqc_plan_migration` (budget-aware heuristic planner: stochastic Mosca + DAG scheduler), `pqc_watch_drift` (anytime-valid
   Page/CUSUM e-detector), and `pqc_check_health` (zero-network diagnostics).
-Grades: S pure ML-KEM-1024 > H1024 > H768 > HX (sntrup761) > CPSK > C > FAIL / UNVERIFIED.
+Grades: S pure ML-KEM-1024 > H1024 > H768 > P768 (pure ML-KEM-768) > HX (sntrup761) > P512 (pure ML-KEM-512) > CPSK > C > FAIL / UNVERIFIED.
 UNVERIFIED = post-quantum key exchange advertised but not confirmed by a completed handshake on
 this probe host; it is scored like FAIL (never meets a profile) but shown separately.
 Explain grades in plain English using `legend` / `plain` fields, never describe FAIL or
@@ -419,7 +419,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         Credits a group only after a real stack verifies ServerHello, key share, and Finished
         (PQ groups require Python 3.15+ or OpenSSL 3.5 CLI). Captures leaf certificate metadata
         and records probe history. Requires authorized_to_scan=true and an allowlisted target;
-        raises ToolError on scope or authorization violations. Returns grade (S/H1024/H768/HX/C/FAIL/UNVERIFIED),
+        raises ToolError on scope or authorization violations. Returns grade (S/H1024/H768/P768/HX/P512/C/FAIL/UNVERIFIED),
         accepted_groups, cert_label, gap block, legend, and SHA-512 integrity envelope.
         """
         try:
@@ -712,7 +712,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         version: Annotated[str | None, Field(max_length=20, description="Optional protocol or component version string, e.g. '1.3' or '2.0'")] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Algorithm names such as ML-KEM-1024, SecP384r1MLKEM1024, ML-DSA-87, AES-256-GCM, SHA-512")] = None,
         cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(max_length=64, description="Optional cipher suite names, e.g. TLS_AES_256_GCM_SHA384")] = None,
-        grade: Annotated[str | None, Field(max_length=12, description="Optional posture grade: S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED")] = None,
+        grade: Annotated[str | None, Field(max_length=12, description="Optional posture grade: S, H1024, H768, P768, HX, P512, CPSK, C, FAIL, or UNVERIFIED")] = None,
         exception_id: Annotated[str | None, Field(pattern=r"^[A-Z]{1,6}-\d{1,4}$", description="Optional registered exception ID covering this asset, e.g. 'E-04'")] = None,
         owner: Annotated[str | None, Field(max_length=80, description="Optional responsible team or individual owner name")] = None,
         notes: Annotated[str | None, Field(max_length=1000, description="Optional engineering notes (never include secrets or private keys)")] = None,
@@ -816,7 +816,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
 
     @reg.tool(annotations={**RO, "title": "List CBOM assets"}, tags={"cbom"})
     def pqc_cbom_list(
-        grade: Annotated[str | None, Field(max_length=12, description="Optional exact grade filter (S, H1024, H768, HX, CPSK, C, FAIL, or UNVERIFIED); omit to return all stored assets")] = None,
+        grade: Annotated[str | None, Field(max_length=12, description="Optional exact grade filter (S, H1024, H768, P768, HX, P512, CPSK, C, FAIL, or UNVERIFIED); omit to return all stored assets")] = None,
     ) -> dict:
         """List cryptographic assets stored in the local CBOM, ordered worst-grade first.
 

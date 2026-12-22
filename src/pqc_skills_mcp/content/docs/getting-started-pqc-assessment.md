@@ -35,7 +35,7 @@ What the example targets mean (use your own, these are placeholders):
 - To find your own, check your router or firewall device list, your DHCP leases, or run `ip addr` on the host itself.
 - The probe tool only reaches private, loopback and similar internal addresses by default. Public addresses are refused until you add them to `PQC_ALLOWED_TARGETS`.
 
-Each probe result carries a plain-English legend for the grades it returns. The scale, best to worst: **S** pure ML-KEM-1024, **H1024** SecP384r1MLKEM1024, **H768** ML-KEM-768 hybrids, **HX** sntrup761 (not NIST), **CPSK** classical plus a PSK, **C** classical, **FAIL** / **UNVERIFIED**. UNVERIFIED means the server advertises post-quantum key exchange but this probe host could not confirm it (OpenSSL < 3.5, or SSH negotiation off); it is scored like FAIL and never counts as meeting a profile.
+Each probe result carries a plain-English legend for the grades it returns. The scale, best to worst: **S** pure ML-KEM-1024, **H1024** SecP384r1MLKEM1024, **H768** ML-KEM-768 hybrids, **P768** pure ML-KEM-768 (no hybrid), **HX** sntrup761 (not NIST), **P512** pure ML-KEM-512 (below baseline), **CPSK** classical plus a PSK, **C** classical, **FAIL** / **UNVERIFIED**. UNVERIFIED means the server advertises post-quantum key exchange but this probe host could not confirm it (OpenSSL < 3.5, or SSH negotiation off); it is scored like FAIL and never counts as meeting a profile.
 
 ## 3. Lint the configs that set those grades
 

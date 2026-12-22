@@ -49,7 +49,9 @@ Override these rows with `PQC_PROFILE_FILE` (see the README).
 | S | key exchange: pure ML-KEM-1024 confirmed by a completed handshake. CNSA 2.0 also needs ML-DSA-87 certificates, AES-256 and SHA-384, which this probe does not fully check |
 | H1024 | hybrid SecP384r1MLKEM1024 (category 5 hybrid) |
 | H768 | hybrid ML-KEM-768 (X25519MLKEM768 or SecP256r1MLKEM768) |
+| P768 | pure ML-KEM-768 (NIST security category 3, post-quantum only, no classical hybrid component) |
 | HX | post-quantum hybrid that is not a NIST algorithm (sntrup761) |
+| P512 | pure ML-KEM-512 (NIST security category 1, below the transition baseline) |
 | CPSK | classical key exchange mixed with a 256-bit pre-shared key (WireGuard PSK): quantum-resistant only if the PSK never crossed a classical channel |
 | C | classical only: harvest-now-decrypt-later exposed |
 | FAIL | no TLS 1.3 / unreachable / not the expected protocol |

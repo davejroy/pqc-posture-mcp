@@ -257,8 +257,10 @@ def gap_summary(results: list[dict]) -> dict:
         by_both.setdefault(sv, {}).setdefault(r["grade"], 0)
         by_both[sv][r["grade"]] += 1
 
-    needs = [{**_tag(r), "why": "classical only" if r["grade"] == "C" else "not a NIST algorithm"}
-             for g in ("C", "HX") for r in rs if r["grade"] == g]
+    why = {"C": "classical only", "HX": "not a NIST algorithm",
+           "P512": "pure ML-KEM-512, below the category 3 baseline",
+           "P768": "pure ML-KEM-768 without a hybrid; check client support and profile"}
+    needs = [{**_tag(r), "why": why[g]} for g in ("C", "HX", "P512", "P768") for r in rs if r["grade"] == g]
     blocked = [{**_tag(r), "blocker_fact_id": r["gap"].get("blocker_fact_id"),
                 "exception_id": r["gap"].get("exception_id"), "revisit": r["gap"].get("revisit")}
                for r in rs if r["gap"]["blocked"]]
@@ -279,6 +281,9 @@ def gap_summary(results: list[dict]) -> dict:
         "Fix first: recorded traffic can be decrypted later. Use the fix_steps in each gap block.")
     add("Not a NIST algorithm (HX)", [_tag(r) for r in rs if r["grade"] == "HX"],
         "Add the ML-KEM option first and keep the old one as a fallback.")
+    add("Pure ML-KEM groups below the profile (P768 / P512)",
+        [_tag(r) for r in rs if r["grade"] in ("P768", "P512") and r["gap"].get("meets_profile_T") is False],
+        "Use a standardized hybrid group (X25519MLKEM768 or stronger) where the profile requires one; remove MLKEM512.")
     add("TLS hybrid-768 that can reach hybrid-1024", [_tag(r) for r in rs
         if r["grade"] == "H768" and service_of(r) in ("tls", "postgres") and r["gap"]["next_grade"] == "H1024"
         and not r["gap"]["blocked"]],
@@ -346,6 +351,9 @@ def _bottom_line(rs: list[dict], profile: str) -> str:
         return f"{c} of {n} endpoints {'is' if c == 1 else 'are'} classical only: fix {'it' if c == 1 else 'those'} first. {ok} of {n} meet profile {profile}."
     if hx:
         return f"{hx} of {n} endpoints {'uses' if hx == 1 else 'use'} a non-NIST post-quantum algorithm. {ok} of {n} meet profile {profile}."
+    pure = sum(r["grade"] in ("P768", "P512") and r["gap"].get(f"meets_profile_{profile}") is False for r in rs)
+    if pure:
+        return f"{pure} of {n} endpoints {'uses' if pure == 1 else 'use'} a pure ML-KEM group below profile {profile}. {ok} of {n} meet profile {profile}."
     if f or u:
         parts = []
         if f:
@@ -444,7 +452,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
     run_at = run_at or datetime.now(UTC).strftime("%Y-%m-%d")
     pairs = [(service_of(r), r["grade"]) for r in rs]
     meets_n = sum(r["gap"][f"meets_profile_{profile}"] is True for r in rs)
-    pq_n = sum(r["grade"] in ("S", "H1024", "H768") for r in rs)
+    pq_n = sum(r["grade"] in ("S", "H1024", "H768", "P768") for r in rs)
     urgent_n = sum(r["grade"] in ("C", "HX") for r in rs)
     blocked_n = len(summ["blocked_by_ecosystem"])
     fail_n = sum(r["grade"] == "FAIL" for r in rs)
@@ -474,7 +482,7 @@ def render_report(results: list[dict], *, profile: str = "T", title: str | None 
         ["Endpoints Assessed", f"{len(rs)} ({scope})", "IN SCOPE"],
         [f"Meets Profile {profile}", f"{meets_n} of {len(rs)} {_progress_bar(meets_n, len(rs))}",
          "PASS" if len(rs) and meets_n == len(rs) else ("ACTION REQUIRED" if len(rs) else "NO DATA")],
-        ["Post-Quantum Key Exchange (S / H1024 / H768)", f"{pq_n} of {len(rs)} {_progress_bar(pq_n, len(rs))}",
+        ["Post-Quantum Key Exchange (S / H1024 / H768 / P768)", f"{pq_n} of {len(rs)} {_progress_bar(pq_n, len(rs))}",
          "STRONG" if len(rs) and pq_n == len(rs) else ("MIXED" if pq_n else "EXPOSED")],
         ["Immediate Remediation (Classical C / Non-NIST HX)", str(urgent_n),
          "CLEAR" if urgent_n == 0 else "URGENT - FIX FIRST"],

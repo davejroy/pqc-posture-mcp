@@ -45,7 +45,9 @@ HNDL_EXPOSURE: dict[str, float] = {
     "S": 0.0,
     "H1024": 0.0,
     "H768": 0.05,    # NIST Cat 3 (safe against HNDL; small CNSA 2.0 policy gap)
+    "P768": 0.05,    # pure ML-KEM-768: NIST Cat 3 PQ, no classical hedge
     "HX": 0.15,      # non-NIST PQ (sntrup761)
+    "P512": 0.10,    # pure ML-KEM-512: NIST Cat 1, below the transition baseline
     "CPSK": 0.25,    # depends on out-of-band PSK secrecy
     "C": 1.0,        # classical only: 100% HNDL exposed
     "FAIL": 0.65,    # unknown/ungraded risk weight
@@ -176,7 +178,7 @@ def plan_migration(
 
     Each asset dict supports:
       - ``id`` (str): unique identifier (or ``host:port`` / ``name``); duplicates are rejected
-      - ``grade`` (str): S | H1024 | H768 | HX | CPSK | C | FAIL | UNVERIFIED
+      - ``grade`` (str): S | H1024 | H768 | P768 | HX | P512 | CPSK | C | FAIL | UNVERIFIED
       - ``effort_hours`` (float, default 8.0): engineering hours to upgrade (0.5 .. 1e6)
       - ``migration_years`` (float, default 1.0): Mosca Y, time to migrate (0 .. 100)
       - ``shelf_life_years`` (float, default 7.0): Mosca X, confidentiality lifetime (0 .. 100)

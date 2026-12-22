@@ -176,8 +176,9 @@ def fallback_note(classical: list[str] | None = None) -> str:
 # A transition v_old -> v_new is strictly non-regressing iff v_old <= v_new
 # componentwise; incomparable moves are surfaced cleanly as Pareto trade-offs.
 
-_KEM_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 5}
-_HEDGE_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "S": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
+_KEM_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "CPSK": 2, "HX": 3, "P512": 3, "H768": 4, "P768": 4, "H1024": 5, "S": 5}
+# Pure ML-KEM grades (S, P768, P512) carry no classical hedge.
+_HEDGE_AXIS = {"FAIL": 0, "UNVERIFIED": 0, "C": 1, "S": 1, "P768": 1, "P512": 1, "CPSK": 2, "HX": 2, "H768": 2, "H1024": 3}
 _SIG_AXIS = {
     "unparsed": 0, "unknown": 0, "md5-or-sha1": 0, "dsa": 1, "rsa-1024": 1,
     "rsa-2048": 2, "p-256": 2, "ed25519": 2, "rsa-3072": 3, "p-384": 3,
@@ -301,6 +302,8 @@ _KEM_WIRE_BYTES: dict[str, tuple[int, int]] = {
     "S": (1568, 1568),       # ML-KEM-1024 (FIPS 203)
     "H1024": (1665, 1665),   # SecP384r1 (97 B) + ML-KEM-1024 (1568 B)
     "H768": (1216, 1120),    # X25519 (32 B) + ML-KEM-768 (1184 B ek / 1088 B ct)
+    "P768": (1184, 1088),    # pure ML-KEM-768 (FIPS 203)
+    "P512": (800, 768),      # pure ML-KEM-512 (FIPS 203)
     "HX": (1190, 1071),      # sntrup761 + X25519
     "CPSK": (65, 65),
     "C": (65, 65),           # ECDHE P-256/X25519 baseline

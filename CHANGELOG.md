@@ -2,6 +2,14 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased — Pure ML-KEM Grades & Strict HelloRetryRequest Evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21))
+
+- Added `P768` (pure ML-KEM-768) and `P512` (pure ML-KEM-512) grades. They were previously reported as the hybrid `H768` grade and as classical `C`. Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL / UNVERIFIED`, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph.
+- Tightened HelloRetryRequest parsing: exact handshake and extension lengths, no duplicate extensions, and no credit for a plain ServerHello or an HRR without a selected group.
+- Updated the reviewed tool-surface and gap-report snapshots, the generated reference profile and the skills manifest; added `docs/research/pqc-readiness-evidence-2026-12.md`.
+
+---
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.

@@ -87,8 +87,8 @@ GRADE_FOR_GROUP = {
     "SecP384r1MLKEM1024": "H1024",
     "X25519MLKEM768": "H768",
     "SecP256r1MLKEM768": "H768",
-    "MLKEM768": "H768",
-    "MLKEM512": "C",
+    "MLKEM768": "P768",  # pure ML-KEM-768: post-quantum only, not the H768 hybrid
+    "MLKEM512": "P512",  # pure ML-KEM-512: NIST category 1, below the transition baseline
 }
 
 CIPHER_SUITES = {
@@ -220,7 +220,12 @@ def _read_record(sock: socket.socket, deadline: Deadline) -> tuple[int, bytes]:
 
 
 def parse_server_response(ctype: int, payload: bytes) -> tuple[bool, str, int | None, int | None]:
-    """Return (is_hrr_or_sh, detail, selected_group, cipher). Never raises on short bodies."""
+    """Return (is_valid_hrr, detail, selected_group, cipher). Never raises on short bodies.
+
+    The probe sends an empty key_share, so only a well-formed TLS 1.3 HelloRetryRequest that
+    names a group is evidence the server advertises that group. Lengths must match exactly,
+    extensions may not repeat, and a plain ServerHello is not accepted as evidence.
+    """
     if ctype == 21:
         desc = payload[1] if len(payload) >= 2 else -1
         return False, f"alert:{ALERTS.get(desc, desc)}", None, None
@@ -229,7 +234,9 @@ def parse_server_response(ctype: int, payload: bytes) -> tuple[bool, str, int | 
     if len(payload) < 4:
         return False, "malformed ServerHello", None, None
     hs_len = int.from_bytes(payload[1:4], "big")
-    body = payload[4:4 + hs_len] if hs_len else payload[4:]
+    if hs_len != len(payload) - 4:
+        return False, "malformed handshake length", None, None
+    body = payload[4:]
     if len(body) < 38:
         return False, "short ServerHello", None, None
     random = body[2:34]
@@ -238,33 +245,46 @@ def parse_server_response(ctype: int, payload: bytes) -> tuple[bool, str, int | 
         return False, "malformed ServerHello", None, None
     p = 35 + sid_len
     if p + 3 > len(body):
-        return False, "malformed ServerHello", None, None
+        return False, "malformed ServerHello: truncated session or cipher fields", None, None
     cipher = struct.unpack("!H", body[p:p + 2])[0]
     p += 3
     if p + 2 > len(body):
         return False, "ServerHello without extensions (TLS 1.2 or older)", None, cipher
     ext_len = struct.unpack("!H", body[p:p + 2])[0]
     p += 2
-    if p + ext_len > len(body) or ext_len > 16_384:
-        return False, "malformed ServerHello", None, cipher
     end = p + ext_len
+    if end != len(body) or ext_len > 16_384:
+        return False, "malformed extensions length", None, cipher
     selected_group = None
     version = None
-    while p + 4 <= end:
+    seen: set[int] = set()
+    while p < end:
+        if p + 4 > end:
+            return False, "malformed ServerHello: truncated extension header", None, cipher
         etype, elen = struct.unpack("!HH", body[p:p + 4])
-        if elen < 0 or p + 4 + elen > end:
-            return False, "malformed ServerHello", None, cipher
-        data = body[p + 4:p + 4 + elen]
-        if etype == 0x0033 and len(data) >= 2:
+        p += 4
+        if p + elen > end:
+            return False, "malformed ServerHello: truncated extension data", None, cipher
+        data = body[p:p + elen]
+        p += elen
+        if etype in seen:
+            return False, "malformed ServerHello: duplicate extension", None, cipher
+        seen.add(etype)
+        if etype == 0x0033:
+            if len(data) < 2:
+                return False, "malformed key_share extension", None, cipher
             selected_group = struct.unpack("!H", data[:2])[0]
-        elif etype == 0x002B and len(data) >= 2:
-            version = struct.unpack("!H", data[:2])[0]
-        p += 4 + elen
+        elif etype == 0x002B:
+            if len(data) != 2:
+                return False, "malformed supported_versions extension", None, cipher
+            version = struct.unpack("!H", data)[0]
     if version != 0x0304:
         return False, "server did not negotiate TLS 1.3", None, cipher
-    if random == HRR_RANDOM:
-        return True, "hello_retry_request", selected_group, cipher
-    return True, "server_hello", selected_group, cipher
+    if random != HRR_RANDOM:
+        return False, "server_hello_without_hello_retry_request", None, cipher
+    if selected_group is None:
+        return False, "hello_retry_request_without_selected_group", None, cipher
+    return True, "hello_retry_request", selected_group, cipher
 
 
 def _hrr_probe(host: str, port: int, group: str, *, sni: str | None,

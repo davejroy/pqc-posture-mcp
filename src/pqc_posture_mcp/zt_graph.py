@@ -39,7 +39,7 @@ from typing import Any
 
 # Ordered trust scales (higher = stronger)
 PQC_LEVEL: dict[str, int] = {
-    "FAIL": 0, "UNVERIFIED": 0, "NONE": 0, "PLAINTEXT": 0, "C": 1, "CPSK": 2, "HX": 3, "H768": 4, "H1024": 5, "S": 6,
+    "FAIL": 0, "UNVERIFIED": 0, "NONE": 0, "PLAINTEXT": 0, "C": 1, "CPSK": 2, "HX": 3, "P512": 3, "H768": 4, "P768": 4, "H1024": 5, "S": 6,
 }
 PQC_FROM_LEVEL: dict[int, str] = {0: "NONE/FAIL/UNVERIFIED", 1: "C", 2: "CPSK", 3: "HX", 4: "H768", 5: "H1024", 6: "S"}
 
