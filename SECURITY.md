@@ -37,18 +37,18 @@ What is signed or attested today (exactly what `.github/workflows/release.yml` p
 |---|---|
 | Git tags `v2.0.1` and later | SSH-signed (Ed25519) by the maintainer. Earlier tags are unsigned. GitHub may show the tag as "Unverified" until the signing key/email is registered on the maintainer's account; verify locally with the allowed-signers file below. |
 | PyPI wheel / sdist and `SHA512SUMS` | GitHub build-provenance (SLSA v1) and CycloneDX SBOM attestations; Sigstore Cosign keyless signatures (`*.sig`, `*.pem`, `*.sigstore.json`). |
-| GHCR image `ghcr.io/davejroy/pqc-posture-mcp:v2.0.2` | GitHub build-provenance attestation only (no Cosign signature on the image yet). |
-| `SHA512SUMS.mldsa87.sig` (when attached) | ML-DSA-87 signature made offline by the maintainer with `scripts/pqc_sign.sh`. |
+| GHCR image `ghcr.io/davejroy/pqc-posture-mcp:v2.1.0` | GitHub build-provenance attestation, plus a Sigstore Cosign keyless signature and CycloneDX SBOM attestation on the image digest (from v2.1.0). |
+| `SHA512SUMS.mldsa87.sig` | ML-DSA-87 signature made offline by the maintainer with `scripts/release_sign_publish.sh` before the draft release is published (from v2.1.0). Verify with `keys/pqc-release-mldsa87.pub`, see [`keys/README.md`](keys/README.md). |
 
 ```bash
 # 1. Verify an SSH-signed release tag (v2.0.1+) against an allowed-signers file
 cat > allowed_signers <<'SIGNERS'
 info@tyrvant.com namespaces="git" ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJ39aIfCjT3vr4eN8QOmmk2OucIycZD9f0VnxFOT4Ula
 SIGNERS
-git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2.0.2
+git -c gpg.format=ssh -c gpg.ssh.allowedSignersFile=allowed_signers tag -v v2.1.0
 
 # 2. Verify GitHub SLSA build provenance and SBOM attestation (Python package)
-gh attestation verify dist/pqc_posture_mcp-2.0.2-py3-none-any.whl --owner davejroy
+gh attestation verify dist/pqc_posture_mcp-2.1.0-py3-none-any.whl --owner davejroy
 
 # 3. Verify the Sigstore Cosign keyless signature on SHA512SUMS
 cosign verify-blob --bundle SHA512SUMS.sigstore.json \
@@ -57,7 +57,7 @@ cosign verify-blob --bundle SHA512SUMS.sigstore.json \
   SHA512SUMS
 
 # 4. Verify the container image's build provenance
-gh attestation verify oci://ghcr.io/davejroy/pqc-posture-mcp:v2.0.2 --owner davejroy
+gh attestation verify oci://ghcr.io/davejroy/pqc-posture-mcp:v2.1.0 --owner davejroy
 
 # 5. Verify repository file manifest integrity (SHA-512)
 python scripts/make_manifest.py --check .
