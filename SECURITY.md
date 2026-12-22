@@ -38,7 +38,7 @@ What is signed or attested today (exactly what `.github/workflows/release.yml` p
 | Git tags `v2.0.1` and later | SSH-signed (Ed25519) by the maintainer. Earlier tags are unsigned. GitHub may show the tag as "Unverified" until the signing key/email is registered on the maintainer's account; verify locally with the allowed-signers file below. |
 | PyPI wheel / sdist and `SHA512SUMS` | GitHub build-provenance (SLSA v1) and CycloneDX SBOM attestations; Sigstore Cosign keyless signatures (`*.sig`, `*.pem`, `*.sigstore.json`). |
 | GHCR image `ghcr.io/davejroy/pqc-posture-mcp:v2.1.0` | GitHub build-provenance attestation, plus a Sigstore Cosign keyless signature and CycloneDX SBOM attestation on the image digest (from v2.1.0). |
-| `SHA512SUMS.mldsa87.sig` | ML-DSA-87 signature made offline by the maintainer with `scripts/release_sign_publish.sh` before the draft release is published (from v2.1.0). Verify with `keys/pqc-release-mldsa87.pub`, see [`keys/README.md`](keys/README.md). |
+| `SHA512SUMS.mldsa87.sig` | Planned: an ML-DSA-87 signature made offline by the maintainer with `scripts/release_sign_publish.sh` before the draft release is published. No release carries it yet; v2.1.0 shipped without it because the offline key had not been made. This row will name the first release that has it. Verify with `keys/pqc-release-mldsa87.pub`, see [`keys/README.md`](keys/README.md). |
 
 ```bash
 # 1. Verify an SSH-signed release tag (v2.0.1+) against an allowed-signers file

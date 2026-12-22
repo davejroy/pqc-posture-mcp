@@ -16,6 +16,8 @@ This release closes the findings from the v2.0.1 security and supply-chain revie
 - **Audit log:** the log is verified on start, and a broken chain stops the server by default. Set `MCP_AUDIT_ON_BROKEN_CHAIN=rotate` to start a new linked segment instead. Remote and pqc-all servers that already log to `MCP_AUDIT_FILE` will likely need this once.
 - **Empty scans:** a scan with no evidence now scores `N/A`, not `A+`, and a partial or empty scan fails a `--fail-on` gate unless you pass `--allow-incomplete`.
 
+- **Grades:** pure ML-KEM-768 now grades `P768` (it was reported as hybrid `H768`) and pure ML-KEM-512 grades `P512` (it was reported as classical `C`). Scale: `S > H1024 > H768 > P768 > HX > P512 > CPSK > C > FAIL / UNVERIFIED`. Update any gate or dashboard that matches on grade names.
+
 ## Security fixes
 
 - **Remote server and auth ([#40](https://github.com/davejroy/pqc-posture-mcp/pull/40)):** Fixed a ReDoS in config linting that could stall the remote server. Rate limits now key on the verified client, not an unverified header. Mounted servers share one audit chain. An empty or broken tokens file now fails closed. Added a per-tool time budget (`MCP_TOOL_TIMEOUT_S`, default 300 s).
@@ -24,9 +26,11 @@ This release closes the findings from the v2.0.1 security and supply-chain revie
 - **Math engine ([#43](https://github.com/davejroy/pqc-posture-mcp/pull/43)):** The firewall verifier now reports unauthorized exposure and admin-plane exposure. The zero-trust graph fails closed on unknown or invalid input. Planner and drift wording now match what the math guarantees.
 - **Remediation ([#41](https://github.com/davejroy/pqc-posture-mcp/pull/41)):** Suggested fixes stay syntax-valid and come with `hazards` and a `validation` result. Dockerfile digests, swanctl blocks, Terraform replacements and sshd client compatibility are handled safely. SBOM and sshd/nginx detection gaps are closed.
 
+- **Pure ML-KEM grades and HelloRetryRequest evidence ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21)):** new `P768` and `P512` grades, wired through the legend, next-level steps, linter, gap report, evidence pack, migration planner, posture lattice and ZT graph. The HelloRetryRequest parser now needs exact lengths, rejects repeated extensions, and gives no credit for a plain ServerHello or an HRR without a selected group.
+
 ## Build and release
 
-- **Signed releases ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42)):** The workflow now creates a draft release. The maintainer adds an offline ML-DSA-87 signature over `SHA512SUMS` with `scripts/release_sign_publish.sh`, then publishes. PyPI and GHCR uploads run behind the `pypi` and `ghcr` approval environments. The GHCR image is Cosign-signed by digest. Containers are built from the hash-locked `uv.lock`. `pqc-setup` is safer with unusual config layouts.
+- **Signed releases ([#42](https://github.com/davejroy/pqc-posture-mcp/pull/42)):** The workflow now creates a draft release, and `scripts/release_sign_publish.sh` adds an offline ML-DSA-87 signature over `SHA512SUMS` before publishing. v2.1.0 shipped without that signature because the offline key had not been made yet; the first release that carries it will be named in `SECURITY.md`. PyPI and GHCR uploads run in the `pypi` and `ghcr` deployment environments, which can require a maintainer approval. The GHCR image is Cosign-signed by digest. Containers are built from the hash-locked `uv.lock`. `pqc-setup` is safer with unusual config layouts.
 - **CI ([#50](https://github.com/davejroy/pqc-posture-mcp/pull/50)):** Every GitHub Action is pinned by SHA to its newest stable release, and every pull request builds both container images.
 - **Dependencies ([#71](https://github.com/davejroy/pqc-posture-mcp/pull/71)):** Rolled up Dependabot updates #59 to #70 and aligned `uv` 0.14.0 everywhere.
 - **Docs ([#58](https://github.com/davejroy/pqc-posture-mcp/pull/58)):** `SECURITY.md` now publishes the Ed25519 tag-signing key and its fingerprint.
@@ -48,6 +52,6 @@ pip install --upgrade pqc-posture-mcp==2.1.0
 ## Integrity & Verification
 
 - **Git Tag:** SSH-signed (Ed25519); verify with the allowed-signers file in [`SECURITY.md`](../SECURITY.md#verifying-signed-tags-releases--provenance)
-- **Release Assets:** `SHA512SUMS` with an offline ML-DSA-87 signature (`SHA512SUMS.mldsa87.sig`, key in [`keys/`](../keys/README.md)) and keyless Sigstore Cosign signatures (`*.sig`, `*.pem`, `*.sigstore.json`), plus `.mcpb` bundles
+- **Release Assets:** `SHA512SUMS` with keyless Sigstore Cosign signatures (`*.sig`, `*.pem`, `*.sigstore.json`), plus `.mcpb` bundles
 - **PyPI:** `pqc-posture-mcp==2.1.0` (OIDC Trusted Publisher + PEP 740 attestation)
 - **Container:** `ghcr.io/davejroy/pqc-posture-mcp:v2.1.0` (build-provenance attestation, Cosign keyless signature and CycloneDX SBOM attestation on the digest)

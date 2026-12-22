@@ -3,7 +3,7 @@
 This roadmap outlines intended work and explicit non-goals for **`pqc-posture-mcp`** over the next 12+ months (OpenSSF Best Practices `documentation_roadmap`).
 
 ## Completed Milestones
-- **v1.0–v1.1:** Verified TLS 1.3 ML-KEM (`Finished`), SSH (`NEWKEYS`), UDP IKEv2 (`ADDKE1`), X.509 PQC inspection, CycloneDX 1.6 CBOM, 7 deterministic Zero-Trust & PQC mathematical solvers, OpenSSF Best Practices Passing (`#18029`), SLSA/Cosign/ML-DSA-87 release signing.
+- **v1.0–v1.1:** Verified TLS 1.3 ML-KEM (`Finished`), SSH (`NEWKEYS`), UDP IKEv2 (`ADDKE1`), X.509 PQC inspection, CycloneDX 1.6 CBOM, 7 deterministic Zero-Trust & PQC mathematical solvers, OpenSSF Best Practices Passing (`#18029`), SLSA/Cosign release signing.
 - **v1.2:** Dedicated stateless, zero-network read-only `pqc-remote-mcp` server (self-hostable; Tyrvant-hosted endpoint planned) and `PRIVACY.md`.
 - **v1.3:** Multi-format cryptographic auditor (Python AST, YAML/K8s/GHA/Helm/Terraform/Docker/Nginx/PEM/Markdown/Jupyter), CNSA 2.0 5-pillar scorecard, SARIF 2.1.0 / NIST OSCAL 1.1.2 / CSP-locked HTML exports, SBOM-to-CBOM bridge, read-only remediation diffs, zero-LLM `pqc-scan` CLI (`--only`, `--exclude`, `.pqcignore`, `--baseline`), composite GitHub Action, Unix man pages, and DOI-verified scholarly documentation.
 
