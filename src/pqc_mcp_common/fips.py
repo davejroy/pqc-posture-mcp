@@ -90,7 +90,8 @@ def _openssl_fips_provider() -> tuple[bool | None, str]:
             if not line.startswith((" ", "\t")) and stripped:
                 in_fips = False
                 continue
-            if "status:" in stripped and "active" in stripped:
+            # Exact match: OpenSSL prints "status: inactive" for a provider that failed its self-test.
+            if stripped.replace(" ", "") == "status:active":
                 return True, "fips provider active"
     return False, "fips provider not active"
 

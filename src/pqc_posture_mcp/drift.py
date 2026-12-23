@@ -46,6 +46,15 @@ ALPHA_MIN, ALPHA_MAX = 1e-6, 0.25
 P0_MIN, P0_MAX = 0.001, 0.5
 
 
+def _check_min_grade(min_grade: str) -> str:
+    """Normalize min_grade, or raise ValueError naming the valid grades."""
+    grade = str(min_grade or "").strip().upper()
+    if grade not in GRADE_RANK or grade in ("FAIL", "UNVERIFIED"):
+        valid = ", ".join(g for g in GRADE_RANK if g not in ("FAIL", "UNVERIFIED"))
+        raise ValueError(f"unknown min_grade '{grade}'; valid: {valid}")
+    return grade
+
+
 def evaluate_drift_stream(
     observations: list[dict[str, Any]],
     *,
@@ -55,10 +64,7 @@ def evaluate_drift_stream(
     alternatives: tuple[float, ...] = (0.15, 0.30, 0.50, 0.75),
 ) -> dict[str, Any]:
     """Run both a true mixture e-process (Ville) and a Page e-detector (ARL >= 1/alpha)."""
-    min_grade = str(min_grade or "").strip().upper()
-    if min_grade not in GRADE_RANK or min_grade in ("FAIL", "UNVERIFIED"):
-        valid = ", ".join(g for g in GRADE_RANK if g not in ("FAIL", "UNVERIFIED"))
-        raise ValueError(f"unknown min_grade '{min_grade}'; valid: {valid}")
+    min_grade = _check_min_grade(min_grade)
     if isinstance(p0, bool) or not isinstance(p0, (int, float)) or not (P0_MIN <= p0 <= P0_MAX):
         raise ValueError(f"p0 must be a number in [{P0_MIN}, {P0_MAX}] (got {p0!r})")
     if isinstance(alpha, bool) or not isinstance(alpha, (int, float)) or not (ALPHA_MIN <= alpha <= ALPHA_MAX):
@@ -165,6 +171,7 @@ def evaluate_history_by_target(
     alpha: float = 0.01,
 ) -> dict[str, Any]:
     """Group probe history by target (chronological order) and run an e-detector per target."""
+    min_grade = _check_min_grade(min_grade)  # checked up front, so empty history still rejects a bad grade
     by_target: dict[str, list[dict[str, Any]]] = {}
     for entry in reversed(history_newest_first):
         tgt = str(entry.get("target") or f"{entry.get('host', '?')}:{entry.get('port', '')}")
