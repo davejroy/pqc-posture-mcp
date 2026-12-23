@@ -391,11 +391,19 @@ def _openssl35_python(deadline: Deadline | None = None) -> str | None:
             if _PY_CAPABLE[key]:
                 return c
             continue
+        # Raises DeadlineExceeded when the caller's budget is already gone: no process is started.
+        limit = _capability_timeout(deadline)
         try:
             # Fixed probe script, no shell; c is an operator-set absolute interpreter path (isfile-checked above).
             ok = subprocess.run([c, "-c", probe], capture_output=True,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
-                                timeout=_capability_timeout(deadline)).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
+                                timeout=limit).returncode == 0
+        except subprocess.TimeoutExpired:
+            if limit < _CAPABILITY_TIMEOUT:
+                # The probe was cut short by the caller's budget, not by a slow interpreter:
+                # report the timeout instead of "no OpenSSL 3.5+ Python", and start no more probes.
+                raise DeadlineExceeded("probe deadline exceeded") from None
+            continue
+        except OSError:
             continue
         if key is not None:
             _PY_CAPABLE[key] = ok
@@ -407,7 +415,10 @@ def _openssl35_python(deadline: Deadline | None = None) -> str | None:
 def handshake_helper_python(host: str, port: int, group: str, *, sni: str | None,
                             starttls: str | None, deadline: Deadline,
                             ciphersuites: list[str] | None = None) -> HandshakeEvidence:
-    py = _openssl35_python(deadline)
+    try:
+        py = _openssl35_python(deadline)
+    except DeadlineExceeded:
+        return HandshakeEvidence(False, group, "helper-python", "timeout")
     if not py:
         return HandshakeEvidence(False, group, "helper-python", "no OpenSSL 3.5+ Python for handshake")
     names = GROUP_OPENSSL_NAMES.get(group, (group,))
