@@ -52,7 +52,10 @@ jobs:
           uv run ruff check src/ tests/ scripts/
           uv run mypy
       - name: Run pytest
-        run: uv run pytest -q -rs --outcome-log="${{ runner.temp }}/outcomes.json"
+        shell: bash  # same quoting on Windows as on Linux and macOS
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
+        run: uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
       # Every job's log feeds the skip audit below: a test may skip on one platform only.
       # The log goes outside the work tree: test_privacy_hygiene scans every file in the checkout.
       - name: Upload test outcome log for the skip audit
@@ -136,9 +139,11 @@ jobs:
           ssh -V
           python -c "import ssl; print(ssl.OPENSSL_VERSION)"
       - name: Install and run the full suite against OpenSSL 3.5+ (lockfile-verified)
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
         run: |
           uv sync --frozen --extra test
-          uv run pytest -q -rs --outcome-log="${{ runner.temp }}/outcomes.json"
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
       - name: Upload test outcome log for the skip audit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -169,9 +174,11 @@ jobs:
           ssh -V
           python -c "import ssl; print(ssl.OPENSSL_VERSION)"
       - name: Install and run the full suite against OpenSSL 3.0 (lockfile-verified)
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
         run: |
           uv sync --frozen --extra test
-          uv run pytest -q -rs --outcome-log="${{ runner.temp }}/outcomes.json"
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
       - name: Upload test outcome log for the skip audit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
