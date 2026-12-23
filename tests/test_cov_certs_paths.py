@@ -302,13 +302,13 @@ def test_sclient_parses_chain_and_skips_bad_blocks(monkeypatch, ec_der):
 
     monkeypatch.setattr(tls_handshake, "_openssl_version_ok", lambda: True)
     monkeypatch.setattr(certs.subprocess, "run", fake_run)
-    out = certs.fetch_chain_sclient("2001:db8::1", 8443, "svc.example", 0.1)
+    out = certs.fetch_chain_sclient("2001:db8::1", 8443, "svc.example", 2.0)
     assert out == [ec_der, other]
     assert seen["cmd"][:4] == ["openssl", "s_client", "-connect", "[2001:db8::1]:8443"]
     assert seen["cmd"][seen["cmd"].index("-groups") + 1] == certs.PQ_GROUP_LIST
     assert seen["cmd"][-2:] == ["-servername", "svc.example"]
     assert "-tls1_3" in seen["cmd"] and "-showcerts" in seen["cmd"]
-    assert seen["input"] == b"Q\n" and seen["timeout"] == 0.5 and seen["check"] is False
+    assert seen["input"] == b"Q\n" and seen["timeout"] == 2.0 and seen["check"] is False
 
 
 def test_sclient_without_sni_and_without_output(monkeypatch):

@@ -57,9 +57,9 @@ jobs:
       # symlink errors) is measured where it actually runs. Codecov merges the three uploads.
       - name: Coverage report (one Python per OS, line + branch, excludes wall-clock timing microbenchmarks)
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
-        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov=pqc_mcp_common --cov=pqc_setup --cov=pqc_all_mcp --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
       # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
-      # upload never fails CI. The Linux report is also imported by SonarCloud (sonar.python.coverage.reportPaths).
+      # upload never fails CI. SonarCloud runs Automatic Analysis, which does not import this report.
       - name: Upload coverage to Codecov (pinned SHA)
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
