@@ -1157,3 +1157,30 @@ def test_analyze_sbom_file_plain_gzip_size_limits_and_missing(tmp_path):
 
     with pytest.raises(sbom_bridge.SbomError, match="not found"):
         sbom_bridge.analyze_sbom_file(tmp_path / "missing.json")
+
+
+@pytest.mark.parametrize("line", ["JWT_ALG=none", "JWT_ALGORITHM=none", "TOKEN_ALG=none", "ALG=none"])
+def test_dotenv_none_on_a_jwt_algorithm_key_is_flagged(line):
+    findings, _s, _n = codescan_structured.scan_env(".env", line + "\n")
+    assert _rules(findings) == {"jwt-alg-none"}
+
+
+@pytest.mark.parametrize("line", ["PASSWORD_HASH=none", "SSL_CIPHER=none", "COMPRESSION_ALGORITHM=none",
+                                  "HASH_ALGORITHM=none"])
+def test_dotenv_none_on_a_non_jwt_key_is_not_called_an_unsigned_jwt(line):
+    findings, _s, _n = codescan_structured.scan_env(".env", line + "\n")
+    assert "jwt-alg-none" not in _rules(findings)
+
+
+@pytest.mark.parametrize("doc", ['{"alg": "none"}', '{"jwt": {"algorithm": "none"}}',
+                                 '{"jwt_algorithm": "none"}', '{"signing_algorithm": "none"}'])
+def test_structured_none_on_a_jwt_algorithm_key_is_flagged(doc):
+    findings, _s, _n = codescan_structured.scan_json("c.json", doc)
+    assert "jwt-alg-none" in _rules(findings)
+
+
+@pytest.mark.parametrize("doc", ['{"sse_algorithm": "none"}', '{"encryption_algorithm": "none"}',
+                                 '{"compression_algorithm": "none"}', '{"hash_algorithm": "none"}'])
+def test_structured_none_on_a_non_jwt_algorithm_key_is_not_called_an_unsigned_jwt(doc):
+    findings, _s, _n = codescan_structured.scan_json("c.json", doc)
+    assert "jwt-alg-none" not in _rules(findings)

@@ -82,6 +82,16 @@ _ALG_KEYS = {
     "algorithm", "alg", "algorithms", "jwt_alg", "jwt_algorithm", "signing_algorithm",
     "key_spec", "customer_master_key_spec", "keyspec", "hash_algorithm", "digest",
 }
+# Keys where the value "none" means unsigned JWTs. For other algorithm keys (a cipher, a hash,
+# compression, server-side encryption) "none" is not a JWT setting, so it stays a placeholder.
+_JWT_ALG_KEYS = {"alg", "algorithms", "signing_algorithm"}
+
+
+def _is_jwt_alg_key(key: str) -> bool:
+    kl = key.lower()
+    return "jwt" in kl or kl in _JWT_ALG_KEYS or kl.endswith("_alg")
+
+
 _SECRET_KEYS = {
     "private_key", "privatekey", "jwt_secret", "signing_key", "encryption_key",
     "aes_key", "hmac_secret", "presharedkey", "preshared_key", "client_secret",
@@ -343,8 +353,10 @@ def _audit_kv_tree(
 
     def _check_alg_value(key: str, sub_path: str, val: Any) -> None:
         s = _flatten_str(val)
-        # "none" is a real JWT algorithm value (unsigned tokens), not a placeholder.
-        if not s or (s.strip().lower() != "none" and is_placeholder_value(s)):
+        # "none" is a real JWT algorithm value (unsigned tokens), not a placeholder, but only for a
+        # JWT algorithm key.
+        jwt_none = s.strip().lower() == "none" and (_is_jwt_alg_key(key) or "jwt" in sub_path.lower())
+        if not s or (is_placeholder_value(s) and not jwt_none):
             return
         ln = _find_line(lines, key)
         sl = s.lower().strip()
@@ -789,8 +801,8 @@ def scan_env(
         k, v = [p.strip() for p in code.split("=", 1)]
         v_clean = v.strip("'\"")
         kl = k.lower()
-        # "none" for an algorithm key is the unsigned-JWT setting, not a placeholder.
-        alg_none = v_clean.lower() == "none" and any(t in kl for t in ("jwt", "alg", "cipher", "hash"))
+        # "none" for a JWT algorithm key is the unsigned-JWT setting, not a placeholder.
+        alg_none = v_clean.lower() == "none" and _is_jwt_alg_key(kl)
         if is_placeholder_value(v_clean) and not alg_none:
             continue
         if kl == "node_tls_reject_unauthorized" and v_clean == "0":
