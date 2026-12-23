@@ -655,7 +655,10 @@ def _negotiate_one(ssh: str, host: str, port: int, kex_name: str,
                     proc.wait(timeout=max(end - time.monotonic(), 0.1))
                 except subprocess.TimeoutExpired:
                     proc.kill()
-                    proc.wait(timeout=1)
+                    try:
+                        proc.wait(timeout=1)
+                    except subprocess.TimeoutExpired:
+                        pass
     except (DeadlineExceeded, OSError, TimeoutError):
         if proc is not None and proc.poll() is None:
             proc.kill()

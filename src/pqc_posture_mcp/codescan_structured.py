@@ -343,7 +343,8 @@ def _audit_kv_tree(
 
     def _check_alg_value(key: str, sub_path: str, val: Any) -> None:
         s = _flatten_str(val)
-        if not s or is_placeholder_value(s):
+        # "none" is a real JWT algorithm value (unsigned tokens), not a placeholder.
+        if not s or (s.strip().lower() != "none" and is_placeholder_value(s)):
             return
         ln = _find_line(lines, key)
         sl = s.lower().strip()
@@ -788,7 +789,9 @@ def scan_env(
         k, v = [p.strip() for p in code.split("=", 1)]
         v_clean = v.strip("'\"")
         kl = k.lower()
-        if is_placeholder_value(v_clean):
+        # "none" for an algorithm key is the unsigned-JWT setting, not a placeholder.
+        alg_none = v_clean.lower() == "none" and any(t in kl for t in ("jwt", "alg", "cipher", "hash"))
+        if is_placeholder_value(v_clean) and not alg_none:
             continue
         if kl == "node_tls_reject_unauthorized" and v_clean == "0":
             emit(i, "cfg-tls-noverify", "weak", "TLS verify disabled", "high", _TLS_NOVERIFY, raw, cwe="CWE-295")
@@ -907,7 +910,8 @@ def extract_dependencies(path: str, text: str) -> list[str]:
                             m = re.match(r"\s*([A-Za-z0-9_.\-]+)", item)
                             if m:
                                 out.append(m.group(1))
-        poetry = ((data.get("tool") or {}).get("poetry") or {}) if isinstance(data, dict) else {}
+        tool = data.get("tool") if isinstance(data, dict) else None
+        poetry = (tool.get("poetry") or {}) if isinstance(tool, dict) else {}
         if isinstance(poetry, dict):
             for sec in ("dependencies", "dev-dependencies"):
                 d = poetry.get(sec)
