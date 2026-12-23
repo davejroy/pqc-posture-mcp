@@ -64,6 +64,7 @@ jobs:
         with:
           name: outcomes-${{ matrix.os }}-${{ matrix.python }}
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
       # Line AND branch coverage, one run per OS, so platform-only code (Windows locking, BSD/macOS
       # symlink errors) is measured where it actually runs. Codecov merges the three uploads.
@@ -153,6 +154,7 @@ jobs:
         with:
           name: outcomes-live-openssl35
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
 
   legacy-openssl30:
@@ -188,6 +190,7 @@ jobs:
         with:
           name: outcomes-legacy-openssl30
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
 
   skip-audit:
@@ -206,7 +209,9 @@ jobs:
           pattern: outcomes-*
           path: outcomes
       - name: Check that no test was skipped in every job
-        run: python3 -I scripts/check_skips.py outcomes/*/outcomes.json
+        # 7 matrix jobs (9 combinations less 2 excluded) + live-openssl35 + legacy-openssl30.
+        # Update the count when the jobs above change; a wrong count fails with exit 2.
+        run: python3 -I scripts/check_skips.py --expect 9 outcomes/*/outcomes.json
 
   docker-build:
     # Builds both images on every PR so a broken Dockerfile shows up here, not at release time.
