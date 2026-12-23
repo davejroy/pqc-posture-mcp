@@ -31,4 +31,3 @@ htmlcov/
 *.sqlite3
 *.db
 *.mcpb
-outcomes.json
