@@ -449,3 +449,30 @@ def to_html_report(
 </body>
 </html>"""
     return body
+
+
+def with_score_export(
+    score_data: dict[str, Any],
+    findings: list[dict[str, Any]] | None,
+    *,
+    secrets_found: list[dict[str, Any]] | None,
+    system_name: str,
+    export_format: str,
+) -> dict[str, Any]:
+    """A CNSA 2.0 score result plus the export the caller asked for.
+
+    `export_format` is none, sarif, oscal, html or badge; none (or any other value) adds nothing.
+    Shared by the local and remote `pqc_cnsa_score` handlers so both always export the same way.
+    """
+    out: dict[str, Any] = dict(score_data)
+    if export_format == "sarif":
+        out["sarif"] = to_sarif(findings or [], secrets_found=secrets_found)
+    elif export_format == "oscal":
+        out["oscal_export"] = to_oscal_assessment_results(
+            score_data, findings or [], system_name=system_name, secrets_found=secrets_found
+        )
+    elif export_format == "html":
+        out["html"] = to_html_report(score_data, findings or [], system_name=system_name, secrets_found=secrets_found)
+    elif export_format == "badge":
+        out["badge_svg"] = cnsa_score.render_badge_svg(score_data)
+    return out

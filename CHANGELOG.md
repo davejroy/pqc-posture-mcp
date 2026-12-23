@@ -2,6 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **One copy of the score export and the SBOM and fix wrappers ([#85](https://github.com/davejroy/pqc-posture-mcp/pull/85)):** the local and remote `pqc_cnsa_score` handlers each carried the same SARIF, OSCAL, HTML and badge export code, and the SBOM and remediation tools repeated the same argument definitions and error handling. They now share `exporters.with_score_export`, `tools_gap.analyze_sbom_tool`, `tools_gap.generate_fix_tool` and the `SBOM_JSON`, `FIX_KIND` and `FIX_TEXT` argument types. The published tool schemas are unchanged (the tool-surface snapshot still matches).
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
