@@ -3,24 +3,21 @@
 # SPDX-License-Identifier: Apache-2.0
 """Fail if any test is skipped in every CI job that collected it.
 
-    python3 -I scripts/check_skips.py junit-*.xml
+    python3 -I scripts/check_skips.py outcomes/*/outcomes.json
 
-Each CI test job writes a JUnit XML report. A test may skip on one platform (for
-example a POSIX-only check on Windows) as long as it runs somewhere else. A test
-that is skipped in every report never runs at all, so this script lists it with
-its skip reasons and exits 1. Exit 2 means no usable reports were given.
+Each CI test job runs `pytest --outcome-log=outcomes.json` (see tests/conftest.py),
+which writes {nodeid: {"ran": bool, "reason": str}}. A test may skip on one
+platform (for example a POSIX-only check on Windows) as long as it runs somewhere
+else. A test that is skipped in every log never runs at all, so this script lists
+it with its skip reasons and exits 1. Exit 2 means no usable logs were given.
 """
 
 from __future__ import annotations
 
+import json
 import sys
-import xml.etree.ElementTree as ET  # noqa: S405 - parses CI's own JUnit output, not untrusted input
 from collections import defaultdict
 from pathlib import Path
-
-
-def _test_id(case: ET.Element) -> str:
-    return f"{case.get('classname', '')}::{case.get('name', '')}"
 
 
 def collect(paths: list[Path]) -> tuple[dict[str, list[bool]], dict[str, set[str]]]:
@@ -28,13 +25,14 @@ def collect(paths: list[Path]) -> tuple[dict[str, list[bool]], dict[str, set[str
     ran: dict[str, list[bool]] = defaultdict(list)
     reasons: dict[str, set[str]] = defaultdict(set)
     for path in paths:
-        root = ET.parse(path).getroot()  # noqa: S314 - CI's own JUnit output
-        for case in root.iter("testcase"):
-            tid = _test_id(case)
-            skip = case.find("skipped")
-            ran[tid].append(skip is None)
-            if skip is not None:
-                reasons[tid].add((skip.get("message") or "").strip())
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict):
+            raise ValueError(f"{path}: expected a JSON object")
+        for tid, entry in data.items():
+            did_run = bool(entry.get("ran")) if isinstance(entry, dict) else False
+            ran[str(tid)].append(did_run)
+            if not did_run and isinstance(entry, dict):
+                reasons[str(tid)].add(str(entry.get("reason") or "").strip())
     return ran, reasons
 
 
@@ -45,11 +43,11 @@ def never_ran(ran: dict[str, list[bool]]) -> list[str]:
 def main(argv: list[str]) -> int:
     paths = [Path(a) for a in argv if Path(a).is_file()]
     if not paths:
-        print("check_skips: no JUnit reports found", file=sys.stderr)
+        print("check_skips: no outcome logs found", file=sys.stderr)
         return 2
     ran, reasons = collect(paths)
     missing = never_ran(ran)
-    print(f"check_skips: {len(paths)} reports, {len(ran)} tests, {len(missing)} never ran")
+    print(f"check_skips: {len(paths)} logs, {len(ran)} tests, {len(missing)} never ran")
     for tid in missing:
         why = "; ".join(sorted(r for r in reasons[tid] if r)) or "no reason given"
         print(f"  never ran: {tid} ({why})")

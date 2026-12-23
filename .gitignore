@@ -31,4 +31,4 @@ htmlcov/
 *.sqlite3
 *.db
 *.mcpb
-junit.xml
+outcomes.json
