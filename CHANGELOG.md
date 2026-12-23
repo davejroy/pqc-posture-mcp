@@ -2,6 +2,14 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Coverage measures every package, with branches ([#81](https://github.com/davejroy/pqc-posture-mcp/pull/81)):** CI measured 3 of 6 packages, lines only, on Linux only. It now measures all six (adding `pqc_mcp_common`, `pqc_setup`, `pqc_all_mcp`) with `--cov-branch`, once per OS. New tests bring `pqc_mcp_common`, `pqc_setup`, `certs.py` and `tools_gap.py` to 100% lines and branches and `store.py` to 98%. All packages together: 92.1% statements and 84.9% branches, up from 88.0% and 79.4%.
+- **Fixes found by those tests ([#81](https://github.com/davejroy/pqc-posture-mcp/pull/81)):**
+  - The FIPS check reported an OpenSSL FIPS provider listed as `status: inactive` (a failed self-test) as active, because `"active"` is inside `"inactive"`. It now needs an exact `status: active`.
+  - The MCP output guard passed values nested more than 40 levels deep in `structured_content` through without scanning them for control characters or secrets. It now replaces them with a marker and counts them.
+  - `pqc-setup install`, `uninstall` and `status` crashed with a `TypeError` on a Codex config written as `[[mcp_servers]]`, and `status` crashed on a client config whose `mcpServers` is not an object. Install and uninstall now refuse cleanly and change nothing; status reports the format.
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.
