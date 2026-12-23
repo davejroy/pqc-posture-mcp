@@ -23,6 +23,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      # --exit-code 1: a HIGH or CRITICAL finding fails the job (the SARIF upload below still runs).
       - name: Run Trivy vulnerability & secret scan
         run: |
           docker run --rm \
@@ -32,6 +33,7 @@ jobs:
             --ignorefile .trivyignore.yaml \
             --scanners vuln,secret,misconfig \
             --severity HIGH,CRITICAL \
+            --exit-code 1 \
             --format sarif \
             --output trivy-results.sarif \
             .

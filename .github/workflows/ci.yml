@@ -107,6 +107,32 @@ jobs:
       - name: Fail if MANIFEST.sha512 does not match the repo
         run: python3 -I scripts/make_manifest.py --check .
 
+  reproducible-build:
+    # Builds the wheel and sdist twice, from two separate copies of the source, and fails unless the
+    # SHA-512 of every file matches. release.yml uses the same SOURCE_DATE_EPOCH rule (commit time).
+    name: reproducible build (two builds, SHA-512 match)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"  # same uv as the Dockerfiles and installers
+      - name: Build twice from separate copies and compare SHA-512
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          for n in 1 2; do
+            mkdir -p "$RUNNER_TEMP/build$n/src"
+            git archive HEAD | tar -x -C "$RUNNER_TEMP/build$n/src"
+            (cd "$RUNNER_TEMP/build$n/src" && uv build --out-dir "$RUNNER_TEMP/build$n/dist")
+            (cd "$RUNNER_TEMP/build$n/dist" && sha512sum -- * > "$RUNNER_TEMP/build$n.sha512")
+          done
+          cat "$RUNNER_TEMP/build1.sha512"
+          diff "$RUNNER_TEMP/build1.sha512" "$RUNNER_TEMP/build2.sha512"
+
   live-openssl35:
     name: live ML-KEM handshakes (OpenSSL 3.5+)
     runs-on: ubuntu-latest

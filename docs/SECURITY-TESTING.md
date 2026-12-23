@@ -17,8 +17,9 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
   to upload SARIF 2.1.0 and CycloneDX 1.6 CBOM).
 - **Facts freshness**: `facts-freshness.yml` checks that the verified PQC facts register stays
   current on a weekly schedule (Mondays).
-- **Releases**: `release.yml` builds wheels/sdists from the hash-locked `uv.lock` (bit-for-bit reproducibility
-  is not yet verified), SHA-512 checksums, CycloneDX SBOMs, SLSA build provenance attestations and
+- **Releases**: `release.yml` builds wheels/sdists from the hash-locked `uv.lock` (bit-for-bit reproducible:
+  CI checks two builds match, and v2.1.0 was rebuilt to its published SHA-512 values; see
+  [REPRODUCIBLE-BUILDS.md](REPRODUCIBLE-BUILDS.md)), SHA-512 checksums, CycloneDX SBOMs, SLSA build provenance attestations and
   Sigstore Cosign keyless signatures on GitHub-hosted runners; the ML-DSA-87 signature over
   `SHA512SUMS` is made offline by the maintainer (`scripts/pqc_sign.sh`) and attached afterwards.
 
@@ -37,7 +38,7 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 | SAST | Ruff (Bandit rule set `S`, bugbear, async), Semgrep CE (`--error`) | Must pass | SSDF PW.7; CIS 16.12; ISO 27001 A.8.28 |
 | Workflow security | SHA-pinned actions, least-privilege `GITHUB_TOKEN`, no `pull_request_target` | Must pass | OWASP CICD-SEC-3, 4, 5, 8; SLSA |
 | Dependencies | pip-audit (run in CI, `ci.yml`) / Dependabot weekly updates | Must pass | SSDF PW.4, RV.1; CIS 16.4, 16.5; OWASP LLM03, MCP04 |
-| Secrets, vulns, misconfig | Trivy fs (`HIGH,CRITICAL`) | Reported to code scanning; the job does not fail, so the reviewer blocks new results | SSDF RV.1; CIS 16.2 |
+| Secrets, vulns, misconfig | Trivy fs (`HIGH,CRITICAL`) | Must pass (`--exit-code 1`); results also go to code scanning | SSDF RV.1; CIS 16.2 |
 | SBOM | CycloneDX 1.6 on releases, attested | Recorded | SSDF PS.3; CIS 16.4; EO 14028 |
 | Release integrity | SHA-512 checksums, SLSA provenance, SBOM attestation, Sigstore Cosign keyless signatures, offline ML-DSA-87 signature | Recorded | SSDF PS.2, PS.3; SLSA; CNSA 2.0 |
 
@@ -53,14 +54,15 @@ if the two ever differ.
 |---|---|---|---|
 | `pip-audit --strict --require-hashes` on every locked runtime and test dependency (an export of `uv.lock`), `ci.yml` job `supply-chain` | Every pull request, every push to `main`, and every release (`release.yml` runs all of `ci.yml` first) | Any known vulnerability, at any severity. `--strict` also fails on a package it cannot audit | Yes. The job fails, and a release cannot build |
 | Hash-locked installs: `uv sync --frozen`, `pip install --require-hashes` for CI and release tools, container images built from the hash-locked `uv.lock` export | Every CI job and image build | Any package that is not in the lock or whose hash does not match | Yes. The install fails |
-| Trivy `fs` vulnerability scanner, `oss-security-scan.yml` | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | No. Results go to code scanning; the reviewer blocks new ones |
+| Trivy `fs` vulnerability scanner, `oss-security-scan.yml` | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | Yes: any finding fails the job (`--exit-code 1`) |
 | Dependabot version updates, `.github/dependabot.yml` | Weekly, for pip, uv, Docker base images and GitHub Actions | Not a gate | No. It opens update pull requests |
 | OpenSSF Scorecard `Vulnerabilities` check (OSV data), `scorecard.yml` | Weekly and on pushes to `main` | Any open OSV vulnerability lowers the score | No |
 
 - **Remediation threshold (vulnerabilities):** a known vulnerability in a runtime or test
   dependency, at any severity, is fixed before the pull request merges, by upgrading, replacing or
-  removing the dependency. pip-audit enforces this. A Trivy `HIGH` or `CRITICAL` result is fixed
-  before merge, or recorded as not affecting the project (see the VEX section below).
+  removing the dependency. pip-audit enforces this. Trivy fails the job
+  on any `HIGH` or `CRITICAL` result, so it is fixed before merge, or recorded as not affecting the
+  project (see the VEX section below).
 - **Before a release:** a release cannot be built while pip-audit fails, because `release.yml` runs
   the whole of `ci.yml` before it builds anything. A Trivy `HIGH` or `CRITICAL` result raised on
   `main` by a later scan is fixed, or recorded as not affecting the project, before the next release
@@ -84,7 +86,7 @@ if the two ever differ.
 | zizmor | `.github/workflows/` | Pull requests, pushes to `main`, weekly | `medium` or higher | Yes |
 | actionlint and shellcheck | Workflows; `installers/install.sh` and `scripts/*.sh` | Every pull request, push to `main` and release | Any finding | Yes |
 | Gitleaks | The full git history | Pull requests, pushes to `main`, weekly | Any leak | Yes |
-| Trivy `misconfig` | The repository | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | No. Results go to code scanning; the reviewer blocks new ones |
+| Trivy `misconfig` | The repository | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | Yes: any finding fails the job (`--exit-code 1`) |
 | SonarQube Cloud Automatic Analysis (`.sonarcloud.properties`) | `src/`, `deploy/` | As a GitHub app check | The project's Sonar quality gate | Not set in this repository |
 
 - **Remediation threshold:** a finding from a blocking tool is fixed before the pull request
