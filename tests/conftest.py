@@ -294,3 +294,30 @@ def ssh_negotiated(monkeypatch):
 def store(tmp_path):
     from pqc_posture_mcp.store import Store
     return Store(tmp_path / "pqc")
+
+
+# --- Outcome log for CI's skip audit (scripts/check_skips.py) -----------------
+# `pytest --outcome-log=PATH` writes one JSON object: {nodeid: {"ran": bool, "reason": str}}.
+# A test "ran" unless it was skipped at setup or in its body.
+
+_OUTCOMES: dict[str, dict[str, object]] = {}
+
+
+def pytest_addoption(parser):
+    parser.addoption("--outcome-log", default=None,
+                     help="write which tests ran or were skipped, as JSON, for scripts/check_skips.py")
+
+
+def pytest_runtest_logreport(report):
+    if report.when == "call" or (report.when == "setup" and report.skipped):
+        reason = ""
+        if report.skipped and isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
+            reason = str(report.longrepr[2]).removeprefix("Skipped: ")
+        _OUTCOMES[report.nodeid] = {"ran": not report.skipped, "reason": reason}
+
+
+def pytest_sessionfinish(session):
+    path = session.config.getoption("--outcome-log")
+    if path:
+        import json
+        Path(path).write_text(json.dumps(_OUTCOMES, indent=0, sort_keys=True), encoding="utf-8")
