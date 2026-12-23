@@ -1,3 +1,5 @@
+# Copyright 2026 The pqc-posture-mcp Authors
+# SPDX-License-Identifier: Apache-2.0
 from cryptography.hazmat.primitives.asymmetric import rsa
 import hashlib
 

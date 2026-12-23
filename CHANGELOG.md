@@ -2,6 +2,10 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Review, security and policy docs for OpenSSF Gold and OSPS Baseline ([#82](https://github.com/davejroy/pqc-posture-mcp/pull/82)):** CONTRIBUTING.md documents when and how tests run, the tests-with-changes policy and the code review requirements. `docs/SECURITY-REVIEW-2026-12.md` records the December 2026 security review (requirements, trust boundary, what was examined, 13 findings and their fixes), with the human sign-off still open. SECURITY.md adds supported versions and the secrets policy, GOVERNANCE.md the review before escalated access, and `docs/SECURITY-TESTING.md` the SCA, SAST and VEX policy. It also corrects two claims there: Trivy reports findings but does not fail CI, and the security scans also run on every pull request. The two migration-lab example files and the Go test server now carry SPDX and copyright headers. Decisions only the maintainer can make are marked TODO.
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.

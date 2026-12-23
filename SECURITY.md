@@ -13,6 +13,18 @@
 - PQ TLS grades need Python 3.15+ (`ssl.SSLContext.set_groups`) or the OpenSSL 3.5 CLI (`openssl s_client -groups`, one group per probe). Without that tooling, PQ groups are `untestable` rather than a confident classical-only grade. Classical TLS 1.3 groups (including P-256 / `prime256v1`) use OpenSSL 3.0+ s_client when `set_groups` is missing. The Docker image ships the CLI. s_client must exit 0 with a post-Finished `Verify return code` line, a non-null negotiated group, and a real handshake size. SSH negotiation is off unless `PQC_SSH_NEGOTIATE=1`; completion is the client's NEWKEYS on a unix-socket relay (Linux `SO_PEERCRED`), not ssh stderr. Off Linux, SSH probes stay `advertised_unverified`. `PQC_SSH_NEGOTIATE_TIMEOUT` (default 5s) caps the child.
 - Acknowledging a PQ grade drop (`pqc_acknowledge_backslide`) requires the human-only `pqc:ack_backslide` scope. It is not granted to default `pqc:write` tokens. Over stdio the tool is hidden unless `PQC_ENABLE_ACK_BACKSLIDE=1`; that flag is off by default and means the stdio operator is asserting a human is present at this session — any local stdio client can then call ack. HTTP still needs `pqc:ack_backslide` on the token; the env flag does not grant HTTP ack. The actor is the token `client_id` (HTTP) or `local-stdio`, never a caller parameter or `$USER`. Acks are an audit trail: they do not suppress flags, clear high-water, or expire. They are never dropped (the log refuses new acks rather than evicting; each ack has a unique id; merging groups unions by id). An ack whose location matches more than one high-water group is refused. They appear in `pqc_read_cbom` (`action=list` and `action=export`). The tool cannot create or raise a high-water mark. Removing a CBOM row does not erase high-water history. A `pqc:write` token cannot overwrite a probe-sourced asset with a manual row claiming a better grade. Two processes sharing `PQC_DATA_DIR` serialize writes with an advisory flock on a sidecar lock file (Linux/Unix, 10s timeout, fail closed). Shared reader locks are not FIFO and can delay a writer. Windows has no cross-process lock — only the in-process thread lock. There is no persistent read cache: every locked section re-reads the file. Every path component of the data directory is opened with a traversal-only dirfd (`O_PATH|O_NOFOLLOW` on Linux, `O_RDONLY|O_NOFOLLOW` elsewhere) and re-checked on every lock; non-root (attacker-controllable) symlinks are refused; root-owned components such as `/var/run` or `/tmp` may be followed; a parent-directory symlink swap after startup is not followed. A group- or world-writable data dir is chmod `0700` when owned (`mode & 0022` only; 0755/0750 stay). Lock, store and temp files are opened with `O_NOFOLLOW` and `O_NONBLOCK` and must be regular files owned by this uid. Legacy stored locations that fail strict parse are kept on read (`identity_unparsed`) and still grouped. Target-supplied strings are fence-neutralized in linear time (one fold, then a 21-state NFA: letters advance, non-letters skip, each of 0/1/3/4/5/7 and `$ @ ! |` may be skipped or read as o/i/e/a/s/t/s/a/i/i); leftover non-ASCII letters are deleted; full-phrase lookalikes are replaced with `(x-escaped-untrusted-marker)` (idempotent), while `[untrusted]` and `(Untrusted publisher)` are not. Raw untrusted input is truncated at 8192 characters before sanitizing; the truncation marker stays fully visible. SSH KEX grade/CBOM use the full parsed name-list; displayed names are deduped and capped at 24, with `{total, distinct, truncated}` including unrecognized names and `grade` first. `pqc_write_cbom` (`action=add_asset`) always validates location (override or not); address and host must agree; an IP override always wins when location has no IP (free-text labels and URLs stay overridable); a dotted FQDN in location must match a hostname override; an IP in location must match an IP override; add does not resolve DNS. Location identity is the single embedded IP when one is present (surrounding words are a display label); hostname identity is used only when no IP is present. Probe-confirmed certificate downgrades (weaker leaf key or signature on the ordered cert-strength table, or an unparseable cert after a known one) and a classical key-exchange fallback on a PQ-only high-water are flagged as backslides even when the grade letter is unchanged; they are recorded in the probe history (`pqc_read_cbom` `action=history`) and the CBOM.
 
+## Supported versions and security updates
+
+| Version | Security fixes |
+|---|---|
+| 2.1.x (latest release) | Yes |
+| Older than 2.1.0 | No. Upgrade to the latest release. |
+
+- **How fixes ship:** security fixes are made on `main` and ship in the next release. There are no maintenance branches, so fixes are not backported to older versions. 2.0.2, for example, was never published on its own; its fixes shipped in 2.1.0.
+- **When a version stops getting security updates:** today, a version stops getting security fixes when a newer release is published.
+- **What support covers:** the code in `src/` and the release assets built from it (the PyPI wheel and sdist, the GHCR image, and the files on the GitHub release), on Python 3.12, 3.13 and 3.14 on Linux, macOS and Windows (the CI test matrix). Some probe features are narrower; for example, completed SSH key-exchange checks need Linux (see the notes above). Support means fixes in a new release and the response targets below. The software is provided under Apache-2.0 with no warranty.
+- TODO (maintainer): decide the support window, for example whether the previous minor line keeps getting security fixes for a set time after a new minor or major release, and replace the "today" line above with it.
+
 ## Reporting a vulnerability & Response Process
 
 Please use GitHub's private vulnerability reporting on this repository (Security tab, "Report a vulnerability") or email **info@tyrvant.com** directly. Do not open a public issue for a security bug.
@@ -27,6 +39,40 @@ Include the version or commit, steps to reproduce, and impact. Our vulnerability
 In scope: the code in `src/`, the scripts, the container image definition and the example deployment files.
 
 Out of scope: the accuracy of third-party standards or product facts (open a normal issue with a source), and deployments that ignore the guidance in `DEPLOY.md`.
+
+## Dependency and static analysis policy
+
+The thresholds for dependency (SCA) and static analysis (SAST) findings, what blocks a pull request or a release, and how findings that do not affect the project are recorded, are in [docs/SECURITY-TESTING.md](docs/SECURITY-TESTING.md#policy-dependency-and-static-analysis-findings). The latest dated security review is [docs/SECURITY-REVIEW-2026-12.md](docs/SECURITY-REVIEW-2026-12.md).
+
+## Project secrets and credentials
+
+This policy covers the secrets and credentials the project itself uses to build, sign and publish. Operators' own server tokens are covered in [`secrets/README.md`](secrets/README.md) and the notes above.
+
+What exists today:
+
+- **CI:** the workflows use no stored repository secrets. The only token is the per-run `GITHUB_TOKEN`. Every workflow sets `permissions: contents: read` at the top, each job asks only for the extra permissions it needs, and checkout steps set `persist-credentials: false`.
+- **PyPI:** publishing uses PyPI trusted publishing (OpenID Connect from the `pypi` job in `release.yml`). No PyPI token is stored anywhere.
+- **GHCR:** the image is pushed with the run's `GITHUB_TOKEN` (`packages: write`, in the `docker` job only).
+- **Sigstore Cosign and GitHub attestations:** keyless, using the run's OpenID Connect identity. No signing key is stored.
+- **Codecov:** uploads are tokenless.
+- **Release-signing keys:** the Ed25519 key that signs release tags and the offline ML-DSA-87 key (planned, see `keys/README.md`) are held by the Lead Maintainer. Private keys never enter this repository or CI. Only public keys are committed, in `keys/` and in this file.
+
+Storing:
+
+- Secrets never go in the repository, in issues or pull requests, or in an AI chat. `.gitignore` excludes `.env` files, `secrets/*`, key and certificate files and token files.
+- Every pull request and push to `main` runs Gitleaks over the full git history and the Trivy secret scanner, and `tests/test_privacy_hygiene.py` fails the build on live token patterns and unexpected private-key headers.
+- The Lead Maintainer keeps project secrets in a secrets manager outside the repository.
+
+Accessing:
+
+- Only the Lead Maintainer has access to project secrets and signing keys. The designated successors reach them only through the break-glass procedure in [GOVERNANCE.md](GOVERNANCE.md), section 4.
+- Workflows get credentials only from GitHub at run time. The jobs that publish to PyPI and GHCR run in the `pypi` and `ghcr` deployment environments.
+
+Rotating:
+
+- A secret or key that is exposed, or may have been, is revoked and replaced at once, and the change is noted in the release notes when users must act. A leaked server bearer token is revoked by adding its hash to `MCP_TOKEN_DENYLIST_FILE`.
+- A signing key is rotated by publishing the new public key, naming the first release it signs, and keeping the old public key so older releases stay verifiable (`keys/README.md`).
+- TODO (maintainer): decide whether long-lived keys (the tag-signing key and the ML-DSA-87 release key) have a scheduled rotation interval, and write it here.
 
 
 ## Verifying Signed Tags, Releases & Provenance
