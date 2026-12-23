@@ -1184,3 +1184,41 @@ def test_structured_none_on_a_jwt_algorithm_key_is_flagged(doc):
 def test_structured_none_on_a_non_jwt_algorithm_key_is_not_called_an_unsigned_jwt(doc):
     findings, _s, _n = codescan_structured.scan_json("c.json", doc)
     assert "jwt-alg-none" not in _rules(findings)
+
+
+@pytest.mark.parametrize("line", ["ALGORITHM=none", "TOKEN_ALGORITHM=none", "JWS_ALGORITHM=none",
+                                  "JWT_ALGORITHMS=none"])
+def test_dotenv_none_on_a_generic_algorithm_key_is_flagged(line):
+    # FastAPI-style settings name the JWT algorithm plainly ALGORITHM; "none" there is unsigned JWTs.
+    findings, _s, _n = codescan_structured.scan_env(".env", line + "\n")
+    assert _rules(findings) == {"jwt-alg-none"}
+
+
+@pytest.mark.parametrize("line", ["JWT_SECRET=none", "JWT_HASH_ALGORITHM=none", "LOAD_BALANCING_ALGORITHM=none"])
+def test_dotenv_none_on_a_jwt_key_that_is_not_its_algorithm_is_not_flagged(line):
+    findings, _s, _n = codescan_structured.scan_env(".env", line + "\n")
+    assert "jwt-alg-none" not in _rules(findings)
+
+
+@pytest.mark.parametrize("doc", ['{"jwt": {"encryption_algorithm": "none"}}',
+                                 '{"jwt_cache": {"hash_algorithm": "none"}}',
+                                 '{"jwt": {"sse_algorithm": "none"}}',
+                                 '{"compression": {"algorithm": "none"}}'])
+def test_structured_none_under_a_jwt_section_on_a_non_jwt_key_is_not_flagged(doc):
+    findings, _s, _n = codescan_structured.scan_json("c.json", doc)
+    assert "jwt-alg-none" not in _rules(findings)
+
+
+@pytest.mark.parametrize("doc", ['{"auth": {"jwt": {"alg": "none"}}}', '{"jwtAlgorithm": "none"}',
+                                 '{"token": {"algorithms": ["none"]}}'])
+def test_structured_none_on_a_nested_jwt_algorithm_key_is_flagged(doc):
+    findings, _s, _n = codescan_structured.scan_json("c.json", doc)
+    assert "jwt-alg-none" in _rules(findings)
+
+
+@pytest.mark.parametrize("doc", ['{"processes": {"jwt": {"alg": "none"}}}',
+                                 '{"classes": {"auth": {"algorithm": "none"}}}'])
+def test_structured_none_flagged_when_a_section_name_only_contains_a_non_jwt_word(doc):
+    # "processes" and "classes" contain the letters "sse" but are not server-side encryption.
+    findings, _s, _n = codescan_structured.scan_json("c.json", doc)
+    assert "jwt-alg-none" in _rules(findings)
