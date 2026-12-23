@@ -311,9 +311,11 @@ def pytest_addoption(parser):
 def pytest_runtest_logreport(report):
     if report.when == "call" or (report.when == "setup" and report.skipped):
         reason = ""
-        if report.skipped and isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
+        # An expected failure (xfail) is reported as skipped, but its body did run.
+        skipped = report.skipped and not hasattr(report, "wasxfail")
+        if skipped and isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
             reason = str(report.longrepr[2]).removeprefix("Skipped: ")
-        _OUTCOMES[report.nodeid] = {"ran": not report.skipped, "reason": reason}
+        _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": reason}
 
 
 def pytest_sessionfinish(session):

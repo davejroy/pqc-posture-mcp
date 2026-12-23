@@ -43,6 +43,42 @@ def test_a_test_skipped_everywhere_fails_and_is_named(tmp_path, capsys):
 
 def test_no_reports_is_an_error(tmp_path):
     assert check_skips.main([str(tmp_path / "missing.json")]) == 2
+    assert check_skips.main([]) == 2
+
+
+def test_a_missing_report_among_good_ones_is_an_error(tmp_path):
+    a = _report(tmp_path / "a.json", [("test_ok", None)])
+    assert check_skips.main([str(a), str(tmp_path / "gone.json")]) == 2
+
+
+@pytest.mark.parametrize("body", ["", "{", "[]", "{}", "not json"])
+def test_a_malformed_report_is_exit_2_not_a_traceback(tmp_path, body, capsys):
+    a = _report(tmp_path / "a.json", [("test_ok", None)])
+    bad = tmp_path / "bad.json"
+    bad.write_text(body, encoding="utf-8")
+    assert check_skips.main([str(a), str(bad)]) == 2
+    assert "unreadable outcome log" in capsys.readouterr().err
+
+
+def test_the_expected_number_of_reports_is_enforced(tmp_path):
+    a = _report(tmp_path / "a.json", [("test_ok", None)])
+    b = _report(tmp_path / "b.json", [("test_ok", None)])
+    assert check_skips.main(["--expect", "2", str(a), str(b)]) == 0
+    # A job that died before uploading its log leaves one fewer: refuse to audit a subset.
+    assert check_skips.main(["--expect", "3", str(a), str(b)]) == 2
+    assert check_skips.main(["--expect", "x", str(a)]) == 2
+
+
+def test_ci_expect_count_matches_the_jobs_that_upload_logs():
+    import yaml
+    wf = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
+    jobs = wf["jobs"]
+    m = jobs["test"]["strategy"]["matrix"]
+    combos = len(m["os"]) * len(m["python"]) - len(m.get("exclude", []))
+    uploaders = sum(1 for name, j in jobs.items() if name != "test" for st in j.get("steps", [])
+                    if str(st.get("with", {}).get("name", "")).startswith("outcomes-"))
+    audit = next(st["run"] for st in jobs["skip-audit"]["steps"] if "check_skips" in str(st.get("run", "")))
+    assert f"--expect {combos + uploaders} " in audit
 
 
 @pytest.mark.parametrize("flags,expected", [([True], []), ([False], ["t"]), ([False, True], []), ([False, False], ["t"])])
@@ -61,6 +97,9 @@ def test_marked():
     pass
 def test_body_skip():
     pytest.skip("skipped in body")
+@pytest.mark.xfail(reason="known bug", strict=True)
+def test_xfail():
+    assert False
 """, encoding="utf-8")
     log = tmp_path / "outcomes.json"
     res = subprocess.run(
@@ -69,9 +108,11 @@ def test_body_skip():
         cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False,
     )
     assert res.returncode == 0, res.stdout + res.stderr
-    assert "1 passed, 2 skipped" in res.stdout
+    assert "1 passed, 2 skipped, 1 xfailed" in res.stdout
     data = json.loads(log.read_text(encoding="utf-8"))
     assert data["test_demo.py::test_runs"] == {"ran": True, "reason": ""}
     assert data["test_demo.py::test_marked"] == {"ran": False, "reason": "never here"}
     assert data["test_demo.py::test_body_skip"] == {"ran": False, "reason": "skipped in body"}
+    # An xfail ran its body, so it counts as run.
+    assert data["test_demo.py::test_xfail"] == {"ran": True, "reason": ""}
     assert check_skips.main([str(log)]) == 1

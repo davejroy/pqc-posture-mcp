@@ -64,6 +64,7 @@ jobs:
         with:
           name: outcomes-${{ matrix.os }}-${{ matrix.python }}
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
       - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
@@ -150,6 +151,7 @@ jobs:
         with:
           name: outcomes-live-openssl35
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
 
   legacy-openssl30:
@@ -185,6 +187,7 @@ jobs:
         with:
           name: outcomes-legacy-openssl30
           path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
           retention-days: 7
 
   skip-audit:
@@ -203,7 +206,9 @@ jobs:
           pattern: outcomes-*
           path: outcomes
       - name: Check that no test was skipped in every job
-        run: python3 -I scripts/check_skips.py outcomes/*/outcomes.json
+        # 7 matrix jobs (9 combinations less 2 excluded) + live-openssl35 + legacy-openssl30.
+        # Update the count when the jobs above change; a wrong count fails with exit 2.
+        run: python3 -I scripts/check_skips.py --expect 9 outcomes/*/outcomes.json
 
   docker-build:
     # Builds both images on every PR so a broken Dockerfile shows up here, not at release time.
