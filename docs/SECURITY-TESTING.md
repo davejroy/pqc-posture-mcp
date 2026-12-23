@@ -96,8 +96,11 @@ if the two ever differ.
   repository, where the reviewer sees it, and only with a written reason: a `nosemgrep` comment
   naming the rule, a `# noqa` or a `per-file-ignores` entry in `pyproject.toml` with a comment, a
   `.trivyignore.yaml` entry with a `statement`, or a `sonar.issue.ignore` entry in
-  `sonar-project.properties` with a comment. Each new suppression is a review checklist item in
-  `CONTRIBUTING.md`.
+  `sonar-project.properties` with a comment. Sonar reads that file only in a CI-based scan:
+  `.sonarcloud.properties`, which Automatic Analysis reads, does not support issue exclusions.
+  While the project runs Automatic Analysis, an issue is instead marked Accepted in SonarQube
+  Cloud with a written reason, and the pull request links it. Each new suppression is a review
+  checklist item in `CONTRIBUTING.md`.
 - TODO (maintainer): decide whether the SonarQube Cloud quality gate is a required check on `main`,
   and what Sonar severity must be fixed before merge or release.
 
