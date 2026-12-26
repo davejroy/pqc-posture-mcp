@@ -366,7 +366,9 @@ def clear_capability_cache() -> None:
 def _capability_timeout(deadline: Deadline | None) -> float:
     if deadline is None:
         return _CAPABILITY_TIMEOUT
-    return max(0.2, min(_CAPABILITY_TIMEOUT, deadline.remaining()))
+    # The time actually left, never a fixed floor: a floor would let the child outlive the
+    # caller's budget. A tiny budget then ends as a timeout, which is the honest result.
+    return min(_CAPABILITY_TIMEOUT, deadline.remaining())
 
 
 def _openssl35_python(deadline: Deadline | None = None) -> str | None:
@@ -389,11 +391,19 @@ def _openssl35_python(deadline: Deadline | None = None) -> str | None:
             if _PY_CAPABLE[key]:
                 return c
             continue
+        # Raises DeadlineExceeded when the caller's budget is already gone: no process is started.
+        limit = _capability_timeout(deadline)
         try:
             # Fixed probe script, no shell; c is an operator-set absolute interpreter path (isfile-checked above).
             ok = subprocess.run([c, "-c", probe], capture_output=True,  # nosemgrep: python.lang.security.audit.dangerous-subprocess-use-tainted-env-args.dangerous-subprocess-use-tainted-env-args
-                                timeout=_capability_timeout(deadline)).returncode == 0
-        except (OSError, subprocess.TimeoutExpired):
+                                timeout=limit).returncode == 0
+        except subprocess.TimeoutExpired:
+            if limit < _CAPABILITY_TIMEOUT:
+                # The probe was cut short by the caller's budget, not by a slow interpreter:
+                # report the timeout instead of "no OpenSSL 3.5+ Python", and start no more probes.
+                raise DeadlineExceeded("probe deadline exceeded") from None
+            continue
+        except OSError:
             continue
         if key is not None:
             _PY_CAPABLE[key] = ok
@@ -405,20 +415,24 @@ def _openssl35_python(deadline: Deadline | None = None) -> str | None:
 def handshake_helper_python(host: str, port: int, group: str, *, sni: str | None,
                             starttls: str | None, deadline: Deadline,
                             ciphersuites: list[str] | None = None) -> HandshakeEvidence:
-    py = _openssl35_python(deadline)
+    try:
+        py = _openssl35_python(deadline)
+    except DeadlineExceeded:
+        return HandshakeEvidence(False, group, "helper-python", "timeout")
     if not py:
         return HandshakeEvidence(False, group, "helper-python", "no OpenSSL 3.5+ Python for handshake")
     names = GROUP_OPENSSL_NAMES.get(group, (group,))
     last = HandshakeEvidence(False, group, "helper-python", "helper could not offer the group")
     for n in names:
         try:
+            left = deadline.remaining()
             args = [py, "-c", _HELPER, host, str(port), group, sni or "",
-                    str(max(deadline.remaining(), 0.2)), starttls or "", n]
+                    str(left), starttls or "", n]
             if ciphersuites:
                 args.append(":".join(ciphersuites))
             proc = subprocess.run(
                 args,
-                capture_output=True, timeout=max(deadline.remaining(), 0.2), check=False,
+                capture_output=True, timeout=deadline.remaining(), check=False,
             )
         except (DeadlineExceeded, subprocess.TimeoutExpired):
             return HandshakeEvidence(False, group, "helper-python", "timeout")
@@ -642,7 +656,7 @@ def handshake_openssl_cli(host: str, port: int, group: str, *, sni: str | None,
             # Do not pass -ign_eof: that would hang until our timeout.
             proc = subprocess.run(
                 cmd, input=b"Q\n", capture_output=True,
-                timeout=max(deadline.remaining(), 0.2), check=False,
+                timeout=deadline.remaining(), check=False,
             )
         except (DeadlineExceeded, subprocess.TimeoutExpired):
             return HandshakeEvidence(False, group, "openssl-s_client", "timeout")

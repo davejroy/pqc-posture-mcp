@@ -38,7 +38,10 @@ COPY src ./src
 RUN mkdir -p /wheels \
  && uv export --frozen --no-dev --no-emit-project --format requirements-txt -o /wheels/requirements.txt \
  && uv build --wheel --python python3 --out-dir /wheels --require-hashes \
-      --build-constraints requirements/build-backend.txt
+      --build-constraints requirements/build-backend.txt \
+ && set -- /wheels/pqc_posture_mcp-*.whl && test "$#" -eq 1 \
+ && sha512sum "$1" > /tmp/project.sha512 && read -r h _ < /tmp/project.sha512 \
+ && printf '%s --hash=sha512:%s\n' "$1" "$h" > /wheels/project.txt
 
 FROM ${BASE_IMAGE}
 
@@ -58,7 +61,7 @@ ENV PIP_NO_CACHE_DIR=1 \
 RUN mkdir -p /data && chown 1001:0 /data && chmod 0750 /data
 COPY --from=build /wheels /wheels
 RUN python3 -m pip install --no-cache-dir --only-binary :all: --require-hashes --no-deps -r /wheels/requirements.txt \
- && python3 -m pip install --no-cache-dir --only-binary :all: --no-deps /wheels/pqc_posture_mcp-*.whl \
+ && python3 -m pip install --no-cache-dir --require-hashes --only-binary :all: --no-deps -r /wheels/project.txt \
  && python3 -m pip check \
  && rm -rf /wheels \
  && (command -v ssh >/dev/null || echo "note: no ssh client in this base; SSH KEX stays advertised_unverified") \
