@@ -9,10 +9,12 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 
 - **Pull requests, pushes, and manual runs**: `ci.yml` on fresh ephemeral GitHub-hosted runners
   (`ubuntu-latest`, `windows-latest`, `macos-latest`) plus an OpenSSL 3.5+ live ML-KEM container job.
-- **Weekly and on demand**: `oss-security-scan.yml` (Trivy vulnerability/secret/misconfig scan,
-  Semgrep CE static analysis, zizmor workflow auditing, and Gitleaks) plus `pqc-dogfood.yml`
-  (running this repository's own `action.yml` to upload SARIF 2.1.0 and CycloneDX 1.6 CBOM) and
-  `cflite.yml` (ClusterFuzzLite Atheris fuzzing of parsers and math solvers: 30-second code-change runs on PRs/pushes, plus a weekly scheduled run).
+- **Pull requests, pushes to `main`, weekly, and on demand**: `oss-security-scan.yml` (Trivy
+  vulnerability/secret/misconfig scan, Semgrep CE static analysis, zizmor workflow auditing, and
+  Gitleaks) and `cflite.yml` (ClusterFuzzLite Atheris fuzzing of parsers and math solvers:
+  30-second code-change runs on PRs/pushes, plus a weekly scheduled run). `pqc-dogfood.yml` runs
+  on pull requests, pushes to `main` and on demand (running this repository's own `action.yml`
+  to upload SARIF 2.1.0 and CycloneDX 1.6 CBOM).
 - **Facts freshness**: `facts-freshness.yml` checks that the verified PQC facts register stays
   current on a weekly schedule (Mondays).
 - **Releases**: `release.yml` builds wheels/sdists from the hash-locked `uv.lock` (bit-for-bit reproducibility
@@ -35,9 +37,83 @@ row per threat is in [THREAT-MODEL.md](THREAT-MODEL.md) and the full framework c
 | SAST | Ruff (Bandit rule set `S`, bugbear, async), Semgrep CE (`--error`) | Must pass | SSDF PW.7; CIS 16.12; ISO 27001 A.8.28 |
 | Workflow security | SHA-pinned actions, least-privilege `GITHUB_TOKEN`, no `pull_request_target` | Must pass | OWASP CICD-SEC-3, 4, 5, 8; SLSA |
 | Dependencies | pip-audit (run in CI, `ci.yml`) / Dependabot weekly updates | Must pass | SSDF PW.4, RV.1; CIS 16.4, 16.5; OWASP LLM03, MCP04 |
-| Secrets, vulns, misconfig | Trivy fs (`HIGH,CRITICAL`) | Must pass | SSDF RV.1; CIS 16.2 |
+| Secrets, vulns, misconfig | Trivy fs (`HIGH,CRITICAL`) | Reported to code scanning; the job does not fail, so the reviewer blocks new results | SSDF RV.1; CIS 16.2 |
 | SBOM | CycloneDX 1.6 on releases, attested | Recorded | SSDF PS.3; CIS 16.4; EO 14028 |
 | Release integrity | SHA-512 checksums, SLSA provenance, SBOM attestation, Sigstore Cosign keyless signatures, offline ML-DSA-87 signature | Recorded | SSDF PS.2, PS.3; SLSA; CNSA 2.0 |
+
+## Policy: dependency and static analysis findings
+
+This section is the project's policy for software composition analysis (SCA) and static analysis
+(SAST) findings. Every gate named here is in a workflow file; the workflow is the source of truth
+if the two ever differ.
+
+### Dependencies (SCA)
+
+| Check | When it runs | Threshold | Blocks? |
+|---|---|---|---|
+| `pip-audit --strict --require-hashes` on every locked runtime and test dependency (an export of `uv.lock`), `ci.yml` job `supply-chain` | Every pull request, every push to `main`, and every release (`release.yml` runs all of `ci.yml` first) | Any known vulnerability, at any severity. `--strict` also fails on a package it cannot audit | Yes. The job fails, and a release cannot build |
+| Hash-locked installs: `uv sync --frozen`, `pip install --require-hashes` for CI and release tools, container images built from the hash-locked `uv.lock` export | Every CI job and image build | Any package that is not in the lock or whose hash does not match | Yes. The install fails |
+| Trivy `fs` vulnerability scanner, `oss-security-scan.yml` | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | No. Results go to code scanning; the reviewer blocks new ones |
+| Dependabot version updates, `.github/dependabot.yml` | Weekly, for pip, uv, Docker base images and GitHub Actions | Not a gate | No. It opens update pull requests |
+| OpenSSF Scorecard `Vulnerabilities` check (OSV data), `scorecard.yml` | Weekly and on pushes to `main` | Any open OSV vulnerability lowers the score | No |
+
+- **Remediation threshold (vulnerabilities):** a known vulnerability in a runtime or test
+  dependency, at any severity, is fixed before the pull request merges, by upgrading, replacing or
+  removing the dependency. pip-audit enforces this. A Trivy `HIGH` or `CRITICAL` result is fixed
+  before merge, or recorded as not affecting the project (see the VEX section below).
+- **Before a release:** a release cannot be built while pip-audit fails, because `release.yml` runs
+  the whole of `ci.yml` before it builds anything. A Trivy `HIGH` or `CRITICAL` result raised on
+  `main` by a later scan is fixed, or recorded as not affecting the project, before the next release
+  is tagged.
+- **Malicious dependencies:** the hash-locked installs stop a package from being swapped after it
+  was locked, and Dependabot updates are reviewed like any other pull request. There is no
+  dedicated malicious-package check today.
+- TODO (maintainer): decide whether to add a malicious-package check to the `supply-chain` job,
+  for example running pip-audit against the OSV service, which carries malicious-package
+  advisories, and record the choice here.
+- TODO (maintainer): no tool checks dependency licenses today. Decide the license threshold (for
+  example, a list of allowed licenses for runtime dependencies) and whether CI should enforce it.
+
+### Static analysis (SAST)
+
+| Tool | Scope | When it runs | Threshold | Blocks? |
+|---|---|---|---|---|
+| Semgrep CE (`p/python`, `p/security-audit`, `p/secrets`, `--error`) | `src/`, `scripts/`, `installers/` | Pull requests, pushes to `main`, weekly | Any finding, at any severity | Yes |
+| Ruff with the flake8-bandit (`S`) and bugbear (`B`) rules | `src/`, `tests/`, `scripts/` | Every pull request, push to `main` and release (`ci.yml`, Ubuntu / Python 3.13 job) | Any finding | Yes |
+| mypy | The module list in `pyproject.toml` | Same as Ruff | Any type error | Yes |
+| zizmor | `.github/workflows/` | Pull requests, pushes to `main`, weekly | `medium` or higher | Yes |
+| actionlint and shellcheck | Workflows; `installers/install.sh` and `scripts/*.sh` | Every pull request, push to `main` and release | Any finding | Yes |
+| Gitleaks | The full git history | Pull requests, pushes to `main`, weekly | Any leak | Yes |
+| Trivy `misconfig` | The repository | Pull requests, pushes to `main`, weekly | `HIGH` and `CRITICAL` | No. Results go to code scanning; the reviewer blocks new ones |
+| SonarQube Cloud Automatic Analysis (`.sonarcloud.properties`) | `src/`, `deploy/` | As a GitHub app check | The project's Sonar quality gate | Not set in this repository |
+
+- **Remediation threshold:** a finding from a blocking tool is fixed before the pull request
+  merges, or suppressed as described below. A Trivy `HIGH` or `CRITICAL` misconfiguration is fixed
+  before merge or listed in `.trivyignore.yaml` with a `statement`.
+- **Declared suppressions:** a finding that is not exploitable may be suppressed only in the
+  repository, where the reviewer sees it, and only with a written reason: a `nosemgrep` comment
+  naming the rule, a `# noqa` or a `per-file-ignores` entry in `pyproject.toml` with a comment, a
+  `.trivyignore.yaml` entry with a `statement`, or a `sonar.issue.ignore` entry in
+  `sonar-project.properties` with a comment. Sonar reads that file only in a CI-based scan:
+  `.sonarcloud.properties`, which Automatic Analysis reads, does not support issue exclusions.
+  While the project runs Automatic Analysis, an issue is instead marked Accepted in SonarQube
+  Cloud with a written reason, and the pull request links it. Each new suppression is a review
+  checklist item in `CONTRIBUTING.md`.
+- TODO (maintainer): decide whether the SonarQube Cloud quality gate is a required check on `main`,
+  and what Sonar severity must be fixed before merge or release.
+
+### Vulnerabilities that do not affect the project (VEX)
+
+- Today no known vulnerability in a dependency is accepted as not affecting the project. pip-audit
+  runs with no ignore list, so any such vulnerability blocks CI until it is fixed.
+- Scanner results for this repository's own code and configuration that do not apply are recorded
+  next to the code, with a reason (the suppressions listed above). Those are not component
+  vulnerabilities and are not a VEX document.
+- No VEX document is published yet.
+- TODO (maintainer): choose the VEX format (for example OpenVEX or CycloneDX VEX) and where it is
+  published (for example a file attached to each GitHub release). Any component vulnerability
+  judged not to affect the project is then recorded there, with the reason, before a scanner is
+  told to ignore it.
 
 ## CNSA 2.0 status
 
