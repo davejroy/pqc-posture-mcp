@@ -116,3 +116,29 @@ def test_xfail():
     # An xfail ran its body, so it counts as run.
     assert data["test_demo.py::test_xfail"] == {"ran": True, "reason": ""}
     assert check_skips.main([str(log)]) == 1
+
+
+def test_conftest_outcome_log_records_module_level_skips(tmp_path):
+    shutil.copy(Path(__file__).parent / "conftest.py", tmp_path / "conftest.py")
+    (tmp_path / "test_runs.py").write_text("def test_ok():\n    assert True\n", encoding="utf-8")
+    (tmp_path / "test_gone.py").write_text(
+        "import pytest\npytest.importorskip('no_such_module_pqc')\ndef test_never():\n    pass\n",
+        encoding="utf-8")
+    log = tmp_path / "outcomes.json"
+    res = subprocess.run(
+        [sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "-c", os.devnull,
+         f"--rootdir={tmp_path}", f"--outcome-log={log}", str(tmp_path)],
+        cwd=tmp_path, capture_output=True, text=True, timeout=120, check=False,
+    )
+    assert res.returncode == 0, res.stdout + res.stderr
+    data = json.loads(log.read_text(encoding="utf-8"))
+    assert data["test_gone.py"]["ran"] is False
+    assert "no_such_module_pqc" in data["test_gone.py"]["reason"]
+    assert data["test_runs.py"] == {"ran": True, "reason": ""}
+    # Skipped everywhere fails the audit.
+    assert check_skips.main([str(log)]) == 1
+    # Skipped in one job but run in another passes.
+    other = tmp_path / "other.json"
+    other.write_text(json.dumps({"test_gone.py": {"ran": True, "reason": ""},
+                                 "test_gone.py::test_never": {"ran": True, "reason": ""}}), encoding="utf-8")
+    assert check_skips.main([str(log), str(other)]) == 0

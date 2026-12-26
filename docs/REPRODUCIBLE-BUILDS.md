@@ -8,7 +8,9 @@ the same files, bit for bit, as the ones published on GitHub and PyPI.
 - `release.yml` sets `SOURCE_DATE_EPOCH` to the commit time of the tagged commit
   (`git log -1 --format=%ct`) before `uv build`, so every timestamp inside the wheel and sdist is
   fixed.
-- The build backend and every dependency are pinned in `pyproject.toml` and `uv.lock`.
+- The build backend is pinned, with hashes, in `requirements/build-backend.txt`. CI and `release.yml`
+  pass it to `uv build --build-constraints`, so every build uses the same Hatchling. Runtime
+  dependencies are pinned in `uv.lock`.
 - The `reproducible-build` job in `.github/workflows/ci.yml` runs on every pull request and every
   push to `main`. It builds twice, from two separate copies of the source, and fails unless the
   SHA-512 of every file matches.
@@ -28,7 +30,7 @@ TAG=v2.1.0
 mkdir -p /tmp/rebuild/src
 git archive "$TAG" | tar -x -C /tmp/rebuild/src
 export SOURCE_DATE_EPOCH="$(git log -1 --format=%ct "$TAG")"
-(cd /tmp/rebuild/src && uv build --out-dir /tmp/rebuild/dist)
+(cd /tmp/rebuild/src && uv build --build-constraints requirements/build-backend.txt --out-dir /tmp/rebuild/dist)
 (cd /tmp/rebuild/dist && sha512sum -- *)
 ```
 

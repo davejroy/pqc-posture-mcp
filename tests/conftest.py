@@ -308,14 +308,27 @@ def pytest_addoption(parser):
                      help="write which tests ran or were skipped, as JSON, for scripts/check_skips.py")
 
 
+def _skip_reason(report) -> str:
+    if isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
+        return str(report.longrepr[2]).removeprefix("Skipped: ")
+    return ""
+
+
 def pytest_runtest_logreport(report):
     if report.when == "call" or (report.when == "setup" and report.skipped):
-        reason = ""
         # An expected failure (xfail) is reported as skipped, but its body did run.
         skipped = report.skipped and not hasattr(report, "wasxfail")
-        if skipped and isinstance(report.longrepr, tuple) and len(report.longrepr) == 3:
-            reason = str(report.longrepr[2]).removeprefix("Skipped: ")
-        _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": reason}
+        _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": _skip_reason(report) if skipped else ""}
+        if not skipped:
+            # The module ran here, so a module-level skip in another job is not "never ran".
+            _OUTCOMES[report.nodeid.split("::", 1)[0]] = {"ran": True, "reason": ""}
+
+
+def pytest_collectreport(report):
+    # pytest.importorskip() or pytest.skip(allow_module_level=True) skips a whole module at
+    # collection, and pytest_runtest_logreport never sees its tests. Record the module itself.
+    if report.skipped and report.nodeid and "::" not in report.nodeid:
+        _OUTCOMES.setdefault(report.nodeid, {"ran": False, "reason": _skip_reason(report)})
 
 
 def pytest_sessionfinish(session):
