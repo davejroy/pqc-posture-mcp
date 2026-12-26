@@ -16,6 +16,15 @@ This document defines the governance model, roles, decision-making process, and 
 ### Becoming a Co-Maintainer
 Active contributors with a track record of reviewed, security-conscious pull requests (including DCO compliance and adherence to `AGENTS.md` and `.agents/rules/tyrvant-security-and-privacy.md`) may be invited by the Lead Maintainer to become Co-Maintainers with triage and review privileges.
 
+### Review before escalated access
+No collaborator gets escalated access until the Lead Maintainer has reviewed them. Escalated access means any of: write, maintain or admin access to this repository; reviewer rights on the `pypi` or `ghcr` release environments; access to private vulnerability reports; or access to a release-signing key.
+
+- **What is reviewed:** the person's record of reviewed pull requests in this project, their adherence to `CONTRIBUTING.md`, `AGENTS.md` and `.agents/rules/tyrvant-security-and-privacy.md`, and that their GitHub account uses hardware-backed two-factor authentication (the standard in section 4).
+- **How access is given:** the Lead Maintainer adds each collaborator by hand. This repository belongs to a personal GitHub account, where an invited collaborator gets write access and there is no lower role, so an invitation is itself escalated access and is sent only after this review.
+- **Record:** the roles table above lists everyone with escalated access.
+- **Removal:** access is removed when it is no longer needed, and at once if the account may be compromised.
+- TODO (maintainer): decide how often granted access is re-checked (for example once a year), and write the interval here.
+
 ## 3. Decision-Making & Release Policy
 - **Minor & Patch Releases:** Require all automated CI checks (`pytest` across Linux/macOS/Windows, `ruff`, `mypy`, `Semgrep`, `Trivy`, `Gitleaks`, `zizmor`, `ClusterFuzzLite`, `MANIFEST.sha512`) to pass on a pull request.
 - **Major Releases (e.g., `v2.0.0`):** Include a documented migration guide in `CHANGELOG.md` and `docs/RELEASE-NOTES-vX.Y.Z.md`, plus multi-model/independent security review.
