@@ -50,13 +50,12 @@ from pqc_posture_mcp import (
     kms_agility,
     lint,
     migration_planner,
-    remediate,
-    sbom_bridge,
     segmentation,
     standards,
     zt_graph,
 )
 from pqc_posture_mcp.integrity import attach_integrity
+from pqc_posture_mcp.tools_gap import FIX_KIND, FIX_TEXT, SBOM_JSON, analyze_sbom_tool, generate_fix_tool
 from pqc_remote_mcp import __version__
 from pqc_skills_mcp.server import create_server as create_skills
 
@@ -766,27 +765,12 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             secrets_found=secrets_found,
             profile=profile,
         )
-        out: dict[str, Any] = dict(score_data)
-        if export_format == "sarif":
-            out["sarif"] = exporters.to_sarif(findings or [], secrets_found=secrets_found)
-        elif export_format == "oscal":
-            out["oscal_export"] = exporters.to_oscal_assessment_results(
-                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
-            )
-        elif export_format == "html":
-            out["html"] = exporters.to_html_report(
-                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
-            )
-        elif export_format == "badge":
-            out["badge_svg"] = cnsa_score.render_badge_svg(score_data)
-        return out
+        return exporters.with_score_export(score_data, findings, secrets_found=secrets_found,
+                                           system_name=system_name, export_format=export_format)
 
     @reg.tool(annotations={**RO, "title": "Ingest SBOM for PQC & CNSA 2.0 blockers"}, tags={"inventory", "standards"})
     def pqc_ingest_sbom(
-        sbom_json: Annotated[
-            str,
-            Field(min_length=2, max_length=2_000_000, description="CycloneDX or SPDX SBOM JSON document string (max 2 MB, max 5000 components)"),
-        ],
+        sbom_json: SBOM_JSON,
         profile: PROFILE = "S",
     ) -> dict[str, Any]:
         """Analyze a CycloneDX or SPDX SBOM for version-level PQC and CNSA 2.0 library blockers.
@@ -798,21 +782,12 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         Stateless, zero network, and strictly read-only; raises ToolError on invalid SBOM JSON.
         Returns sbom_format, summary, components, blockers, cbom_candidates, and fact_ids.
         """
-        try:
-            return sbom_bridge.analyze_sbom(sbom_json, profile=profile)
-        except sbom_bridge.SbomError as exc:
-            raise ToolError(str(exc)) from exc
+        return analyze_sbom_tool(sbom_json, profile)
 
     @reg.tool(annotations={**RO, "title": "Generate CNSA 2.0 remediation diff"}, tags={"lint", "code"})
     def pqc_generate_fix(
-        kind: Annotated[
-            Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"],
-            Field(description="Target config/IaC/code format: openssl, traefik, nginx, postgres, sshd, swanctl, dockerfile, terraform, or python"),
-        ],
-        text: Annotated[
-            str,
-            Field(min_length=1, max_length=100_000, description="Redacted config, IaC, Dockerfile, or Python snippet to patch (never pass secrets or private keys)"),
-        ],
+        kind: FIX_KIND,
+        text: FIX_TEXT,
         profile: PROFILE = "S",
     ) -> dict[str, Any]:
         """Generate a read-only CNSA 2.0 unified diff, verification command, and rollback checklist.
@@ -825,10 +800,7 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
         secrets with ToolError. Returns changed, changes, unified_diff, patched_text,
         verify_command, rollback_steps, and fact_ids.
         """
-        try:
-            return remediate.generate_fix(kind, text, profile=profile)
-        except remediate.RemediationError as exc:
-            raise ToolError(str(exc)) from exc
+        return generate_fix_tool(kind, text, profile)
 
     @mcp.resource(
         "pqc://brand",

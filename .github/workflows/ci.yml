@@ -52,17 +52,33 @@ jobs:
           uv run ruff check src/ tests/ scripts/
           uv run mypy
       - name: Run pytest
-        run: uv run pytest -q -rs
-      - name: Coverage report (Linux/3.13, excludes wall-clock timing microbenchmarks)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
-        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
+        shell: bash  # same quoting on Windows as on Linux and macOS
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
+        run: uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+      # Every job's log feeds the skip audit below: a test may skip on one platform only.
+      # The log goes outside the work tree: test_privacy_hygiene scans every file in the checkout.
+      - name: Upload test outcome log for the skip audit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: outcomes-${{ matrix.os }}-${{ matrix.python }}
+          path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
+          retention-days: 7
+      # Line AND branch coverage, one run per OS, so platform-only code (Windows locking, BSD/macOS
+      # symlink errors) is measured where it actually runs. Codecov merges the three uploads.
+      - name: Coverage report (one Python per OS, line + branch, excludes wall-clock timing microbenchmarks)
+        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
+        run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov=pqc_mcp_common --cov=pqc_setup --cov=pqc_all_mcp --cov-branch --cov-report=xml:coverage.xml --cov-report=term-missing:skip-covered
       # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
-      # upload never fails CI. Coverage is also imported by SonarCloud (sonar.python.coverage.reportPaths).
+      # upload never fails CI. SonarCloud runs Automatic Analysis, which does not import this report.
       - name: Upload coverage to Codecov (pinned SHA)
-        if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
+        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
+          flags: ${{ runner.os }}
           fail_ci_if_error: false
 
   supply-chain:
@@ -107,6 +123,41 @@ jobs:
       - name: Fail if MANIFEST.sha512 does not match the repo
         run: python3 -I scripts/make_manifest.py --check .
 
+  reproducible-build:
+    # Builds the wheel and sdist twice, from two separate copies of the source, and fails unless the
+    # SHA-512 of every file matches. release.yml uses the same SOURCE_DATE_EPOCH rule (commit time).
+    name: reproducible build (two builds, SHA-512 match)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"  # same uv as the Dockerfiles and installers
+      - name: Build twice from separate copies and compare SHA-512
+        shell: bash  # runs with -eo pipefail, so a failed git archive fails the job
+        run: |
+          SOURCE_DATE_EPOCH="$(git log -1 --format=%ct)"
+          export SOURCE_DATE_EPOCH
+          for n in 1 2; do
+            mkdir -p "$RUNNER_TEMP/build$n/src"
+            git archive HEAD | tar -x -C "$RUNNER_TEMP/build$n/src"
+            (cd "$RUNNER_TEMP/build$n/src" && uv build --build-constraints requirements/build-backend.txt --out-dir "$RUNNER_TEMP/build$n/dist")
+            # Exactly one wheel and one sdist, or the comparison below proves nothing.
+            wheels=("$RUNNER_TEMP/build$n/dist"/*.whl)
+            sdists=("$RUNNER_TEMP/build$n/dist"/*.tar.gz)
+            if [ "${#wheels[@]}" -ne 1 ] || [ ! -f "${wheels[0]}" ] || [ "${#sdists[@]}" -ne 1 ] || [ ! -f "${sdists[0]}" ]; then
+              echo "build $n did not produce exactly one wheel and one sdist" >&2
+              ls -l "$RUNNER_TEMP/build$n/dist" >&2
+              exit 1
+            fi
+            (cd "$RUNNER_TEMP/build$n/dist" && sha512sum -- * > "$RUNNER_TEMP/build$n.sha512")
+          done
+          cat "$RUNNER_TEMP/build1.sha512"
+          diff "$RUNNER_TEMP/build1.sha512" "$RUNNER_TEMP/build2.sha512"
+
   live-openssl35:
     name: live ML-KEM handshakes (OpenSSL 3.5+)
     runs-on: ubuntu-latest
@@ -120,15 +171,82 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.14.0"  # same uv as the Dockerfiles and installers
-      - name: Check OpenSSL version
+      - name: Install OpenSSL and OpenSSH clients, check versions
         run: |
-          if ! command -v openssl >/dev/null 2>&1; then apt-get update -qq && apt-get install -y -qq openssl; fi
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends openssl openssh-client
           openssl version
+          ssh -V
           python -c "import ssl; print(ssl.OPENSSL_VERSION)"
-      - name: Install and run live probe tests (lockfile-verified)
+      - name: Install and run the full suite against OpenSSL 3.5+ (lockfile-verified)
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
         run: |
           uv sync --frozen --extra test
-          uv run pytest -q -rs tests/test_probes.py tests/test_posture_server.py tests/test_adversarial.py tests/test_cert_backslide.py tests/test_math_engine.py tests/test_redteam_math.py
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+      - name: Upload test outcome log for the skip audit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: outcomes-live-openssl35
+          path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
+          retention-days: 7
+
+  legacy-openssl30:
+    # The classical-only path: OpenSSL 3.0 with no ML-KEM. Some tests can only run here
+    # (they prove the probe reports classical, not a false PQ grade, on an older stack).
+    name: classical-only stack (OpenSSL 3.0)
+    runs-on: ubuntu-latest
+    container:
+      image: python:3.13-slim-bookworm@sha256:e7eb637a371cde6969075753238611dfda78dc9eeea4b5790708ebf4f1addee7
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          version: "0.14.0"  # same uv as the Dockerfiles and installers
+      - name: Install the OpenSSL 3.0 CLI and OpenSSH client, check versions
+        run: |
+          apt-get update -qq && apt-get install -y -qq --no-install-recommends openssl openssh-client
+          openssl version
+          ssh -V
+          python -c "import ssl; print(ssl.OPENSSL_VERSION)"
+      - name: Install and run the full suite against OpenSSL 3.0 (lockfile-verified)
+        env:
+          OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
+        run: |
+          uv sync --frozen --extra test
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+      - name: Upload test outcome log for the skip audit
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: outcomes-legacy-openssl30
+          path: ${{ runner.temp }}/outcomes.json
+          if-no-files-found: error
+          retention-days: 7
+
+  skip-audit:
+    # Fails if any test is skipped in every job above, so no test can quietly never run.
+    name: every test runs somewhere
+    needs: [test, live-openssl35, legacy-openssl30]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: outcomes-*
+          path: outcomes
+      - name: Check that no test was skipped in every job
+        # 7 matrix jobs (9 combinations less 2 excluded) + live-openssl35 + legacy-openssl30.
+        # Update the count when the jobs above change; a wrong count fails with exit 2.
+        run: python3 -I scripts/check_skips.py --expect 9 outcomes/*/outcomes.json
 
   docker-build:
     # Builds both images on every PR so a broken Dockerfile shows up here, not at release time.

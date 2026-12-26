@@ -22,10 +22,14 @@ Method and sources: docs/SEGMENTATION-REVIEW.md.
 from __future__ import annotations
 
 import datetime as _dt
+import ipaddress
 import json
+import os
 import re
+import stat
 from collections import deque
-from dataclasses import dataclass, field
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NoReturn
 
@@ -41,10 +45,18 @@ MAX_SEGMENTS, MAX_WORKLOADS, MAX_PEPS, MAX_FLOWS, MAX_ANCHORS, MAX_EXCEPTIONS = 
 MAX_POLICY_PAIRS = 40_000
 MAX_EXPANDED_FLOWS = 50_000  # workload pairs after whole-segment flows are expanded
 MAX_TARGETS_SHOWN = 25
+MAX_PORT_RANGES = 100  # per flow or firewall rule
+MAX_FIREWALL_WORK = 20_000_000  # squared address, protocol and port combinations, summed over the rules
+WIDE_PORTS, ANY_PORTS = 100, 32_768  # more ports than this is a wide range; more than this is as good as any port
 DEFAULT_HORIZON_YEAR = 2035  # NIST IR 8547 disallows quantum-vulnerable public-key algorithms after 2035
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}")
 _PORT = re.compile(r"[0-9]{1,5}")
+_PROTO = re.compile(r"[A-Za-z0-9,/| -]{1,60}")
+_RULE_KEYS = {"id", "action", "src", "dst", "proto", "port", "description"}
+# A rule set may block private ranges and still allow a flow to or from the internet.
+_NOT_PUBLIC = tuple(str(n) for n in netpol.NOT_PUBLIC)
+_PUBLIC_V6 = "2000::/3"
 UNKNOWN = "unknown"
 
 TIERS = ("untrusted", "user", "workload", "sensitive", "control")
@@ -54,6 +66,9 @@ KEY_ROLES = frozenset({"ca", "kms"})  # a key store hands out secrets; a CA may,
 REACHABLE_CONTROL_ROLES = frozenset({"idp"})  # sign-in has to be reachable; it still needs an enforcement point
 PEP_KINDS = ("host", "node", "sidecar", "hypervisor", "cloud", "gateway", "network")
 EAST_WEST_KINDS = frozenset({"host", "node", "sidecar", "hypervisor", "cloud"})
+PROTOS = ("tcp", "udp", "sctp", "icmp", "icmpv6", "esp", "ah", "any")
+PORTLESS = frozenset({"icmp", "icmpv6", "esp", "ah"})
+REMOTE_ADMIN_PORTS = frozenset({22, 3389, 5900})  # never excused by a listed flow
 TRANSPORTS = ("tls", "ssh", "ipsec", "wireguard", "none", UNKNOWN)
 
 SSH_KEX_GRADE = {
@@ -97,14 +112,15 @@ RULES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
                "Any-port, any-protocol or whole-segment flows give more access than the task needs.",
                "List the single destination, protocol and port each flow uses.",
                ("nist-sp800-207",)),
-    "SEG-07": ("Control-plane service shares a segment with ordinary workloads",
+    "SEG-07": ("Control-plane service is not in a control segment of its own",
                "The policy engine, certificate authority, key store and sign-in service decide who gets in. SP 800-207 "
                "Sec. 3.4.1 keeps the control plane logically separate from the data plane.",
                "Move control-plane services to their own segment with tier: control.",
                ("nist-sp800-207",)),
-    "SEG-08": ("Control plane is on a path from an untrusted or user segment",
-               "Whoever controls the policy engine or the signing key does not need to break the cryptography.",
-               "Remove direct flows. On longer paths, make the last hop check identity in both directions, then cut the "
+    "SEG-08": ("Control plane is on a path from outside, or a sensitive segment faces the internet",
+               "Whoever controls the policy engine or the signing key does not need to break the cryptography. A sensitive "
+               "segment that answers the outside directly has no layer in front of it.",
+               "Remove direct flows and put a front end with its own enforcement point in between. On longer paths, make the last hop check identity in both directions, then cut the "
                "hop that carries the least business value.",
                ("nist-sp800-207",)),
     "SEG-09": ("Access is decided by network location, not identity",
@@ -147,9 +163,9 @@ RULES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
                "It still has to move before then.",
                "Plan the change to ML-DSA. Check that every verifier, proxy and header limit accepts the larger sizes first.",
                ("nist-ir8547", "nist-fips204-205", "cnsa2-algorithms")),
-    "PQC-06": ("Long-lived trust anchor is classical",
+    "PQC-06": ("Trust anchor is classical, expired or below the profile",
                "A root that outlives the algorithm lets a future attacker mint valid identities for every segment.",
-               "Shorten its life or stand up an ML-DSA root beside it, and rehearse the switch.",
+               "Shorten its life or stand up an ML-DSA root beside it (ML-DSA-87 for profile S), and rehearse the switch.",
                ("nist-ir8547", "cnsa2-dates")),
     "PQC-07": ("Channel that delivers keys or secrets is weaker than the traffic they protect",
                "An attacker records the weak key delivery and skips the strong data channel. A certificate request "
@@ -181,10 +197,11 @@ RULES: dict[str, tuple[str, str, str, tuple[str, ...]]] = {
                "Any-any rules, management ports open to wide sources and dead rules hide the real policy.",
                "Review the rule with pqc_verify_zero_trust(mode='firewall').", ("nist-sp800-207",)),
     "POL-06": ("NetworkPolicy opens a very wide address range",
-               "A wide ipBlock can include addresses inside the cluster as well as outside it.",
+               "A rule without from or to matches every address, an empty namespaceSelector matches every pod, and a wide ipBlock can include addresses inside the "
+               "cluster as well as outside it.",
                "List the specific ranges, or send the traffic through an egress gateway.", ("k8s-networkpolicy",)),
     "POL-07": ("Policy could not be compared with the design",
-               "A missing address, label or named port leaves the answer open.",
+               "A missing address, k8s block or named port leaves the answer open.",
                "Add the missing detail and run the review again.", ("k8s-networkpolicy",)),
     "EXC-01": ("Exception is incomplete",
                "Without an owner, an expiry date and a compensating control it is a permanent gap.",
@@ -236,18 +253,32 @@ class _StrictLoader(yaml.SafeLoader):
             seen.add(key)
         return super().construct_mapping(node, deep)
 
+    def construct_plain_number(self, node: Any) -> Any:
+        if ":" in str(node.value):  # YAML 1.1 reads 20:21 as a base-60 number, so a port range would become 1221
+            raise DesignError(f"line {node.start_mark.line + 1} has an unquoted value such as 20:21; quote it")
+        return self.construct_yaml_int(node) if node.tag.endswith(":int") else self.construct_yaml_float(node)
+
+
+for _tag in ("int", "float"):
+    _StrictLoader.add_constructor(f"tag:yaml.org,2002:{_tag}", _StrictLoader.construct_plain_number)
+
 
 def _load_yaml_docs(text: str, what: str) -> list[Any]:
     if len(text.encode("utf-8", "ignore")) > MAX_BYTES:
         raise DesignError(f"{what} is larger than {MAX_BYTES} bytes")
     try:
         return list(yaml.load_all(text, Loader=_StrictLoader))  # noqa: S506 - _StrictLoader extends SafeLoader
+    except DesignError:
+        raise
     except yaml.YAMLError as exc:
         mark = getattr(exc, "problem_mark", None)
         where = f" near line {mark.line + 1}" if mark is not None else ""
         raise DesignError(f"{what} is not valid YAML or JSON{where}") from None
     except RecursionError:
         raise DesignError(f"{what} is nested too deeply") from None
+    except (ValueError, KeyError, AttributeError, TypeError, OverflowError):
+        # PyYAML's scalar constructors raise these, not YAMLError, for values such as 2026-02-30 or !!int abc.
+        raise DesignError(f"{what} has a value that cannot be read (an impossible date, time or number)") from None
 
 
 def loads_design(text: str) -> dict[str, Any]:
@@ -263,13 +294,12 @@ def load_design_file(path: str | Path, *, roots: list[Path] | None = None) -> di
     ``roots`` limits where the file may live (used by the MCP server). Policy files must sit in the design file's
     folder or below it. Symlinks that lead outside are refused because the resolved path is what is checked.
     """
-    p = Path(path)
-    try:
-        real = p.resolve(strict=True)
-    except (OSError, RuntimeError):
-        raise DesignError("design file not found") from None
+    # One message for "missing" and "outside", so the answer does not reveal which files exist elsewhere.
+    gone = ("design file not found" if roots is None else
+            "design file is missing, or outside the folders the operator allowed (PQC_CODE_SCAN_ROOTS)")
+    real = _resolve(path, gone)
     if roots is not None and not any(real.is_relative_to(r) for r in roots):
-        raise DesignError("design file is outside the folders the operator allowed (PQC_CODE_SCAN_ROOTS)")
+        raise DesignError(gone)
     raw = loads_design(_read(real, "design file"))
     names = raw.pop("policy_files", None)
     if names is None:
@@ -280,25 +310,49 @@ def load_design_file(path: str | Path, *, roots: list[Path] | None = None) -> di
     if inline is not None and not isinstance(inline, list):
         raise DesignError("network_policies must be a list")
     docs = list(inline or [])
+    total = 0
     for i, name in enumerate(names):
-        try:
-            child = (real.parent / str(name)).resolve(strict=True)
-        except (OSError, RuntimeError):
-            raise DesignError(f"policy_files[{i}] not found") from None
+        gone = f"policy_files[{i}] is missing, or outside the design file's folder"
+        if not isinstance(name, str):
+            raise DesignError(f"policy_files[{i}] must be a file name")
+        child = _resolve(real.parent / name, gone)
         if not child.is_relative_to(real.parent):
-            raise DesignError(f"policy_files[{i}] must be in the design file's folder")
-        docs.extend(_load_yaml_docs(_read(child, f"policy_files[{i}]"), f"policy_files[{i}]"))
+            raise DesignError(gone)
+        text = _read(child, f"policy_files[{i}]")
+        total += len(text)
+        if total > MAX_BYTES:
+            raise DesignError(f"policy_files together are larger than {MAX_BYTES} bytes")
+        docs.extend(_load_yaml_docs(text, f"policy_files[{i}]"))
     raw["network_policies"] = docs
     return raw
 
 
-def _read(p: Path, what: str) -> str:
-    if p.suffix.lower() not in (".yaml", ".yml", ".json") or not p.is_file():
-        raise DesignError(f"{what} must be a .yaml, .yml or .json file")
-    if p.stat().st_size > MAX_BYTES:
-        raise DesignError(f"{what} is larger than {MAX_BYTES} bytes")
+def _resolve(path: str | Path, gone: str) -> Path:
     try:
-        return p.read_text(encoding="utf-8")
+        return Path(path).resolve(strict=True)
+    except (OSError, RuntimeError, ValueError):  # ValueError: a null byte or a character no file name can hold
+        raise DesignError(gone) from None
+
+
+def _read(p: Path, what: str) -> str:
+    """Read a resolved path once, and refuse it when it is no longer the file that was checked."""
+    if p.suffix.lower() not in (".yaml", ".yml", ".json"):
+        raise DesignError(f"{what} must be a .yaml, .yml or .json file")
+    try:
+        fd = os.open(p, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    except OSError:
+        raise DesignError(f"{what} could not be opened as a file") from None
+    try:
+        with os.fdopen(fd, "rb") as fh:
+            now, then = os.fstat(fh.fileno()), p.stat()
+            if not stat.S_ISREG(now.st_mode):
+                raise DesignError(f"{what} must be a .yaml, .yml or .json file")
+            if (now.st_dev, now.st_ino) != (then.st_dev, then.st_ino) or p.resolve(strict=True) != p:
+                raise DesignError(f"{what} changed while it was read")
+            data = fh.read(MAX_BYTES + 1)
+        if len(data) > MAX_BYTES:
+            raise DesignError(f"{what} is larger than {MAX_BYTES} bytes")
+        return data.decode("utf-8").replace("\r\n", "\n")
     except (OSError, UnicodeDecodeError):
         raise DesignError(f"{what} could not be read as UTF-8 text") from None
 
@@ -322,6 +376,7 @@ class Workload:
     credential_ttl_hours: float | None
     address: str | None
     pod: netpol.Pod | None
+    in_cluster: bool | None  # None = the design does not say
 
 
 @dataclass(frozen=True)
@@ -345,6 +400,7 @@ class Flow:
     grade: str          # a standards grade, PLAINTEXT or unknown
     evidence: str
     fallback: str
+    decrypted: str
     onward: str | None  # grade of the leg after decryption; None = not decrypted on the way
     psk_delivery: str
     cipher: str
@@ -360,7 +416,7 @@ class Flow:
 class Anchor:
     id: str
     alg: str
-    expires_year: int | None
+    expires: _dt.date | None
 
 
 @dataclass(frozen=True)
@@ -384,6 +440,8 @@ class Design:
     policies: list[Any] | None
     firewall_rules: list[Any] | None
     members: dict[str, list[str]] = field(default_factory=dict)
+    namespaces_stated: set[str] = field(default_factory=set)  # namespaces whose labels the design gives
+    unlabelled: set[str] = field(default_factory=set)  # k8s workloads without a labels answer
 
 
 # --------------------------------------------------------------------------- parsing
@@ -423,6 +481,8 @@ def _choice(value: Any, where: str, allowed: tuple[str, ...], default: str | Non
         if default is None:
             _fail(where, f"is required; use one of: {', '.join(allowed)}")
         return default
+    if isinstance(value, (dict, list, float)) or (isinstance(value, int) and value.bit_length() > 64):
+        _fail(where, f"must be one of: {', '.join(allowed)}")
     if isinstance(value, bool):  # YAML 1.1 reads yes/no/on/off as booleans
         value = "yes" if value else "no"
     text = str(value).strip().lower()
@@ -447,7 +507,7 @@ def _date(value: Any, where: str) -> _dt.date | None:
     if isinstance(value, _dt.date):
         return value
     try:
-        return _dt.date.fromisoformat(str(value))
+        return _dt.datetime.fromisoformat(str(value)).date()  # also reads a plain date
     except ValueError:
         _fail(where, "must be a date such as 2027-06-30")
 
@@ -472,34 +532,45 @@ def _grade(value: Any, where: str) -> str:
     return hit
 
 
-def _sig(value: Any, where: str) -> str:
-    """Classify a signature algorithm: mldsa87, pq, classical or unknown."""
+_LIST = re.compile(r"[,;|/&\[\]\s]+")
+
+
+def _weakest(value: Any, where: str, classify: Callable[[str], str | None], order: tuple[str, ...], need: str) -> str:
+    """Classify each entry of a value such as 'ml-dsa-87, rsa-3072' and return the weakest. An offer is what may be used.
+
+    Hyphens and plus signs join one name, as in a composite signature. Anything else separates entries.
+    """
     if value is None:
         return UNKNOWN
-    text = re.sub(r"[^a-z0-9]", "", str(value).lower())
-    if text == UNKNOWN:
-        return UNKNOWN
-    if text == "mldsa87":
-        return "mldsa87"
-    if text.startswith(("mldsa", "slhdsa", "sshmldsa", "lms", "hsslms", "xmss")):
-        return "pq"
-    if text.startswith(("rsa", "ecdsa", "ed25519", "ed448", "p256", "p384", "p521", "ecp", "es256", "es384", "es512",
-                        "rs256", "rs384", "rs512", "ps256", "ps384", "ps512", "sshed25519", "sshrsa", "secp")):
-        return "classical"
-    _fail(where, "must name a signature algorithm such as ml-dsa-65, ecdsa-p384 or rsa-3072, or unknown")
+    parts = [re.sub(r"[^a-z0-9]", "", p) for p in _LIST.split(str(value).lower()) if p not in ("or", "and")]
+    kinds = {UNKNOWN if p == UNKNOWN else classify(p) for p in parts if p}
+    if not kinds or None in kinds:
+        _fail(where, need + "; write one name without spaces, and separate several with commas")
+    return next(k for k in (order[0], UNKNOWN, *order[1:]) if k in kinds)
+
+
+def _sig(value: Any, where: str) -> str:
+    """Classify a signature algorithm: mldsa87, pq, classical or unknown."""
+    def kind(text: str) -> str | None:
+        if text == "mldsa87":
+            return "mldsa87"
+        if text.startswith(("mldsa", "slhdsa", "sshmldsa", "lms", "hsslms", "xmss")):
+            return "pq"
+        if text.startswith(("rsa", "ecdsa", "ed25519", "ed448", "p256", "p384", "p521", "ecp", "es256", "es384", "es512",
+                            "rs256", "rs384", "rs512", "ps256", "ps384", "ps512", "sshed25519", "sshrsa", "secp")):
+            return "classical"
+        return None
+    return _weakest(value, where, kind, ("classical", "pq", "mldsa87"),
+                    "must name a signature algorithm such as ml-dsa-65, ecdsa-p384 or rsa-3072, or unknown")
 
 
 def _cipher(value: Any, where: str) -> str:
-    if value is None:
-        return UNKNOWN
-    text = re.sub(r"[^a-z0-9]", "", str(value).lower())
-    if text == UNKNOWN:
-        return UNKNOWN
-    if "aes256" in text:
-        return "aes256"
-    if "aes128" in text or "chacha20" in text or "aes192" in text:
-        return "other"
-    _fail(where, "must name a cipher such as aes-256-gcm, aes-128-gcm or chacha20-poly1305, or unknown")
+    def kind(text: str) -> str | None:
+        if any(x in text for x in ("aes128", "aes192", "chacha20", "3des", "tripledes", "rc4", "camellia", "aria", "null")):
+            return "other"
+        return "aes256" if "aes256" in text else None
+    return _weakest(value, where, kind, ("other", "aes256"),
+                    "must name a cipher such as aes-256-gcm, aes-128-gcm or chacha20-poly1305, or unknown")
 
 
 def _str_map(value: Any, where: str) -> dict[str, str]:
@@ -507,6 +578,8 @@ def _str_map(value: Any, where: str) -> dict[str, str]:
         return {}
     if not isinstance(value, dict) or len(value) > 100:
         _fail(where, "must be a mapping of up to 100 labels")
+    if any(isinstance(v, (bool, float)) or not isinstance(v, (str, int)) for v in value.values()):
+        _fail(where, 'values must be text; quote values such as "true" or "1.10"')
     return {str(k): str(v) for k, v in value.items()}
 
 
@@ -549,6 +622,9 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
         _fail("segments", "must list at least one segment")
 
     workloads: dict[str, Workload] = {}
+    ns_labels: dict[str, dict[str, str]] = {}
+    ns_stated: set[str] = set()
+    unlabelled: set[str] = set()
     for i, r in enumerate(_rows(top, "workloads", MAX_WORKLOADS)):
         w = f"workloads[{i}]"
         o = _keys(r, w, {"id", "segment", "role", "credential_ttl_hours", "address", "k8s"})
@@ -558,7 +634,12 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
         if seg not in segments:
             _fail(f"{w}.segment", "is not a declared segment")
         pod = None
-        if o.get("k8s") is not None:
+        address = _net(o["address"], f"{w}.address", host=True) if o.get("address") is not None else None
+        in_cluster: bool | None = None if address is None else False
+        if o.get("k8s") is False or str(o.get("k8s")).lower() == "no":
+            in_cluster = False
+        elif o.get("k8s") is not None:
+            in_cluster = True
             k = _keys(o["k8s"], f"{w}.k8s", {"namespace", "labels", "namespace_labels", "ports"})
             ns = str(k.get("namespace") or "default")
             ports = _str_map(k.get("ports"), f"{w}.k8s.ports")
@@ -566,11 +647,22 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
                 _fail(f"{w}.k8s.ports", "must map names to port numbers")
             pod = netpol.Pod(ns, _str_map(k.get("labels"), f"{w}.k8s.labels"),
                              {**_str_map(k.get("namespace_labels"), f"{w}.k8s.namespace_labels"), netpol.NS_NAME_LABEL: ns},
-                             {n: int(v) for n, v in ports.items()})
+                             {n: int(v) for n, v in ports.items()} if k.get("ports") is not None else None, address)
+            for name, value in pod.namespace_labels.items():
+                if ns_labels.setdefault(ns, {}).setdefault(name, value) != value:
+                    _fail(f"{w}.k8s.namespace_labels", "contradicts another workload of the same namespace")
+            if k.get("namespace_labels") is not None:
+                ns_stated.add(ns)
+            if k.get("labels") is None:
+                unlabelled.add(wid)
         workloads[wid] = used[wid] = Workload(
             wid, seg, _choice(o.get("role"), f"{w}.role", ROLES, "workload"),
             _number(o.get("credential_ttl_hours"), f"{w}.credential_ttl_hours", 0.01, 200_000),
-            _net(o["address"], f"{w}.address") if o.get("address") is not None else None, pod)
+            address, pod, in_cluster)
+
+    for wid, wl in workloads.items():  # a namespace has one set of labels, whichever workload states them
+        if wl.pod is not None:
+            workloads[wid] = replace(wl, pod=replace(wl.pod, namespace_labels=ns_labels[wl.pod.namespace]))
 
     peps: dict[str, Pep] = {}
     for i, r in enumerate(_rows(top, "enforcement", MAX_PEPS)):
@@ -602,25 +694,23 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
                 _fail(f"{w}.{end}", "is not a declared segment or workload")
             ends.append(e)
         port = o.get("port")
-        try:
-            spans = fw_verify._parse_ports(port) if port is not None else None
-        except ValueError:
-            _fail(f"{w}.port", "must be a port, a list such as 80,443, a range such as 8000-8100, or any")
+        spans = _ports(port, f"{w}.port")
         transport = _choice(o.get("transport"), f"{w}.transport", TRANSPORTS)
         grade = _grade(o.get("kex"), f"{w}.kex")
         if transport == "none":
             if grade not in (UNKNOWN, "PLAINTEXT"):
                 _fail(f"{w}.kex", "cannot be set when transport is none")
             grade = "PLAINTEXT"
-        decrypted = _choice(o.get("decrypted_on_path"), f"{w}.decrypted_on_path", ("yes", "no", UNKNOWN), "no")
-        if decrypted == "no" and o.get("onward_kex") is not None:
+        decrypted = _choice(o.get("decrypted_on_path"), f"{w}.decrypted_on_path", ("yes", "no", UNKNOWN),
+                            "no" if transport == "none" else UNKNOWN)
+        if decrypted != "yes" and o.get("onward_kex") is not None:
             _fail(f"{w}.onward_kex", "needs decrypted_on_path: yes")
         flows[fid] = used[fid] = Flow(
-            fid, ends[0], ends[1], _choice(o.get("proto"), f"{w}.proto", ("tcp", "udp", "sctp", "any"), "tcp"),
+            fid, ends[0], ends[1], _choice(o.get("proto"), f"{w}.proto", PROTOS, "tcp"),
             tuple(spans) if spans is not None else None, transport, grade,
             _choice(o.get("kex_evidence"), f"{w}.kex_evidence", ("probed", "configured", "declared"), "declared"),
             _choice(o.get("fallback"), f"{w}.fallback", ("none", "classical", "plaintext", UNKNOWN)),
-            None if decrypted == "no" else _grade(o.get("onward_kex"), f"{w}.onward_kex"),
+            decrypted, None if decrypted != "yes" else _grade(o.get("onward_kex"), f"{w}.onward_kex"),
             _choice(o.get("psk_delivery"), f"{w}.psk_delivery", ("out-of-band", "post-quantum", "classical", UNKNOWN)),
             _cipher(o.get("cipher"), f"{w}.cipher"),
             _choice(o.get("auth"), f"{w}.auth", ("mutual", "server", "none", UNKNOWN)),
@@ -636,8 +726,7 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
         o = _keys(r, w, {"id", "alg", "expires"})
         aid = _ident(o.get("id"), f"{w}.id")
         _unique(used, aid, f"{w}.id")
-        exp = _date(o.get("expires"), f"{w}.expires")
-        anchors[aid] = used[aid] = Anchor(aid, _sig(o.get("alg"), f"{w}.alg"), exp.year if exp else None)
+        anchors[aid] = used[aid] = Anchor(aid, _sig(o.get("alg"), f"{w}.alg"), _date(o.get("expires"), f"{w}.expires"))
 
     exemptions: list[Exemption] = []
     for i, r in enumerate(_rows(top, "exceptions", MAX_EXCEPTIONS)):
@@ -667,15 +756,53 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
     for wl in workloads.values():
         members[wl.segment].append(wl.id)
     return Design(segments, workloads, peps, flows, anchors, exemptions, operations,
-                  top.get("network_policies"), top.get("firewall_rules"), members)
+                  top.get("network_policies"), top.get("firewall_rules"), members, ns_stated, unlabelled)
 
 
-def _net(value: Any, where: str) -> str:
-    import ipaddress
+def _net(value: Any, where: str, *, host: bool = False) -> str:
+    """Canonical network. ``host`` refuses 10.0.0.5/16, which would silently stand for the whole /16."""
     try:
-        return str(ipaddress.ip_network(str(value), strict=False))
+        return str(ipaddress.ip_network(str(value), strict=host))
     except ValueError:
-        _fail(where, "must be an IP address or network such as 192.0.2.0/24")
+        _fail(where, "must be an IP address such as 192.0.2.10, or a network with no host bits such as 192.0.2.0/24" if host
+              else "must be an IP address or network such as 192.0.2.0/24")
+
+
+def _ports(value: Any, where: str) -> list[tuple[int, int]] | None:
+    """Merged port ranges, or None for any port."""
+    entries = len(value) if isinstance(value, (list, tuple)) else str(value).count(",") + 1
+    if entries > MAX_PORT_RANGES:
+        _fail(where, f"has more than {MAX_PORT_RANGES} entries")
+    try:
+        spans = fw_verify._parse_ports(value)
+        return None if spans == [(1, fw_verify.PORT_MAX)] else spans  # nothing listens on port 0
+    except ValueError:
+        _fail(where, "must be a port, a list such as 80,443, a range such as 8000-8100, or any")
+
+
+def _firewall_rules(rules: list[Any]) -> list[dict[str, Any]]:
+    """Check each rule and number it. Reports use positions, not names."""
+    work = 0
+    out: list[dict[str, Any]] = []
+    for i, r in enumerate(rules):
+        w = f"firewall_rules[{i}]"
+        o = _keys(r, w, _RULE_KEYS)
+        if any(o.get(k) is None for k in ("action", "src", "dst", "proto", "port")):
+            # A left-out field would mean "any", which is the widest thing it could mean.
+            _fail(w, "needs action, src, dst, proto and port; write any where you mean any")
+        proto = str(o["proto"])
+        if isinstance(o["proto"], (bool, list, dict)) or not _PROTO.fullmatch(proto):
+            _fail(f"{w}.proto", "must be a protocol such as tcp, udp or any")
+        spans = _ports(o["port"], f"{w}.port")
+        names = [t for t in re.split(r"[,/| ]+", proto) if t]
+        boxes = sum(5 if t.lower() in fw_verify._ANY_WORDS or "-" in t else 1 for t in names) * len(spans or [0])
+        if all(str(o[k]).strip().lower() in ("any", "*", "all") for k in ("src", "dst")):
+            boxes *= 2
+        work += boxes * boxes
+        out.append({"id": f"rule-{i + 1}", **{k: o[k] for k in ("action", "src", "dst", "proto", "port")}})
+    if work > MAX_FIREWALL_WORK:
+        _fail("firewall_rules", "combine too many protocols and ports for one review; split them by zone")
+    return out
 
 
 def _strings(obj: Any) -> list[str]:
@@ -743,6 +870,8 @@ class _Review:
         self.today = standards._today()
         self.hits: list[_Hit] = []
         self.facts = {"decided": 0, "unknown": 0}
+        self._routes: dict[str, dict[str, str]] = {}
+        self._listed: dict[tuple[str, str], list[tuple[str, netpol.PortSpace]]] = {}
 
     # -- helpers
     def add(self, rule: str, severity: str, target: str, note: str = "", status: str = "open") -> None:
@@ -763,6 +892,11 @@ class _Review:
     def members(self, end: str) -> list[str]:
         """Graph nodes for a flow end: the workload, the segment's workloads, or the empty segment itself."""
         return (self.d.members[end] or [end]) if end in self.d.segments else [end]
+
+    def crowded(self, end: str) -> bool:
+        """True when a segment stands for more than one workload, or for ones the design does not list."""
+        listed = len(self.d.members[end])
+        return listed > 1 or (listed == 0 and self.d.segments[end].tier != "untrusted")
 
     def role(self, node: str) -> str:
         return self.d.workloads[node].role if node in self.d.workloads else "workload"
@@ -803,14 +937,22 @@ class _Review:
                              "only monitored" if peps else "no enforcement point listed")
             else:
                 self.facts["decided"] += 1
-            if len(self.d.members[s.id]) > 1 and self.need(s.intra, "SEG-05", s.id, "Is traffic inside the segment denied by default?"):
+            if self.crowded(s.id) and self.need(s.intra, "SEG-05", s.id, "Is traffic inside the segment denied by default?"):
                 if s.intra == "allow":
                     self.add("SEG-05", "high" if high else "medium", s.id, "workloads can reach each other freely")
                 elif not self.enforcing(s.id, inside=True):
                     self.add("SEG-05", "high" if high else "medium", s.id, "deny is stated, but nothing listed can enforce it inside the segment")
             roles = [self.role(m) for m in self.d.members[s.id]]
-            if any(r in CONTROL_ROLES for r in roles) and "workload" in roles:
-                self.add("SEG-07", "high", s.id)
+            others = {"workload"} if s.tier == "control" else set(ROLES) - CONTROL_ROLES
+            if CONTROL_ROLES & set(roles) and s.tier != "user":
+                if others & set(roles):
+                    self.add("SEG-07", "high", s.id, "shared with other workloads")
+                elif s.tier != "control":
+                    self.add("SEG-07", "medium", s.id, f"the segment is marked tier: {s.tier}, so rules for the control plane do not apply to it")
+        for w in self.d.workloads.values():
+            tier = self.segment_of(w.id).tier
+            if w.role in CONTROL_ROLES and tier in ("untrusted", "user"):
+                self.add("SEG-07", "critical" if tier == "untrusted" else "high", w.id, f"sits in a segment with tier: {tier}")
         for p in self.d.peps.values():
             high = any(self.d.segments[x].tier in ("sensitive", "control") for x in p.segments)
             if self.need(p.mode, "SEG-03", p.id, "Is it enforcing or only monitoring?") and p.mode == "monitor":
@@ -821,54 +963,109 @@ class _Review:
                 self.add("SEG-10", "medium", p.id)
 
     # -- reachability
-    def _checked_hop(self, a: str, b: str) -> bool:
-        """True when every flow from a to b authenticates both ends and authorizes on identity."""
-        hop = [f for f in self.d.flows.values() if a in self.members(f.src) and b in self.members(f.dst)]
-        return bool(hop) and all(f.auth == "mutual" and f.authorize_on == "identity" for f in hop)
+    def graph(self) -> tuple[dict[str, set[str]], dict[str, set[str]]]:
+        """(reach, unchecked): where each node can go through listed flows and segments that are open inside.
 
-    def graph(self) -> dict[str, set[str]]:
+        ``unchecked`` maps a node to the sources that reach it by a flow without mutual authentication and
+        identity-based access, or by an open segment, where nothing checks at all.
+        """
         adj: dict[str, set[str]] = {}
-        for f in self.d.flows.values():
-            for a in self.members(f.src):
-                adj.setdefault(a, set()).update(b for b in self.members(f.dst) if b != a)
-        return adj
+        unchecked: dict[str, set[str]] = {}
+
+        def join(sources: list[str], targets: list[str], checked: bool) -> None:
+            for a in sources:
+                adj.setdefault(a, set()).update(targets)
+            if not checked:
+                for b in targets:
+                    unchecked.setdefault(b, set()).update(sources)
+        for src, dst, checked in {(f.src, f.dst, f.auth == "mutual" and f.authorize_on == "identity") for f in self.d.flows.values()}:
+            join(self.members(src), self.members(dst), checked)
+        for s in self.d.segments.values():
+            if s.intra == "allow":
+                join(self.d.members[s.id], self.d.members[s.id], False)
+        for table in (adj, unchecked):
+            for node, others in table.items():
+                others.discard(node)
+        return adj, unchecked
 
     @staticmethod
-    def _paths(adj: dict[str, set[str]], start: str) -> dict[str, list[str]]:
-        paths = {start: [start]}
+    def _parents(adj: dict[str, set[str]], start: str) -> dict[str, tuple[int, str]]:
+        """Shortest distance and previous hop for every node reachable from ``start``."""
+        seen = {start: (0, "")}
         q = deque([start])
         while q:
             u = q.popleft()
-            for v in sorted(adj.get(u, ())):
-                if v not in paths:
-                    paths[v] = [*paths[u], v]
-                    q.append(v)
-        return paths
+            for v in sorted(adj.get(u, set()) - seen.keys()):
+                seen[v] = (seen[u][0] + 1, u)
+                q.append(v)
+        return seen
+
+    @staticmethod
+    def _path(seen: dict[str, tuple[int, str]], end: str) -> list[str]:
+        out = [end]
+        while seen[out[-1]][1]:
+            out.append(seen[out[-1]][1])
+        return out[::-1]
+
+    @staticmethod
+    def _unchecked_routes(adj: dict[str, set[str]], unchecked: dict[str, set[str]], t: str) -> dict[str, str]:
+        """Next hop towards the nearest node that reaches ``t`` unchecked, on paths that avoid ``t``. Empty = is one."""
+        back: dict[str, set[str]] = {}
+        for a, targets in adj.items():
+            for b in targets:
+                back.setdefault(b, set()).add(a)
+        step = dict.fromkeys(sorted(unchecked.get(t, ())), "")
+        q = deque(step)
+        while q:
+            u = q.popleft()
+            for v in sorted(back.get(u, set()) - step.keys() - {t}):
+                step[v] = u
+                q.append(v)
+        return step
+
+    def _exposure(self, start: str, tier: str, t: str, adj: dict[str, set[str]], unchecked: dict[str, set[str]],
+                  seen: dict[str, tuple[int, str]]) -> tuple[str, list[str]] | None:
+        """(severity, path) for the worst way from ``start`` to the protected node ``t``."""
+        direct = t in adj.get(start, ())
+        if not self.is_control(t) or self.role(t) in REACHABLE_CONTROL_ROLES:
+            # A sensitive segment may be used through a front end. It should not face the outside itself.
+            return ("high", [start, t]) if direct and tier == "untrusted" and self.segment_of(t).tier == "sensitive" else None
+        if direct:
+            return "critical" if tier == "untrusted" else "high", [start, t]
+        if tier == "untrusted":
+            # Any last hop that checks nothing is a way in, not only the one on the shortest path.
+            if t not in self._routes:
+                self._routes[t] = self._unchecked_routes(adj, unchecked, t)
+            step = self._routes[t].get(start)
+            if step is not None:
+                way = [start]
+                while step:
+                    way.append(step)
+                    step = self._routes[t][step]
+                return "medium", [*way, t]
+        return "low", self._path(seen, t)
 
     def nodes(self) -> list[str]:
         return [n for s in self.d.segments for n in (self.d.members[s] or [s])]
 
     def reachability(self) -> dict[str, Any]:
-        adj = self.graph()
+        adj, unchecked = self.graph()
         nodes = self.nodes()
         blast = {}
-        # Keep the worst route to each control node so one weak design does not print hundreds of paths.
+        # Keep the worst route to each protected node so one weak design does not print hundreds of paths.
         worst: dict[str, tuple[int, str, list[str]]] = {}
         for n in nodes:
-            paths = self._paths(adj, n)
-            blast[n] = {"direct": len(adj.get(n, ())), "reachable": len(paths) - 1}
+            seen = self._parents(adj, n)
+            blast[n] = {"direct": len(adj.get(n, ())), "reachable": len(seen) - 1}
             tier = self.segment_of(n).tier
-            if tier not in ("untrusted", "user") or self.role(n) == "admin":
-                continue
-            for t, path in paths.items():
-                if t == n or not self.is_control(t) or self.role(t) in REACHABLE_CONTROL_ROLES:
+            if tier not in ("untrusted", "user") or (self.role(n) == "admin" and tier == "user"):
+                continue  # an administrator in a user segment is expected to manage the control plane
+            for t in seen:
+                found = self._exposure(n, tier, t, adj, unchecked, seen) if t != n else None
+                if found is None:
                     continue
-                if len(path) == 2:
-                    sev = "critical" if tier == "untrusted" else "high"
-                else:
-                    sev = "medium" if tier == "untrusted" and not self._checked_hop(path[-2], t) else "low"
-                cand = (SEVERITY_RANK[sev], sev, path)
-                if t not in worst or (cand[0], len(path), path) < (worst[t][0], len(worst[t][2]), worst[t][2]):
+                cand = (SEVERITY_RANK[found[0]], *found)
+                if t not in worst or (cand[0], len(cand[2]), cand[2]) < (worst[t][0], len(worst[t][2]), worst[t][2]):
                     worst[t] = cand
         for t, (_, sev, path) in worst.items():
             hops = len(path) - 1
@@ -878,23 +1075,28 @@ class _Review:
         inner = [n for n in nodes if self.segment_of(n).tier != "untrusted"]
         avg = round(sum(blast[n]["reachable"] for n in inner) / len(inner), 1) if inner else 0.0
         return {"per_node": blast, "flat_network_reach": flat, "average_reach_through_flows": avg,
-                "note": "reachable counts every workload an attacker could step to through listed flows, one compromise at a time"}
+                "note": "reachable counts every workload an attacker could step to through listed flows and segments that are open inside, one compromise at a time"}
 
-    def chokepoints(self) -> list[dict[str, Any]]:
-        """Smallest set of flows whose control cuts every path from untrusted and user segments to protected ones."""
+    def chokepoints(self) -> list[dict[str, Any]] | None:
+        """Smallest set of hops whose control cuts every path from untrusted and user segments to protected ones.
+
+        None when the design has too many workload pairs to work it out.
+        """
         nodes = self.nodes()
         src = [n for n in nodes if self.segment_of(n).tier in ("untrusted", "user")]
         dst = [n for n in nodes if n not in set(src) and (self.is_control(n) or self.segment_of(n).tier == "sensitive")]
-        edges = [{"src": a, "dst": b, "pqc_grade": "UNVERIFIED" if f.grade == UNKNOWN else f.grade}
-                 for f in self.d.flows.values() for a in self.members(f.src) for b in self.members(f.dst) if a != b]
+        adj, _ = self.graph()
+        if sum(len(v) for v in adj.values()) > zt_graph.MAX_EDGES:
+            return None
+        edges = [{"src": a, "dst": b} for a in sorted(adj) for b in sorted(adj[a])]
         used = {e["src"] for e in edges} | {e["dst"] for e in edges}
         src, dst = [n for n in src if n in used], [n for n in dst if n in used]
-        if not src or not dst or not edges or len(edges) > zt_graph.MAX_EDGES:
+        if not src or not dst:
             return []
         try:
             cut = zt_graph.optimize_segmentation(edges, untrusted_sources=src, sensitive_targets=dst)
         except zt_graph.TopologyError:
-            return []
+            return None
         seen: dict[tuple[str, str], None] = dict.fromkeys((e["src"], e["dst"]) for e in cut["optimal_pep_placements"])
         return [{"src": a, "dst": b} for a, b in seen][:MAX_TARGETS_SHOWN]
 
@@ -904,19 +1106,25 @@ class _Review:
                          if f.grade != UNKNOWN and self._carries_keys(f) == "no"), default=0)
         for f in self.d.flows.values():
             a, b = self.segment_of(f.src), self.segment_of(f.dst)
-            guarded = b.tier in ("sensitive", "control") or a.tier in ("sensitive", "control")
-            wide = [w for w, on in (("any port", f.ports is None or f.ports == ((0, 65535),)), ("any protocol", f.proto == "any"),
-                                    ("whole source segment", len(self.members(f.src)) > 1),
-                                    ("whole destination segment", len(self.members(f.dst)) > 1)) if on]
+            guarded = "sensitive" in (a.tier, b.tier) or any(self.is_control(n) for e in (f.src, f.dst) for n in self.members(e))
+            count = 65_536 if f.ports is None else sum(hi - lo + 1 for lo, hi in f.ports)
+            if f.proto in PORTLESS:
+                count = 0
+            anything = [w for w, on in (("any port", count > ANY_PORTS), ("any protocol", f.proto == "any")) if on]
+            wide = anything + [w for w, on in (
+                (f"{count} ports", WIDE_PORTS < count <= ANY_PORTS),
+                ("whole source segment", f.src in self.d.segments and self.crowded(f.src)),
+                ("whole destination segment", f.dst in self.d.segments and self.crowded(f.dst))) if on]
             if wide:
-                self.add("SEG-06", "high" if guarded and ("any port" in wide or "any protocol" in wide) else "medium", f.id, ", ".join(wide))
+                self.add("SEG-06", "high" if guarded and anything else "medium", f.id, ", ".join(wide))
             if not f.documented:
                 self.add("SEG-11", "low", f.id)
-            self._identity(f, a, guarded)
+            self._identity(f, a, b, guarded)
             self._crypto(f, guarded, strongest)
         for w in self.d.workloads.values():
-            if self.segment_of(w.id).tier in ("untrusted", "user"):
-                continue
+            if (self.segment_of(w.id).tier in ("untrusted", "user") and w.role not in CONTROL_ROLES
+                    and w.credential_ttl_hours is None):
+                continue  # not asked of people's devices, but judged when stated
             if self.need(w.credential_ttl_hours, "ID-02", w.id, "How long does its credential live, in hours?"):
                 ttl = w.credential_ttl_hours or 0
                 if ttl > 24 * 90:
@@ -931,12 +1139,13 @@ class _Review:
         ends = [{self.role(n) for n in self.members(e)} for e in (f.src, f.dst)]
         if {"kms"} in ends:
             return "yes"
-        return UNKNOWN if any(e <= KEY_ROLES for e in ends) else "no"
+        return UNKNOWN if any(e <= KEY_ROLES or "kms" in e for e in ends) else "no"
 
-    def _identity(self, f: Flow, a: Segment, guarded: bool) -> None:
+    def _identity(self, f: Flow, a: Segment, b: Segment, guarded: bool) -> None:
         public = a.tier == "untrusted"  # anonymous clients cannot be asked for a workload identity
+        one_sided = public or b.tier == "untrusted"  # and a public service does not check ours
         if self.need(f.auth, "ID-01", f.id, "Do both ends authenticate (mutual), only the server, or neither?"):
-            if f.auth == "none" or (f.auth == "server" and not public):
+            if f.auth == "none" or (f.auth == "server" and not one_sided):
                 self.add("ID-01", "high" if guarded or f.auth == "none" else "medium", f.id,
                          "no authentication" if f.auth == "none" else "only the server proves who it is")
         if not public and self.need(f.authorize_on, "SEG-09", f.id, "Is access decided on identity or on network location?"):
@@ -957,6 +1166,8 @@ class _Review:
         """Severity and note when ``grade`` is below the floor for this flow; None when it meets it."""
         floor, name, exc_id, exc_level = self.floor(f.transport)
         level = zt_graph.PQC_LEVEL[grade]
+        if grade == "P512":  # below target for every profile and protocol, whatever its rank against other grades
+            return "medium", f"ML-KEM-512, floor {name}"
         if level >= floor:
             return None
         bits = [f"{'plaintext' if grade == 'PLAINTEXT' else grade}, floor {name}"]
@@ -977,22 +1188,28 @@ class _Review:
             return
         if not self.need(f.grade, "PQC-01", f.id, "Which key exchange group is negotiated?"):
             return
+        if f.transport == UNKNOWN:
+            self.need(UNKNOWN, "PQC-01", f.id, "Which protocol carries it (tls, ssh, ipsec, wireguard, none)?")
         level = zt_graph.PQC_LEVEL[f.grade]
         bad = self._judge(f, f.grade, guarded)
-        if level < strongest:
+        weakest = f.grade if f.onward in (None, UNKNOWN) or zt_graph.PQC_LEVEL[str(f.onward)] >= level else str(f.onward)
+        if zt_graph.PQC_LEVEL[weakest] < strongest:
             keys = self._carries_keys(f)
             if self.need(keys, "PQC-07", f.id, "Does a private key or shared secret cross this flow, or only a signing request?") and keys == "yes":
-                self.add("PQC-07", "high", f.id, f"{f.grade} here, up to {zt_graph.PQC_FROM_LEVEL[strongest]} elsewhere")
+                self.add("PQC-07", "high", f.id, f"{weakest} here, up to {zt_graph.PQC_FROM_LEVEL[strongest]} elsewhere")
         if bad:
             self.add("PQC-01", bad[0], f.id, bad[1])
+            if level <= 1 and bad[0] != "critical":  # the answer can turn this into a critical finding
+                self.need(f.shelf_life_years, "PQC-01", f.id, "For how many years must this data stay secret?")
         elif f.evidence != "probed":
             self.add("PQC-08", "info", f.id, "", "unproven")
-        if f.grade == "CPSK" and self.need(f.psk_delivery, "PQC-04", f.id, "How was the pre-shared key delivered?"):
+        if "CPSK" in (f.grade, f.onward) and self.need(f.psk_delivery, "PQC-04", f.id, "How was the pre-shared key delivered?"):
             if f.psk_delivery == "classical":
                 self.add("PQC-04", "high", f.id)
         if level >= 3 and self.need(f.fallback, "PQC-02", f.id, "Will it accept a classical exchange if the peer does not offer post-quantum?"):
             if f.fallback != "none":
                 self.add("PQC-02", "critical" if f.fallback == "plaintext" and guarded else "high", f.id, f"{f.fallback} accepted")
+        self.need(f.decrypted, "PQC-03", f.id, "Is it decrypted anywhere between the two ends, such as at a proxy or load balancer?")
         if f.onward is not None and self.need(f.onward, "PQC-03", f.id, "What protects the leg after decryption?"):
             onward = self._judge(f, f.onward, guarded)
             if onward and zt_graph.PQC_LEVEL[f.onward] < level:
@@ -1005,12 +1222,16 @@ class _Review:
     def anchors_and_operations(self) -> None:
         if not self.d.anchors:
             self.need(None, "PQC-06", "design", "Which root keys or certificate authorities issue workload identities?")
+        strict = self.profile == "S"
         for a in self.d.anchors.values():
-            if not self.need(a.alg, "PQC-06", a.id, "Which algorithm does it sign with?") or a.alg != "classical":
+            if self.need(a.alg, "PQC-06", a.id, "Which algorithm does it sign with?") and a.alg == "pq" and strict:
+                self.add("PQC-06", "medium", a.id, "post-quantum, but profile S requires ML-DSA-87")
+            if not self.need(a.expires, "PQC-06", a.id, "When does it expire?") or a.expires is None:
                 continue
-            if self.need(a.expires_year, "PQC-06", a.id, "When does it expire?"):
-                year = a.expires_year or 0
-                strict = self.profile == "S"
+            if a.expires < self.today:
+                self.add("PQC-06", "high", a.id, f"expired {a.expires.isoformat()}")
+            elif a.alg == "classical":
+                year = a.expires.year
                 sev = "high" if year > 2035 or (strict and year > 2030) else "medium" if year > 2030 or strict else "low"
                 self.add("PQC-06", sev, a.id, f"valid into {year}")
         ops = self.d.operations
@@ -1033,16 +1254,32 @@ class _Review:
         pods = {w.id: w.pod for w in self.d.workloads.values() if w.pod is not None}
         if skipped:
             self.need(None, "POL-07", "design", f"{skipped} policy object(s) are not networking.k8s.io/v1 NetworkPolicy and were not read.")
+        for w in self.d.workloads.values():
+            tier = self.segment_of(w.id).tier
+            if w.in_cluster is None and (tier not in ("untrusted", "user") or w.role in CONTROL_ROLES):
+                self.need(None, "POL-07", w.id, _WHERE)
         if not pods:
             self.need(None, "POL-07", "design", "No workload has a k8s block, so the policies could not be matched to the design.")
-            return {"policies": len(pols), "skipped": skipped, "pairs_compared": 0}
         if len(pods) ** 2 > MAX_POLICY_PAIRS:
             raise DesignError("too many Kubernetes workloads to compare in one review; split the design by namespace")
-        for idx, way in netpol.broad_ip_blocks(pols):
-            self.add("POL-06", "medium", f"policy-{idx}", way.lower())
+        ev = netpol.Evaluator(pols, list(pods.values()), len(self.d.workloads) - len(pods))
+        self._addresses_agree()
+        self._openings(pols, pods)
+        if netpol.has_ip_blocks(pols):
+            if any(p.address is None for p in pods.values()):
+                self.need(None, "POL-07", "design", "A policy uses ipBlock, but not every k8s workload has an address to compare it with.")
+            for w in self.d.workloads.values():
+                if w.in_cluster is False and w.address is None:
+                    self.need(None, "POL-07", w.id, "What is its address? A policy uses ipBlock, and it may cover this workload.")
+        keys = netpol.namespace_label_keys(pols)
+        for wid, pod in pods.items():
+            if wid in self.d.unlabelled:
+                self.need(None, "POL-07", wid, "Which labels does it have (k8s.labels)?")
+            if keys - set(pod.namespace_labels) and pod.namespace not in self.d.namespaces_stated:
+                self.need(None, "POL-07", wid, "Which labels does its namespace have (k8s.namespace_labels)? A policy picks namespaces by label.")
         open_in: set[str] = set()
         for wid, pod in pods.items():
-            missing = [d.lower() for d in ("Ingress", "Egress") if not netpol.selecting(pols, pod, d)]
+            missing = [d.lower() for d in ("Ingress", "Egress") if not ev.isolated(pod, d)]
             if missing:
                 self.add("POL-03", "high" if "ingress" in missing else "medium", wid, f"no {' or '.join(missing)} policy selects it")
             if "ingress" in missing:
@@ -1051,79 +1288,295 @@ class _Review:
         flow_ids: dict[tuple[str, str], list[tuple[str, netpol.PortSpace]]] = {}
         expanded = 0
         for f in self.d.flows.values():
-            expanded += len(self.members(f.src)) * len(self.members(f.dst))
+            ins, outs = [a for a in self.members(f.src) if a in pods], [b for b in self.members(f.dst) if b in pods]
+            expanded += len(ins) * len(outs)
             if expanded > MAX_EXPANDED_FLOWS:
                 raise DesignError("whole-segment flows expand to too many workload pairs; name the workloads or split the design")
-            spans = list(f.ports) if f.ports is not None else [(0, 65535)]
-            space = {p: spans for p in (netpol.PROTOS if f.proto == "any" else (f.proto.upper(),))}
-            for a in self.members(f.src):
-                for b in self.members(f.dst):
-                    if a in pods and b in pods and a != b:
-                        have = wanted.setdefault((a, b), {})
-                        for p, iv in space.items():
-                            have[p] = [*have.get(p, []), *iv]
+            space = _space(f)
+            for a in ins:
+                for b in outs:
+                    if a != b:
                         flow_ids.setdefault((a, b), []).append((f.id, space))
+        for pair, listed in flow_ids.items():
+            wanted[pair] = netpol.union([x for _, x in listed])
         pairs = 0
         for a, pa in pods.items():
             for b, pb in pods.items():
                 if a == b:
                     continue
                 pairs += 1
-                got, undetermined, _, _ = netpol.allowed(pols, pa, pb)
+                got, loose, undetermined = ev.allowed(pa, pb)
                 if undetermined:
-                    self.need(None, "POL-07", b, "A policy uses a named port this workload does not define (k8s.ports).")
-                extra = netpol.subtract(got, wanted.get((a, b), {}))
+                    self.need(None, "POL-07", b, "A policy uses a named port. Which named ports does it have (k8s.ports)?")
+                listed_ports = wanted.get((a, b), {})
+                extra = netpol.subtract(got, listed_ports)
                 if extra and b not in open_in:  # an unisolated destination is already POL-03
                     self.add("POL-01", "high", b, f"from {a}: {netpol.describe(extra)}")
+                if netpol.subtract(netpol.subtract(loose, got), listed_ports) and b not in open_in:
+                    self.need(None, "POL-07", b, f"An ipBlock may also let {a} in, depending on the network plugin. Leave these addresses out with except.")
                 for fid, space in flow_ids.get((a, b), []):
-                    if not undetermined and netpol.subtract(space, got):
+                    if undetermined or not netpol.subtract(space, got):
+                        continue
+                    if netpol.subtract(space, loose):
                         self.add("POL-02", "medium", fid)
+                    else:
+                        self.need(None, "POL-07", fid, "Only an ipBlock allows this, and not every network plugin applies one to pods. Use a selector.")
+        self._outside_the_cluster(ev, pods)
         return {"policies": len(pols), "skipped": skipped, "pairs_compared": pairs}
+
+    def _flows_of(self, wid: str, direction: str) -> list[tuple[str, netpol.PortSpace]]:
+        """(far end, ports) of the listed flows of one workload in one direction."""
+        if not self._listed:
+            for f in self.d.flows.values():
+                space = _space(f)
+                for way, near, far in (("Egress", f.src, f.dst), ("Ingress", f.dst, f.src)):
+                    for w in self.members(near):
+                        self._listed.setdefault((w, way), []).append((far, space))
+        return self._listed.get((wid, direction), [])
+
+    def _anywhere(self, end: str) -> bool:
+        s = self.d.segments.get(end)
+        return s is not None and s.tier == "untrusted" and not s.cidrs
+
+    def _openings(self, pols: list[netpol.Policy], pods: dict[str, netpol.Pod]) -> None:
+        """Rules that open more than named peers, unless a listed flow needs exactly that."""
+        declared = [ipaddress.ip_network(c) for s in self.d.segments.values() for c in self._inside(s)]
+        chosen: dict[tuple[int, str], list[str]] = {}
+        needed: dict[tuple[str, str, tuple[netpol.Net, ...]], netpol.PortSpace] = {}
+        known: dict[tuple[str, str, tuple[netpol.Net, ...]], bool] = {}
+
+        def uses(far: str, x: netpol.Opening) -> bool:
+            key = (far, x.kind, x.blocks)
+            if key not in known:
+                known[key] = self._uses(far, x)
+            return known[key]
+        for x in netpol.openings(pols):
+            key = (x.policy.index, x.direction)
+            if key not in chosen:
+                chosen[key] = [w for w, p in pods.items() if netpol.selecting([x.policy], p, x.direction)]
+            left = []
+            for w in chosen[key]:
+                if (w, x.direction, x.blocks) not in needed:
+                    needed[(w, x.direction, x.blocks)] = netpol.union([
+                        space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x)])
+                ports, _ = netpol.rule_ports(x.rule, x.policy, pods[w] if x.direction == "Ingress" else None)
+                if netpol.subtract(ports, needed[(w, x.direction, x.blocks)]):
+                    left.append(w)
+            if chosen[key] and not left:
+                continue
+            way = f"{x.direction.lower()} {'to' if x.direction == 'Egress' else 'from'}"
+            if x.kind == "block":
+                # A block over declared addresses is compared with those one by one. This one covers none of them.
+                if not any(d.version == b.version and d.overlaps(b) for b in x.blocks for d in declared):
+                    self.add("POL-01", "high", f"policy-{x.policy.index}", f"{way} an ipBlock that no listed flow uses")
+                continue
+            guarded = x.direction == "Ingress" and any(self.is_control(w) or self.segment_of(w).tier == "sensitive" for w in left)
+            what = {"everyone": "every address", "pods": "every pod in the cluster", "wide": "a very wide range"}[x.kind]
+            self.add("POL-06", "high" if guarded else "medium", f"policy-{x.policy.index}", f"{way} {what}")
+
+    def _uses(self, far: str, x: netpol.Opening) -> bool:
+        """Does a flow with this far end need the opening? A wide block has to be needed in full."""
+        if self._anywhere(far):
+            return x.kind == "everyone" or (x.kind == "block" and not any(netpol.is_private(b) for b in x.blocks))
+        nets = [ipaddress.ip_network(a) for a in self._addresses(far)]
+        if x.kind == "block":
+            return any(n.version == b.version and n.overlaps(b) for n in nets for b in x.blocks)
+        return bool(x.blocks) and all(any(n.version == b.version and b.subnet_of(n) for n in nets) for b in x.blocks)  # type: ignore[arg-type]
+
+    def _outside_the_cluster(self, ev: netpol.Evaluator, pods: dict[str, netpol.Pod]) -> None:
+        """Flows and openings with one end in Kubernetes and the other end somewhere else."""
+        expanded = 0
+        for f in self.d.flows.values():
+            space = _space(f)
+            for way, near, far in (("Egress", f.src, f.dst), ("Ingress", f.dst, f.src)):
+                here = [w for w in self.members(near) if w in pods]
+                there = [o for o in ([far] if self._anywhere(far) else self.members(far)) if o not in pods] if here else []
+                expanded += len(here) * len(there)
+                if expanded > MAX_EXPANDED_FLOWS:
+                    raise DesignError("whole-segment flows expand to too many workload pairs; name the workloads or split the design")
+                for o in there:
+                    if o in self.d.workloads and self.d.workloads[o].in_cluster is None:
+                        self.need(None, "POL-07", o, _WHERE)
+                        continue
+                    nets = self._outside_nets(o)
+                    if nets is None and o in self.d.segments:
+                        self.need(None, "POL-07", f.id, "Add cidrs or workloads to the segment at the other end so the policy can be checked.")
+                        continue
+                    for w in here:
+                        sure, maybe, undetermined = ev.outside(pods[w], way, nets)
+                        if not netpol.subtract(space, sure):
+                            continue
+                        if undetermined or not netpol.subtract(space, maybe):
+                            self.need(None, "POL-07", f.id, "A policy may allow only part of this. List the other end's cidrs the way the "
+                                      "policy splits them, and use port numbers instead of names.")
+                        else:
+                            self.add("POL-02", "medium", f.id, f"no {way.lower()} rule for {w} matches the other end; list any proxy or "
+                                     "ingress controller in between as a workload")
+        # Openings to declared peers outside the cluster that no flow lists.
+        far_ends = [o.id for o in self.d.workloads.values() if o.id not in pods]
+        far_ends += [s.id for s in self.d.segments.values() if s.cidrs and not any(m in pods for m in self.d.members[s.id])]
+        for o in far_ends:
+            nets = self._outside_nets(o)
+            if not nets:
+                continue
+            same = {o, *self.d.members[o]} if o in self.d.segments else {o, self.d.workloads[o].segment}
+            for w, pod in pods.items():
+                for way in ("Egress", "Ingress"):
+                    _, maybe, _ = ev.outside(pod, way, nets, openings=True)
+                    extra = netpol.subtract(maybe, netpol.union([x for far, x in self._flows_of(w, way) if far in same])) if maybe else {}
+                    if extra:
+                        self.add("POL-01", "high", w, f"{'to' if way == 'Egress' else 'from'} {o}: {netpol.describe(extra)}")
+
+    def _addresses_agree(self) -> None:
+        """An address in two segments, or outside its own, makes every comparison with a policy unreliable."""
+        spans = []
+        for s in self.d.segments.values():
+            nets = self._inside(s)
+            spans += [(n.version, int(n.network_address), int(n.broadcast_address), s.id) for n in map(ipaddress.ip_network, nets)]
+            if s.cidrs:
+                own = [ipaddress.ip_network(c) for c in s.cidrs]
+                for m in self.d.members[s.id]:
+                    addr = self.d.workloads[m].address
+                    if addr and not any(n.version == a.version and a.subnet_of(n) for a in [ipaddress.ip_network(addr)] for n in own):  # type: ignore[arg-type]
+                        self.need(None, "POL-07", m, "Its address is outside the cidrs of its segment. Which one is right?")
+        open_: list[tuple[int, int, int, str]] = []
+        clash: set[tuple[str, str]] = set()
+        for x in sorted(spans):
+            open_ = [y for y in open_ if y[0] == x[0] and y[2] >= x[1]]
+            clash |= {(y[3], x[3]) for y in open_ if y[3] != x[3]}
+            open_.append(x)
+        for a, b in sorted(clash):
+            self.need(None, "POL-07", b, f"Its addresses overlap with {a}. Which segment do they belong to?")
+
+    def _outside_nets(self, end: str) -> tuple[netpol.Net, ...] | None:
+        if self._anywhere(end):
+            return netpol.INTERNET
+        found = self._addresses(end)
+        return tuple(ipaddress.ip_network(x) for x in found) or None
 
     def firewall(self) -> dict[str, Any] | None:
         rules = self.d.firewall_rules
         if rules is None:
             return None
-        if any(not isinstance(r, dict) for r in rules):
-            raise DesignError("firewall_rules must be a list of mappings")
-        numbered = [{**r, "id": f"rule-{i}"} for i, r in enumerate(rules, 1)]  # report positions, not names
+        numbered = _firewall_rules(rules)
+        self._addresses_agree()
         register: list[dict[str, Any]] = []
         origin: list[str] = []
         inside = 0
         for f in self.d.flows.values():
             if self.segment_of(f.src).id == self.segment_of(f.dst).id:
-                inside += 1  # a zone firewall never sees traffic that stays inside one segment
-                continue
+                inside += 1  # a zone firewall never sees traffic that stays inside one segment, but a rule may list it
+            local = self.segment_of(f.src).id == self.segment_of(f.dst).id
             srcs, dsts = self._addresses(f.src), self._addresses(f.dst)
+            if local and not (srcs and dsts):
+                continue
             if not srcs or not dsts:
                 self.need(None, "POL-07", f.id, "Add an address or cidrs to both ends so the firewall rules can be checked.")
                 continue
             port = "any" if f.ports is None else ",".join(f"{a}-{b}" for a, b in f.ports)
-            for s in srcs:
-                for d in dsts:
-                    register.append({"src": s, "dst": d, "proto": f.proto, "port": port})
-                    origin.append(f.id)
+            pairs = [(s, d) for s in srcs for d in dsts if "any" in (s, d) or (":" in s) == (":" in d)]
+            if not pairs:
+                self.need(None, "POL-07", f.id, "One end has only IPv4 addresses and the other only IPv6, so no rule can match.")
+            for s, d in pairs:
+                register.append({"src": s, "dst": d, "proto": f.proto, "port": port})
+                origin.append("" if local else f.id)
         if len(register) > fw_verify.MAX_FLOWS:
             raise DesignError("too many address pairs for one firewall check; split the design by segment")
         try:
             res = fw_verify.verify_firewall_rules(numbered, authorized_flows=register)
-        except fw_verify.FirewallVerifyError:
-            raise DesignError("firewall_rules could not be read; each needs action, src, dst, proto and port") from None
-        for x in res["findings"]:
-            kind, rid = x["kind"], str(x["rule_id"])
-            if kind.startswith("unauthorized_exposure"):
-                self.add("POL-01", "high", rid, "wider than the listed flows")
-            elif kind == "missing_explicit_default_deny":
-                self.add("POL-04", "medium", "design")
-            elif kind in ("any_any_allow", "admin_plane_exposure", "shadowed_contradiction", "broad_any_protocol_allow"):
-                self.add("POL-05", x["severity"], rid, kind.replace("_", " "))
-            elif kind == "verification_budget_exceeded":
-                self.need(None, "POL-07", "design", "The rule set was too large for an exact answer. Split it by zone.")
+        except ValueError:  # FirewallVerifyError is one
+            raise DesignError("firewall_rules could not be read; check action, src, dst, proto and port") from None
+        exposed = [str(x) for x in res["unauthorized_exposure_rule_ids"]]  # complete, unlike the findings list, which is cut
+        if not res["proof_exact"]:  # keep what is certain; the rest becomes one question below
+            exposed = [str(x["rule_id"]) for x in res["findings"] if x["kind"] == "unauthorized_exposure"]
+        for rid in exposed:
+            self.add("POL-01", "high", rid, "wider than the listed flows")
+        if res["proof_exact"] and not res["has_explicit_default_deny"]:
+            self.add("POL-04", "medium", "design")
+        self._rule_shape(numbered, res["findings"], {*exposed, *res["unauthorized_exposure_rule_ids"]})
+        if res["findings_truncated"]:
+            self.need(None, "POL-07", "design", "The firewall check found more than it can list. Remove duplicate rules or split them by zone.")
+        exact = self._internet_flows(numbered, register, origin, exposed) and res["proof_exact"]
+        if not exact:
+            self.need(None, "POL-07", "design", "The rule set was too large for an exact answer. Split it by zone.")
         for chk in res["flow_register_checks"]:
-            if not chk["compliant"]:
-                self.add("POL-02", "medium", origin[chk["flow_index"] - 1], str(chk["verdict"]).replace("_", " "))
-        return {"rules": res["rules_checked"], "proof_exact": res["proof_exact"], "address_pairs": len(register),
+            entry, fid = register[chk["flow_index"] - 1], origin[chk["flow_index"] - 1]
+            if fid and not chk["compliant"] and chk["verdict"] != "undetermined" and "any" not in (entry["src"], entry["dst"]):
+                self.add("POL-02", "medium", fid, str(chk["verdict"]).replace("_", " "))
+        return {"rules": res["rules_checked"], "proof_exact": exact, "address_pairs": len(register),
                 "flows_inside_a_segment_not_checked": inside}
+
+    def _rule_shape(self, rules: list[dict[str, Any]], found: list[dict[str, Any]], exposed: set[str]) -> None:
+        """POL-05 from the firewall check, without what the design asks for or what is harmless."""
+        by_id = {r["id"]: r for r in rules}
+        for x in found:
+            rule = by_id.get(str(x["rule_id"]))
+            if rule is None or x["kind"] not in ("any_any_allow", "admin_plane_exposure", "shadowed_contradiction", "broad_any_protocol_allow"):
+                continue
+            severity = x["severity"]
+            if x["kind"] == "any_any_allow" and str(rule["proto"]).strip().lower() in ("icmp", "icmpv6", "ipv6-icmp", "icmp6"):
+                severity = "medium"  # reachability messages, not a service
+            if x["kind"] == "admin_plane_exposure" and rule["id"] not in exposed and not REMOTE_ADMIN_PORTS & set(x["ports"]):
+                continue  # exactly a listed flow, such as a public application on 8443
+            if x["kind"] == "shadowed_contradiction" and str(rule["action"]).lower() not in ("allow", "pass", "accept", "permit") and all(
+                    str(rule[k]).strip().lower() in ("any", "*", "all") for k in ("src", "dst", "proto", "port")):
+                continue  # a second deny-all at the end changes nothing
+            self.add("POL-05", severity, rule["id"], x["kind"].replace("_", " "))
+
+    def _inside(self, s: Segment) -> list[str]:
+        """Networks and workload addresses of one segment, without overlaps."""
+        nets = [ipaddress.ip_network(x) for x in (*s.cidrs, *(self.d.workloads[m].address for m in self.d.members[s.id])) if x]
+        v4 = ipaddress.collapse_addresses(n for n in nets if isinstance(n, ipaddress.IPv4Network))
+        v6 = ipaddress.collapse_addresses(n for n in nets if isinstance(n, ipaddress.IPv6Network))
+        return [str(n) for n in (*v4, *v6)]
+
+    def _internet_flows(self, rules: list[dict[str, Any]], register: list[dict[str, Any]], origin: list[str],
+                        reported: list[str]) -> bool:
+        """Judge flows to or from anywhere on public addresses only, and find rules that also open declared ones.
+
+        A flow to the internet does not make "allow to any" safe: that rule reaches every internal address too. And a
+        rule set that blocks private ranges first still allows the flow. Returns False when the work limit was hit.
+        """
+        if not any("any" in (e["src"], e["dst"]) for e in register):
+            return True
+        budget = fw_verify._Budget(fw_verify.DEFAULT_MAX_BOX_OPS)
+        parsed = fw_verify.parse_rule_list(rules)
+        declared = sorted({c for s in self.d.segments.values() if s.tier != "untrusted" for c in self._inside(s)})
+        exact = sum(len(r.boxes) for r in parsed) * len(declared) <= fw_verify.DEFAULT_MAX_BOX_OPS
+        if not exact:
+            return False
+        listed: list[fw_verify.Box] = []
+        for entry, fid in zip(register, origin, strict=True):
+            for _, boxes, _ in fw_verify._parse_flow(entry, 1):
+                if entry["dst"] != "any":
+                    listed.extend(boxes)
+                if "any" not in (entry["src"], entry["dst"]):
+                    continue
+                left = list(boxes)
+                for end in ("src", "dst"):
+                    if entry[end] == "any":
+                        left = [y for b in left if (y := _clip(b, end, _PUBLIC_V6)) is not None]
+                        left, ok = fw_verify._subtract_boxes(left, [_side(end, n) for n in (*_NOT_PUBLIC, *declared)], budget)
+                        exact = exact and ok
+                verdict, ok = _first_match(parsed, left, "dst" if entry["dst"] == "any" else "src", budget)
+                exact = exact and ok
+                if ok and verdict:
+                    self.add("POL-02", "medium", fid, verdict)
+        # Traffic inside one segment never crosses the firewall.
+        for s in self.d.segments.values():
+            inside = self._inside(s)
+            listed.extend(y for a in inside for b in inside if (y := _clip(_side("src", a), "dst", b)) is not None)
+        seen: list[fw_verify.Box] = []
+        for rule in parsed:
+            if rule.action == "allow" and rule.rule_id not in reported:
+                into = [y for b in rule.boxes for n in declared if (y := _clip(b, "dst", n)) is not None]
+                left, ok = fw_verify._subtract_boxes(into, seen, budget)
+                left, ok2 = fw_verify._subtract_boxes(left, listed, budget)
+                exact = exact and ok and ok2
+                if left and ok and ok2:
+                    self.add("POL-01", "high", rule.rule_id, "meant for the internet, but also opens declared internal addresses")
+            seen.extend(rule.boxes)
+        return exact
 
     def _addresses(self, end: str) -> list[str]:
         if end in self.d.workloads:
@@ -1153,6 +1606,66 @@ class _Review:
                         h.note = (h.note + "; " if h.note else "") + "an exception does not clear a critical finding"
                     else:
                         h.status = "accepted"
+
+
+_WHERE = "Is it in this cluster? Add its k8s block, or k8s: no (and an address if it has one)."
+
+
+def _space(f: Flow) -> netpol.PortSpace:
+    """NetworkPolicy speaks TCP, UDP and SCTP only, so any other protocol compares as nothing."""
+    spans = list(f.ports) if f.ports is not None else [(0, netpol.PORT_MAX)]
+    return {p: spans for p in (netpol.PROTOS if f.proto == "any" else (f.proto.upper(),)) if p in netpol.PROTOS}
+
+
+def _first_match(rules: list[fw_verify.ParsedRule], boxes: list[fw_verify.Box], end: str, budget: fw_verify._Budget) -> tuple[str, bool]:
+    """('' or what is wrong, exact) for a flow whose ``end`` side is the internet.
+
+    Blocking a few bad internet addresses does not break the flow. Blocking a port, a protocol or one of the
+    design's own hosts does, however small, so only the internet side of what is blocked is measured.
+    """
+    def public(b: fw_verify.Box) -> tuple[int, int]:
+        return getattr(b, f"{end}_lo"), getattr(b, f"{end}_hi")
+    for version in sorted({b.version for b in boxes}):
+        part = [b for b in boxes if b.version == version]
+        total = sum(hi - lo + 1 for lo, hi in fw_verify._merge([public(b) for b in part]))
+        blocked: list[tuple[int, int]] = []
+        allowed = denied = False
+        for rule in rules:
+            hit = [(max(x[0], y[0]), min(x[1], y[1])) for b in part for c in rule.boxes if b.intersects(c)
+                   for x, y in [(public(b), public(c))]]
+            if not budget.charge(len(part) * len(rule.boxes)):
+                return "", False
+            if not hit:
+                continue
+            part, ok = fw_verify._subtract_boxes(part, rule.boxes, budget)
+            if not ok:
+                return "", False
+            if rule.action == "deny":
+                denied = True
+                blocked += hit
+            else:
+                allowed = True
+        blocked += [public(b) for b in part]
+        if sum(hi - lo + 1 for lo, hi in fw_verify._merge(blocked)) * 256 > total or not allowed:
+            return ("partial " if allowed else "") + ("deny" if denied else "implicit deny"), True
+    return "", True
+
+
+def _side(end: str, network: str) -> fw_verify.Box:
+    """Every packet of one IP version with ``network`` as its source or destination."""
+    version, lo, hi = fw_verify._parse_addr(network, "network")[0]
+    full = (0, fw_verify._vmax(version))
+    src, dst = ((lo, hi), full) if end == "src" else (full, (lo, hi))
+    return fw_verify.Box(version, *src, *dst, 0, fw_verify.PROTO_MAX, 0, fw_verify.PORT_MAX)
+
+
+def _clip(box: fw_verify.Box, end: str, network: str) -> fw_verify.Box | None:
+    """``box`` limited to ``network`` on one side. A box of the other IP version is left alone for _PUBLIC_V6 only."""
+    version, lo, hi = fw_verify._parse_addr(network, "network")[0]
+    if version != box.version:
+        return box if network == _PUBLIC_V6 else None
+    low, high = max(lo, getattr(box, f"{end}_lo")), min(hi, getattr(box, f"{end}_hi"))
+    return replace(box, **{f"{end}_lo": low, f"{end}_hi": high}) if low <= high else None
 
 
 def _group(hits: list[_Hit]) -> list[dict[str, Any]]:
@@ -1212,8 +1725,9 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
     r.exceptions()
     findings = _group(r.hits)
     verdict, meaning = _verdict(findings)
+    cuts = r.chokepoints()
     graded = [f for f in d.flows.values() if f.grade != UNKNOWN]
-    ok = [f for f in graded if zt_graph.PQC_LEVEL[f.grade] >= r.floor(f.transport)[0]]
+    ok = [f for f in graded if r._judge(f, f.grade, False) is None]
     inner = [s for s in d.segments.values() if s.tier != "untrusted"]
     total = r.facts["decided"] + r.facts["unknown"]
     known = {f["id"] for f in standards.FACTS}
@@ -1232,7 +1746,7 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
         "findings": findings,
         "questions": [{"target": h.target, "rule": h.rule, "question": h.note} for h in r.hits if h.status == UNKNOWN][:200],
         "order_of_work": _order(findings),
-        "reach": reach, "chokepoints": r.chokepoints(),
+        "reach": reach, "chokepoints": cuts or [], "chokepoints_worked_out": cuts is not None,
         "policy_check": {"kubernetes": k8s, "firewall": fw},
         "sources": [{"id": f["id"], "source": f["source"], "checked": f["checked"], "status": f["status"]}
                     for f in standards.FACTS if f["id"] in cited],
@@ -1242,6 +1756,8 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
             "A finding-free result means these rules found nothing. It is not a compliance or certification statement.",
             f"The horizon year ({horizon_year}) is an assumption about when recorded classical traffic becomes readable. Nobody knows the real date.",
             "Kubernetes checks cover networking.k8s.io/v1 NetworkPolicy only, for the workloads listed in the design.",
+            "Pods and addresses that the design does not declare are not seen, even when a selector or rule lets them in.",
+            "A policy or firewall rule open to every source is not reported when a listed internet flow uses it, although internal sources can use it too.",
         ],
     }
 

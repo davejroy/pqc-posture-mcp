@@ -45,7 +45,7 @@ jobs:
           uv run python scripts/build_plugin.py --check
           uv run pytest -q
       - name: Build wheel and sdist
-        run: uv build --out-dir dist
+        run: uv build --build-constraints requirements/build-backend.txt --out-dir dist
       - name: Build Claude Desktop bundles (deterministic pure-Python)
         run: uv run python scripts/build_mcpb.py --out dist --python-pack
       - name: Build one-line installers

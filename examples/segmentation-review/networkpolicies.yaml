@@ -21,10 +21,12 @@ spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
-metadata: {name: storefront-out, namespace: web}
+metadata: {name: storefront, namespace: web}
 spec:
   podSelector: {matchLabels: {app: storefront}}
-  policyTypes: [Egress]
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - ports: [{protocol: TCP, port: 443}]  # no from: customers can come from any address
   egress:
     - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: orders}}, podSelector: {matchLabels: {app: orders}}}]
       ports: [{protocol: TCP, port: 8443}]

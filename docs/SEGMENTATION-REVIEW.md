@@ -54,7 +54,9 @@ The review opens no sockets, runs no commands, writes no files and keeps nothing
 
 ## The design file
 
-YAML or JSON, schema `pqc-segmentation-design/1`. Unknown keys are refused, so a typo cannot turn into a silent pass. A value you do not know should be `unknown`, or left out. Both are reported as questions.
+YAML or JSON, schema `pqc-segmentation-design/1`. Unknown keys are refused, so a typo cannot turn into a silent pass. A value you do not know should be `unknown`, or left out. Both are reported as questions when the answer could change the result.
+
+Five fields have a default instead: `proto` is `tcp`, `role` is `workload`, `profile` is `T`, `kex_evidence` is `declared`, and `carries_keys` is worked out from the roles at both ends (an end that is only `kms` means yes; a `ca` end, or a segment that holds a `kms` among others, is asked about). A left-out `port` means any port and is reported.
 
 | Section | Fields |
 |---|---|
@@ -66,7 +68,17 @@ YAML or JSON, schema `pqc-segmentation-design/1`. Unknown keys are refused, so a
 | `trust_anchors` | `id`, `alg`, `expires` |
 | `operations` | `break_glass_tested`, `rollback_plan`, `monitor_first` |
 | `exceptions` | `id`, `rule`, `targets`, `owner`, `expires`, `control`, `reason` |
-| optional policy | `policy_files` or `network_policies` (Kubernetes NetworkPolicy), `firewall_rules` (ordered: `id`, `action`, `src`, `dst`, `proto`, `port`) |
+| optional policy | `policy_files` or `network_policies` (Kubernetes NetworkPolicy), `firewall_rules` (ordered: `action`, `src`, `dst`, `proto`, `port`, all required; optional `id`, `description`) |
+
+Some fields need a little care:
+
+- **`address`** is one host, or a network with no host bits. `10.0.0.5/16` is refused, because it would stand for the whole range.
+- **`proto`** is `tcp`, `udp`, `sctp`, `icmp`, `icmpv6`, `esp`, `ah` or `any`.
+- **`k8s.namespace_labels`** belong to the namespace, so one workload can state them for all. Policies that pick namespaces by another label ask for them.
+- **`k8s: no`** says a workload runs outside the cluster. When you add policies, a workload with no `k8s` block and no `address` becomes a question.
+- **`role: admin`** in a `user` segment is expected to reach the control plane, so SEG-08 does not report it. In an `untrusted` segment it is reported.
+- **`cipher` and `auth_sig`** take a list, such as `aes-256-gcm, aes-128-gcm`. The weakest entry counts, and an `unknown` entry is asked about. Hyphens and plus signs join one name (a composite signature); commas, spaces and slashes separate names.
+- **Quote** port ranges written with a colon (`"20:21"`) and label values such as `"true"`. YAML turns them into other values otherwise.
 
 `src` and `dst` name a workload or a whole segment. `kex` takes the names your product uses, such as `X25519MLKEM768`. Two complete files are in [`examples/segmentation-review/`](../examples/segmentation-review/).
 
@@ -96,8 +108,8 @@ The result also gives an order of work (contain, protect keys, stop recordable t
 | SEG-04 | Enforcement point fails open | `nist-sp800-207a` |
 | SEG-05 | Traffic inside the segment is not controlled | `cisa-microsegmentation`, `nist-sp800-207a` |
 | SEG-06 | Flow is broader than one service | `nist-sp800-207` |
-| SEG-07 | Control-plane service shares a segment with ordinary workloads | `nist-sp800-207` |
-| SEG-08 | Control plane is on a path from an untrusted or user segment | `nist-sp800-207` |
+| SEG-07 | Control-plane service is not in a control segment of its own | `nist-sp800-207` |
+| SEG-08 | Control plane is on a path from outside, or a sensitive segment faces the internet | `nist-sp800-207` |
 | SEG-09 | Access is decided by network location, not identity | `nist-sp800-207a`, `nist-sp800-207` |
 | SEG-10 | Enforcement point does not log its decisions | `nist-sp800-207a`, `cisa-microsegmentation` |
 | SEG-11 | Flow has no owner or purpose | project practice |
@@ -108,7 +120,7 @@ The result also gives an order of work (contain, protect keys, stop recordable t
 | PQC-03 | Traffic is decrypted on the way and continues with weaker protection | `omb-m2615` |
 | PQC-04 | Pre-shared key was not delivered safely, or how is not known | `wireguard`, `dow-pqc` |
 | PQC-05 | Peer identity uses a classical signature | `nist-ir8547`, `nist-fips204-205`, `cnsa2-algorithms` |
-| PQC-06 | Long-lived trust anchor is classical | `nist-ir8547`, `cnsa2-dates` |
+| PQC-06 | Trust anchor is classical, expired or below the profile | `nist-ir8547`, `cnsa2-dates` |
 | PQC-07 | Channel that delivers keys or secrets is weaker than the traffic they protect | `omb-m2615`, `nist-ir8547` |
 | PQC-08 | Post-quantum claim has not been probed | `omb-m2615` |
 | PQC-09 | Bulk cipher is not AES-256 | `cnsa2-algorithms` |
@@ -126,17 +138,38 @@ The result also gives an order of work (contain, protect keys, stop recordable t
 | OPS-02 | No rollback or monitor-first stage | `cisa-microsegmentation` |
 | OPS-03 | Only one policy decision point | `nist-sp800-207` |
 
+Three thresholds are worth knowing. More than 100 ports in one flow is a wide range, and more than half of all ports counts as any port. A credential is long-lived after 7 days. ML-KEM-512 is below target in every profile and on every protocol.
+
+## How policy is compared
+
+Addresses that appear in two segments, or outside their own, are a question in both comparisons.
+
+**Kubernetes.** Every pair of declared pods is compared in both directions. A flow with one end outside the cluster is checked on the pod's side.
+
+- A rule without `from` or `to` matches everyone, and `namespaceSelector: {}` matches every pod. Both are reported (POL-06). An open rule is not reported when listed flows to or from the internet need all of its ports.
+- An `ipBlock` wider than /16 (IPv6: /48) is reported (POL-06), unless a listed flow covers all of it. A narrower one that covers nothing declared and no listed flow is reported as POL-01.
+- An `ipBlock` that is a little wider than the listed address, and touches nothing else you declared, is not reported.
+- An `ipBlock` that covers a declared pod's address is a question, not a pass. Whether it matches a pod depends on the network plugin. Leave the pod range out with `except`, or use a selector.
+- Unknown keys, unquoted label values and two policies with the same name are refused.
+
+**Firewall rules.** First match wins, and every address, protocol and port is covered. When a rule set is too large for an exact answer, the review says so and reports only what is certain.
+
+- An untrusted segment without `cidrs` stands for the public internet. Rules that block private ranges, or a few bad addresses, do not break a flow to it.
+- A rule such as "allow web to any, port 443" is reported when it also opens an address you declared inside.
+- A rule open to every source is not reported when a listed internet flow uses it, although your own workloads can use it too.
+
 Fact ids resolve with `pqc_verify_compliance` (`check='facts_search'`).
 
 ## What it cannot do
 
 - **It reviews what you wrote.** If the file is wrong or out of date, so is the answer. It never looks at the running network. Use `pqc_probe_network` on hosts you are allowed to test, then record `kex_evidence: probed`.
 - **`probed` is your word.** The review does not check that a probe took place.
+- **It sees only what you declare.** Pods and addresses that are not in the file are not in the answer, even when a selector or rule lets them in.
 - **It reads two kinds of policy.** Kubernetes `networking.k8s.io/v1` NetworkPolicy, and ordered firewall rules. It does not read Cilium, Calico or Istio policy, AdminNetworkPolicy, cloud security groups, or stateful and application-layer rules. A comparison with a NetworkPolicy assumes your network plugin enforces it.
 - **It is not a compliance verdict.** No NIST, CISA or NSA document certifies a segmentation design, and this does not either.
 - **Its horizon is an assumption.** The default year is 2035, the year after which NIST IR 8547 disallows quantum-vulnerable public-key algorithms. Nobody knows the real year. Change it with `horizon_year`.
 - **It does not design for you.** It says which rule broke and what usually fixes it. Someone who knows the system still has to choose.
-- **It has limits.** 100 segments, 300 workloads, 500 flows, 512 KB per design. Split larger estates by trust boundary.
+- **It has limits.** 100 segments, 300 workloads (200 of them with a `k8s` block), 500 flows, 100 port ranges per flow or rule, 512 KB per design and another 512 KB of policy files. A policy or rule set that would take too long is refused. Split larger estates by trust boundary.
 
 ## Sources
 

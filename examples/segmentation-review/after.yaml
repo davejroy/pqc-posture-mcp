@@ -27,17 +27,17 @@ enforcement:
 
 flows:
   - {id: shop-in, src: internet, dst: storefront, port: 443, transport: tls, kex: X25519MLKEM768, kex_evidence: probed,
-     fallback: classical, auth: server, auth_sig: ecdsa-p256, owner: web, purpose: customers browse and buy}
+     decrypted_on_path: no, fallback: classical, auth: server, auth_sig: ecdsa-p256, owner: web, purpose: customers browse and buy}
   - {id: shop-orders, src: storefront, dst: orders, port: 8443, transport: tls, kex: X25519MLKEM768, kex_evidence: probed,
-     fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: web, purpose: place orders}
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: web, purpose: place orders}
   - {id: orders-ledger, src: orders, dst: ledger-db, port: 5432, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
-     fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: orders, purpose: post entries}
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: orders, purpose: post entries}
   - {id: cert-storefront, src: storefront, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
-     fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
   - {id: cert-orders, src: orders, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
-     fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
   - {id: cert-ledger, src: ledger-db, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
-     fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
 
 trust_anchors:
   - {id: company-root, alg: ml-dsa-87, expires: 2041-01-01}

@@ -26,7 +26,10 @@ def policy(ns: str = "shop", selector: dict | None = None, types: list[str] | No
 
 
 def ask(docs: list[dict], src: n.Pod, dst: n.Pod) -> tuple[n.PortSpace, bool, bool, bool]:
-    return n.allowed(n.parse_policies(docs)[0], src, dst)
+    ev = n.Evaluator(n.parse_policies(docs)[0], [src, dst])
+    got, loose, undetermined = ev.allowed(src, dst)
+    assert n.subtract(got, loose) == {}
+    return got, undetermined, ev.isolated(src, "Egress"), ev.isolated(dst, "Ingress")
 
 
 WEB, API = pod("shop", app="web"), pod("shop", app="api", ports={"http": 8080})
@@ -86,8 +89,10 @@ def test_ports_ranges_names_and_protocols() -> None:
     assert ask(ports({"port": 9000, "endPort": 9010}), WEB, API)[0] == {"TCP": [(9000, 9010)]}
     assert ask(ports({"port": "http"}), WEB, API)[0] == {"TCP": [(8080, 8080)]}
     assert ask(ports({"protocol": "UDP"}), WEB, API)[0] == {"UDP": [(0, 65535)]}
-    space, undetermined, _, _ = ask(ports({"port": "metrics"}), WEB, API)
-    assert space == {} and undetermined
+    assert ask(ports({"port": "metrics"}), WEB, API)[:2] == ({}, False)  # this pod has no port of that name
+    unstated = n.Pod("shop", {"app": "api"}, {NS: "shop"}, None)
+    assert ask(ports({"port": "metrics"}), WEB, unstated)[:2] == ({}, True)
+    assert ask([DENY, *ports({"port": "metrics"})], WEB, unstated)[1] is False  # the other side blocks the pair anyway
 
 
 @pytest.mark.parametrize("doc", [
@@ -113,14 +118,128 @@ def test_lists_are_flattened_and_other_kinds_counted() -> None:
     assert len(parsed) == 1 and skipped == 1
 
 
-def test_broad_ip_blocks() -> None:
+def test_openings() -> None:
+    def rule(*peers: dict) -> dict:
+        return policy(types=["Egress"], egress=[{"to": list(peers)}])
+
     def block(cidr: str) -> dict:
-        return policy(types=["Egress"], egress=[{"to": [{"ipBlock": {"cidr": cidr}}]}])
-    parsed, _ = n.parse_policies([block("0.0.0.0/0"), block("192.0.2.0/24"), block("::/0")])
-    assert n.broad_ip_blocks(parsed) == [(1, "Egress"), (3, "Egress")]
-    bad, _ = n.parse_policies([block("somewhere")])
+        return {"ipBlock": {"cidr": cidr}}
+    parsed, _ = n.parse_policies([
+        rule(block("0.0.0.0/0")), rule(block("192.0.2.0/24")), rule(block("::/0")), rule(block("10.0.0.0/9")),
+        policy(types=["Ingress"], ingress=[{}]), rule({"namespaceSelector": {}}), rule({"namespaceSelector": {}, "podSelector": {}}),
+        rule({"namespaceSelector": {}, "podSelector": {"matchLabels": {"app": "dns"}}}), rule({"podSelector": {}})])
+    assert [(x.policy.index, x.kind) for x in n.openings(parsed)] == [
+        (1, "everyone"), (2, "block"), (3, "everyone"), (4, "wide"), (5, "everyone"), (6, "pods"), (7, "pods")]
+    bad, _ = n.parse_policies([rule(block("somewhere"))])
     with pytest.raises(n.NetworkPolicyError):
-        n.broad_ip_blocks(bad)
+        n.openings(bad)
+
+
+@pytest.mark.parametrize("change", [
+    {"sepc": {}}, {"Spec": {}}, {"spec": None},
+])
+def test_misspelled_policy_objects_are_refused(change: dict) -> None:
+    with pytest.raises(n.NetworkPolicyError):
+        n.parse_policies([{**DENY, **change}])
+
+
+@pytest.mark.parametrize("expr", [
+    {"key": "a", "operator": "NotIn", "value": ["x"]}, {"key": "a", "operator": "NotIn"}, {"key": "a", "operator": "In", "values": []},
+    {"key": "a", "operator": "Exists", "values": ["x"]},
+])
+def test_match_expressions_need_the_right_values(expr: dict) -> None:
+    with pytest.raises(n.NetworkPolicyError):
+        n.selector_matches({"matchExpressions": [expr]}, {}, "x")
+
+
+def test_empty_policy_types_mean_the_same_as_none() -> None:
+    parsed, _ = n.parse_policies([policy(types=[]), policy(types=[], egress=[{}])])
+    assert [sorted(p.types) for p in parsed] == [["Ingress"], ["Egress", "Ingress"]]
+
+
+def test_null_namespace_selector_is_absent_not_everywhere() -> None:
+    doc = policy(types=["Ingress"], ingress=[{"from": [{"namespaceSelector": None, "podSelector": {}}]}])
+    assert ask([doc], WEB, API)[0] and not ask([doc], pod("lab", app="web"), API)[0]
+
+
+@pytest.mark.parametrize("doc", [
+    policy(types=["Ingress"], ingress=[{"form": [{"podSelector": {}}]}]),
+    policy(types=["Ingress"], ingres=[{}]),
+    policy(types=["Ingress"], ingress=[{"from": [{"podselector": {}}]}]),
+    policy(types=["Ingress"], ingress=[{"ports": [{"prot": "TCP"}]}]),
+    policy(types=["Ingress"], ingress=[{"from": [{"ipBlock": {"cidr": "192.0.2.0/24", "exept": []}}]}]),
+    policy(types=["Ingress"], ingress=[{"from": [{"podSelector": None}]}]),
+    policy(selector={"matchLabels": {"app": True}}, types=["Ingress"]),
+    policy(selector={"matchExpressions": [{"key": "app", "operator": "In", "values": [1.1]}]}, types=["Ingress"]),
+])
+def test_typos_are_refused_instead_of_widening_the_rule(doc: dict) -> None:
+    with pytest.raises(n.NetworkPolicyError):
+        ask([doc], WEB, API)
+
+
+def test_two_policies_with_one_name_are_refused() -> None:
+    named = {**DENY, "metadata": {"namespace": "shop", "name": "x"}}
+    n.parse_policies([named, {**named, "metadata": {"namespace": "lab", "name": "x"}}])
+    with pytest.raises(n.NetworkPolicyError, match="repeats"):
+        n.parse_policies([named, named])
+
+
+def test_ip_block_against_a_pod_is_only_a_possible_match() -> None:
+    def rule(**block: Any) -> list[dict]:
+        return [policy(types=["Ingress"], ingress=[{"from": [{"ipBlock": block}]}])]
+    src = n.Pod("shop", {}, {NS: "shop"}, {}, "10.1.0.5/32")
+    def both(docs: list[dict]) -> tuple[n.PortSpace, n.PortSpace]:
+        return n.Evaluator(n.parse_policies(docs)[0], [src, API]).allowed(src, API)[:2]
+    assert both(rule(cidr="10.0.0.0/9")) == ({}, n.full_space())
+    assert both(rule(cidr="10.0.0.0/9", **{"except": ["10.1.0.0/16"]})) == ({}, {})
+
+
+@pytest.mark.parametrize(("block", "nets", "want"), [
+    ({"cidr": "0.0.0.0/0"}, n.INTERNET, "all"),
+    ({"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8", "192.168.0.0/16"]}, n.INTERNET, "all"),
+    ({"cidr": "0.0.0.0/0", "except": ["8.8.8.0/24", "224.0.0.0/4"]}, n.INTERNET, "all"),
+    ({"cidr": "0.0.0.0/0", "except": ["8.0.0.0/7"]}, n.INTERNET, "some"),
+    ({"cidr": "8.0.0.0/7"}, n.INTERNET, "some"), ({"cidr": "10.0.0.0/8"}, n.INTERNET, "none"),
+    ({"cidr": "::/0"}, n.INTERNET, "some"),
+    ({"cidr": "192.0.2.0/24"}, ("192.0.2.7/32",), "all"), ({"cidr": "192.0.2.0/25"}, ("192.0.2.0/24",), "some"),
+    ({"cidr": "192.0.2.0/24", "except": ["192.0.2.0/28"]}, ("192.0.2.7/32",), "none"),
+    ({"cidr": "192.0.2.0/24"}, ("192.0.2.7/32", "198.51.100.1/32"), "some"),
+])
+def test_outside_peers(block: dict, nets: Any, want: str) -> None:
+    parsed, _ = n.parse_policies([policy(types=["Ingress"], ingress=[{"from": [{"ipBlock": block}], "ports": [{"port": 443}]}])])
+    nets = nets if nets is n.INTERNET else tuple(n.ipaddress.ip_network(x) for x in nets)
+    sure, maybe, _ = n.Evaluator(parsed, [API]).outside(API, "Ingress", nets)
+    assert (bool(sure), bool(maybe)) == {"all": (True, True), "some": (False, True), "none": (False, False)}[want]
+
+
+def test_two_rules_can_cover_one_peer_together() -> None:
+    def rule(cidr: str, port: int) -> dict:
+        return {"from": [{"ipBlock": {"cidr": cidr}}], "ports": [{"port": port}]}
+    nets = tuple(n.ipaddress.ip_network(x) for x in ("192.0.2.0/24", "198.51.100.0/24"))
+    parsed, _ = n.parse_policies([policy(types=["Ingress"], ingress=[
+        rule("192.0.2.0/24", 443), rule("198.51.100.0/24", 443), rule("192.0.2.0/24", 80)])])
+    sure, maybe, _ = n.Evaluator(parsed, [API]).outside(API, "Ingress", nets)
+    assert sure == {"TCP": [(443, 443)]} and maybe == {"TCP": [(80, 80), (443, 443)]}
+
+
+def test_work_limit() -> None:
+    parsed, _ = n.parse_policies([policy(types=["Ingress"], ingress=[{}] * 4000)])
+    n.Evaluator(parsed, [pod("shop", copy=str(i)) for i in range(5)])
+    with pytest.raises(n.NetworkPolicyError, match="too many rules"):
+        n.Evaluator(parsed, [pod("shop", copy=str(i)) for i in range(40)])
+
+
+def test_interval_algebra_matches_sets() -> None:
+    rng = random.Random(3)  # noqa: S311 - test data, not cryptography
+    def some() -> list[tuple[int, int]]:
+        return [(lo, lo + rng.randint(0, 6)) for lo in (rng.randint(0, 40) for _ in range(rng.randint(0, 6)))]
+    def flat(space: n.PortSpace) -> set[int]:
+        return {x for lo, hi in space.get("TCP", []) for x in range(lo, hi + 1)}
+    for _ in range(3000):
+        a, b = {"TCP": some()}, {"TCP": some()}
+        assert flat(n.subtract(a, b)) == flat(a) - flat(b)
+        assert flat(n.intersect(a, b)) == flat(a) & flat(b)
+        assert flat(n.union([a, b])) == flat(a) | flat(b)
 
 
 def test_port_space_arithmetic_and_description() -> None:
@@ -175,8 +294,9 @@ def test_matches_a_brute_force_reading() -> None:
             sel = {"matchLabels": {"app": rng.choice(apps)}} if rng.random() < 0.6 else {}
             docs.append(policy(rng.choice(spaces), sel, types, **rules))
         parsed, _ = n.parse_policies(docs)
+        ev = n.Evaluator(parsed, pods)
         for a in pods:
             for b in pods:
-                got = n.allowed(parsed, a, b)[0].get("TCP", [])
+                got = ev.allowed(a, b)[0].get("TCP", [])
                 for port in range(0, 16):
                     assert any(lo <= port <= hi for lo, hi in got) == _oracle(docs, a, b, port)

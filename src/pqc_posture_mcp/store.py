@@ -1188,6 +1188,59 @@ class Store:
             self._write(data)
             return self._annotate(asset, data.get("high_water") or [])
 
+    # Fields an operator may edit in place. Grade, location, protocol and source stay
+    # out: they carry probe evidence and backslide identity, so changing them would
+    # rewrite measured history. Probe rows accept only descriptive fields.
+    EDITABLE_FIELDS = frozenset({
+        "name", "owner", "notes", "exception_id", "algorithms", "unknown_algorithms",
+        "cipher_suites", "subject", "issuer", "not_after", "sha512_fingerprint",
+        "material_type", "size_bits", "storage",
+    })
+    PROBE_EDITABLE_FIELDS = frozenset({"name", "owner", "notes", "exception_id"})
+
+    def update_asset(self, asset_id: str, changes: dict, clear: list[str] | None = None) -> dict | None:
+        """Edit metadata of one asset in place, keeping its id, created time and history.
+
+        ``changes`` sets fields; ``clear`` removes optional fields. Returns the updated
+        asset, or None if ``asset_id`` does not exist. Raises ValueError on a field that
+        cannot be edited, an edit to measured data on a probe row, an empty edit, or a
+        rename that collides with another row at the same location.
+        """
+        clear = list(clear or [])
+        fields = set(changes) | set(clear)
+        if not fields:
+            raise ValueError("nothing to update; pass at least one field to set or clear")
+        bad = sorted(fields - self.EDITABLE_FIELDS)
+        if bad:
+            raise ValueError(f"field(s) not editable in place: {', '.join(bad)}")
+        if "name" in clear:
+            raise ValueError("name cannot be cleared")
+        both = sorted(set(changes) & set(clear))
+        if both:
+            raise ValueError(f"cannot both set and clear: {', '.join(both)}")
+        with self._locked():
+            data = self._read()
+            current = next((a for a in data["assets"] if a["id"] == asset_id), None)
+            if current is None:
+                return None
+            if _row_kind(current) == "probe":
+                measured = sorted(fields - self.PROBE_EDITABLE_FIELDS)
+                if measured:
+                    raise ValueError(
+                        "probe-sourced assets keep their measured fields; re-run record_probe "
+                        f"instead of editing: {', '.join(measured)}")
+            new_name = changes.get("name", current.get("name"))
+            if new_name != current.get("name") and any(
+                    a["id"] != asset_id and (a.get("name"), a.get("location")) == (new_name, current.get("location"))
+                    for a in data["assets"]):
+                raise ValueError("another asset already has this name at this location")
+            updated = {k: v for k, v in current.items() if k not in clear}
+            updated.update(changes)
+            updated["updated"] = _now()
+            data["assets"] = [updated if a["id"] == asset_id else a for a in data["assets"]]
+            self._write(data)
+            return self._annotate(updated, data.get("high_water") or [])
+
     def ack_backslide(self, location: str, protocol: str, grade: str,
                       *, actor: str, reason: str,
                       resolved_locations: list[str] | None = None,

@@ -22,6 +22,27 @@ from pqc_posture_mcp.scope import ScopeError, authorize_probe, generic_probe_err
 from pqc_posture_mcp.store import Store
 from pqc_posture_mcp.tls_probe import ProbeError
 
+SBOM_JSON = Annotated[str, Field(min_length=2, max_length=2_000_000, description="CycloneDX or SPDX SBOM JSON document string (max 2 MB, max 5000 components)")]
+FIX_KIND = Annotated[Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"], Field(description="Target config/IaC/code format: openssl, traefik, nginx, postgres, sshd, swanctl, dockerfile, terraform, or python")]
+FIX_TEXT = Annotated[str, Field(min_length=1, max_length=100_000, description="Redacted config, IaC, Dockerfile, or Python snippet to patch (never pass secrets or private keys)")]
+
+
+def analyze_sbom_tool(sbom_json: str, profile: str) -> dict:
+    """sbom_bridge.analyze_sbom with its errors raised as ToolError (shared by local and remote servers)."""
+    try:
+        return sbom_bridge.analyze_sbom(sbom_json, profile=profile)
+    except sbom_bridge.SbomError as exc:
+        raise ToolError(str(exc)) from exc
+
+
+def generate_fix_tool(kind: str, text: str, profile: str) -> dict:
+    """remediate.generate_fix with its errors raised as ToolError (shared by local and remote servers)."""
+    try:
+        return remediate.generate_fix(kind, text, profile=profile)
+    except remediate.RemediationError as exc:
+        raise ToolError(str(exc)) from exc
+
+
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 RO_NET = {**RO, "openWorldHint": True}
 HOST = Annotated[str, Field(description="Hostname or IP you own or are authorized to test", max_length=253)]
@@ -317,24 +338,12 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
             files_scanned=files_scanned,
             coverage_truncated=coverage_truncated,
         )
-        out: dict = dict(score_data)
-        if export_format == "sarif":
-            out["sarif"] = exporters.to_sarif(findings or [], secrets_found=secrets_found)
-        elif export_format == "oscal":
-            out["oscal_export"] = exporters.to_oscal_assessment_results(
-                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
-            )
-        elif export_format == "html":
-            out["html"] = exporters.to_html_report(
-                score_data, findings or [], system_name=system_name, secrets_found=secrets_found
-            )
-        elif export_format == "badge":
-            out["badge_svg"] = cnsa_score.render_badge_svg(score_data)
-        return out
+        return exporters.with_score_export(score_data, findings, secrets_found=secrets_found,
+                                           system_name=system_name, export_format=export_format)
 
     @mcp.tool(annotations={**RO, "title": "Ingest SBOM for PQC & CNSA 2.0 blockers"}, tags={"inventory", "standards"})
     def pqc_ingest_sbom(
-        sbom_json: Annotated[str, Field(min_length=2, max_length=2_000_000, description="CycloneDX or SPDX SBOM JSON document string (max 2 MB, max 5000 components)")],
+        sbom_json: SBOM_JSON,
         profile: Annotated[Literal["S", "T"], Field(description="Target compliance profile: 'S' (strict CNSA 2.0, default) or 'T' (transition)")] = "S",
     ) -> dict:
         """Analyze a CycloneDX or SPDX SBOM for version-level PQC and CNSA 2.0 library blockers.
@@ -348,15 +357,12 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
         Returns sbom_format, summary (verdict, blocker_count, pqc_ready_count), components,
         blockers, cbom_candidates, and fact_ids.
         """
-        try:
-            return sbom_bridge.analyze_sbom(sbom_json, profile=profile)
-        except sbom_bridge.SbomError as exc:
-            raise ToolError(str(exc)) from exc
+        return analyze_sbom_tool(sbom_json, profile)
 
     @mcp.tool(annotations={**RO, "title": "Generate CNSA 2.0 remediation diff"}, tags={"lint", "code"})
     def pqc_generate_fix(
-        kind: Annotated[Literal["openssl", "traefik", "nginx", "postgres", "sshd", "swanctl", "dockerfile", "terraform", "python"], Field(description="Target config/IaC/code format: openssl, traefik, nginx, postgres, sshd, swanctl, dockerfile, terraform, or python")],
-        text: Annotated[str, Field(min_length=1, max_length=100_000, description="Redacted config, IaC, Dockerfile, or Python snippet to patch (never pass secrets or private keys)")],
+        kind: FIX_KIND,
+        text: FIX_TEXT,
         profile: Annotated[Literal["S", "T"], Field(description="Target compliance profile: 'S' (strict CNSA 2.0, default) or 'T' (transition)")] = "S",
     ) -> dict:
         """Generate a read-only CNSA 2.0 unified diff, verification command, and rollback checklist.
@@ -369,7 +375,4 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
         private keys or secrets with ToolError. Returns changed, changes, unified_diff,
         patched_text, verify_command, rollback_steps, and fact_ids.
         """
-        try:
-            return remediate.generate_fix(kind, text, profile=profile)
-        except remediate.RemediationError as exc:
-            raise ToolError(str(exc)) from exc
+        return generate_fix_tool(kind, text, profile)

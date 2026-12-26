@@ -7,7 +7,9 @@ from __future__ import annotations
 import ast
 import copy
 import json
+import os
 import random
+import time
 from pathlib import Path
 from typing import Any
 
@@ -27,7 +29,8 @@ def _fixed_today(monkeypatch: pytest.MonkeyPatch) -> None:
 
 def good() -> dict[str, Any]:
     """A small design with no open finding. Each test breaks exactly one thing in it."""
-    flow = {"transport": "tls", "kex": "X25519MLKEM768", "kex_evidence": "probed", "fallback": "none", "auth": "mutual",
+    flow = {"transport": "tls", "kex": "X25519MLKEM768", "kex_evidence": "probed", "fallback": "none",
+            "decrypted_on_path": "no", "auth": "mutual",
             "auth_sig": "ml-dsa-65", "authorize_on": "identity", "owner": "team", "purpose": "work"}
     deny = {"ingress_default": "deny", "egress_default": "deny", "intra_segment": "deny"}
     return {
@@ -251,6 +254,9 @@ def _k8s(allow_port: int = 5432, isolate: bool = True) -> dict[str, Any]:
     for i, ns in ((0, "front"), (1, "vault")):
         d["workloads"][i]["k8s"] = {"namespace": ns, "labels": {"app": d["workloads"][i]["id"]}}
 
+    for i in (2, 3):
+        d["workloads"][i]["k8s"] = "no"  # the policy decision points run outside the cluster
+
     def pol(ns: str, **spec: Any) -> dict:
         return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"namespace": ns},
                 "spec": {"podSelector": {}, **spec}}
@@ -320,6 +326,514 @@ def test_firewall_rules_compared_with_the_design() -> None:
     d = _firewall([allow, deny])
     del d["workloads"][0]["address"]
     assert "read" in hits(review(d), "POL-07", "unknown")
+
+
+# ---------------------------------------------------------------- designs that must not pass
+def _after() -> dict[str, Any]:
+    """The clean example without its policy files, so each test can add its own policy."""
+    d = json.loads(json.dumps(seg.load_design_file(EXAMPLES / "after.yaml"), default=str))
+    del d["network_policies"]
+    return d
+
+
+def _row(d: dict[str, Any], section: str, rid: str) -> dict[str, Any]:
+    return next(x for x in d[section] if x["id"] == rid)
+
+
+@pytest.mark.parametrize(("path", "rule", "target"), [
+    ("flows.0.decrypted_on_path", "PQC-03", "read"), ("flows.0.transport", "PQC-01", "read"),
+    ("trust_anchors.0.expires", "PQC-06", "root"),
+])
+def test_left_out_answers_are_asked_for(path: str, rule: str, target: str) -> None:
+    res = review(with_(path, ...))
+    assert target in hits(res, rule, "unknown") and res["verdict"] == "incomplete"
+
+
+def test_shelf_life_is_asked_when_it_could_make_a_finding_critical() -> None:
+    d = with_("flows.0.kex", "X25519")
+    d["exceptions"] = [{"id": "x1", "rule": "PQC-01", "targets": ["read"], "owner": "o", "control": "c", "expires": "2027-06-30"}]
+    assert review(d)["verdict"] == "incomplete" and "read" in hits(review(d), "PQC-01", "unknown")
+    d["flows"][0]["shelf_life_years"] = 1
+    assert "read" not in hits(review(d), "PQC-01", "unknown")
+
+
+@pytest.mark.parametrize(("port", "severity", "note"), [
+    ("1-65535", "high", "any port"), ("1-32767,40000-65535", "high", "any port"), ("49152-65535", "medium", "16384 ports"),
+    ("8000-8100", "medium", "101 ports"), ("8000-8099", None, None),
+])
+def test_wide_port_ranges(port: str, severity: str | None, note: str | None) -> None:
+    found = hits(review(with_("flows.0.port", port)), "SEG-06")
+    assert found == ({"read": (severity, note)} if severity else {})
+
+
+@pytest.mark.parametrize(("tier", "severity"), [("untrusted", "critical"), ("user", "high")])
+def test_control_plane_in_an_outer_segment(tier: str, severity: str) -> None:
+    d = good()
+    d["segments"].append({"id": "edge", "tier": tier, "ingress_default": "deny", "egress_default": "deny"})
+    d["workloads"].append({"id": "edge-ca", "segment": "edge", "role": "ca"})
+    d["enforcement"][0]["segments"].append("edge")
+    res = review(d)
+    assert hits(res, "SEG-07")["edge-ca"][0] == severity and "edge-ca" in hits(res, "ID-02", "unknown")
+
+
+def test_admin_role_excuses_a_user_segment_only() -> None:
+    d = good()
+    d["segments"].append({"id": "desk", "tier": "user", "ingress_default": "deny", "egress_default": "deny"})
+    d["workloads"].append({"id": "boss", "segment": "desk", "role": "admin"})
+    d["enforcement"][0]["segments"].append("desk")
+    d["flows"].append({**d["flows"][0], "id": "manage", "src": "boss", "dst": "pdp-1", "port": 22})
+    assert "pdp-1" not in hits(review(d), "SEG-08")
+    d["segments"][-1]["tier"] = "untrusted"
+    assert hits(review(d), "SEG-08")["pdp-1"][0] == "critical"
+
+
+def test_sensitive_segment_must_not_face_the_outside() -> None:
+    d = good()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["flows"].append({**d["flows"][0], "id": "in", "src": "outside", "dst": "data", "port": 443})
+    assert hits(review(d), "SEG-08")["data"] == ("high", "outside -> data (1 hop)")
+    d["flows"][-1]["dst"] = "app"  # through a front end is fine
+    assert "data" not in hits(review(d), "SEG-08")
+
+
+@pytest.mark.parametrize("names", [("aaa", "zzz"), ("zzz", "aaa")])
+def test_every_last_hop_to_the_control_plane_is_judged(names: tuple[str, str]) -> None:
+    checked, unchecked = names
+    d = good()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    for w, on in ((checked, "identity"), (unchecked, "network")):
+        d["workloads"].append({"id": w, "segment": "front", "credential_ttl_hours": 24})
+        d["flows"] += [{**d["flows"][0], "id": f"in-{w}", "src": "outside", "dst": w},
+                       {**d["flows"][0], "id": f"ask-{w}", "src": w, "dst": "pdp-1", "authorize_on": on}]
+    severity, note = hits(review(d), "SEG-08")["pdp-1"]
+    assert severity == "medium" and unchecked in note
+
+
+def test_open_segment_is_part_of_the_path() -> None:
+    d = good()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["workloads"].append({"id": "app-2", "segment": "front", "credential_ttl_hours": 24})
+    d["flows"] += [{**d["flows"][0], "id": "in", "src": "outside", "dst": "app"},
+                   {**d["flows"][0], "id": "ask", "src": "app-2", "dst": "pdp-1"}]
+    assert "pdp-1" not in hits(review(d), "SEG-08")
+    d["segments"][0]["intra_segment"] = "allow"
+    res = review(d)
+    assert "outside -> app -> app-2 -> pdp-1" in hits(res, "SEG-08")["pdp-1"][1]
+    assert res["reach"]["per_node"]["outside"]["reachable"] == 4
+
+
+def test_segment_without_listed_workloads_is_not_a_single_host() -> None:
+    d = good()
+    d["segments"].append({"id": "farm", "tier": "workload", "ingress_default": "deny", "egress_default": "deny", "intra_segment": "allow"})
+    d["enforcement"][0]["segments"].append("farm")
+    d["flows"].append({**d["flows"][0], "id": "bulk", "src": "farm", "dst": "data"})
+    res = review(d)
+    assert "farm" in hits(res, "SEG-05") and hits(res, "SEG-06")["bulk"] == ("medium", "whole source segment")
+
+
+def test_key_delivery_counts_the_leg_after_decryption() -> None:
+    d = with_("flows.0.kex", "SecP384r1MLKEM1024")
+    d["flows"].append({**d["flows"][0], "id": "fetch", "dst": "pdp-1", "carries_keys": "yes"})
+    assert not hits(review(d), "PQC-07")
+    d["flows"][1].update(decrypted_on_path="yes", onward_kex="X25519MLKEM768")
+    assert hits(review(d), "PQC-07")["fetch"][0] == "high"
+
+
+@pytest.mark.parametrize("transport", ["ssh", "wireguard", "tls"])
+def test_ml_kem_512_is_below_target_everywhere(transport: str) -> None:
+    d = with_("flows.0.kex", "MLKEM512")
+    d["flows"][0]["transport"] = transport
+    res = review(d)
+    assert hits(res, "PQC-01")["read"][0] == "medium" and res["coverage"]["flows_at_profile_floor"] == "0/1"
+
+
+def test_psk_after_decryption_is_asked_about() -> None:
+    d = with_("flows.0.transport", "wireguard")
+    d["flows"][0].update(decrypted_on_path="yes", onward_kex="CPSK")
+    assert "read" in hits(review(d), "PQC-04", "unknown")
+
+
+@pytest.mark.parametrize(("change", "severity"), [
+    ({"expires": "2020-01-01"}, "high"), ({"alg": "ml-dsa-44"}, "medium"), ({"alg": "ml-dsa-87, rsa-4096"}, "high"),
+])
+def test_trust_anchor_states(change: dict, severity: str) -> None:
+    d = good()
+    d["trust_anchors"][0].update(change)
+    assert hits(review(d, profile="S"), "PQC-06")["root"][0] == severity
+
+
+@pytest.mark.parametrize(("cipher", "ok"), [
+    ("aes-256-gcm", True), ("TLS_AES_256_GCM_SHA384", True), ("aes-128-gcm, aes-256-gcm", False),
+    ("chacha20-poly1305 or aes-256-gcm", False), (["aes-256-gcm", "aes-128-gcm"], False),
+])
+def test_a_cipher_list_is_as_good_as_its_weakest_entry(cipher: Any, ok: bool) -> None:
+    d = with_("flows.0.cipher", cipher)
+    assert ("read" not in hits(review(d, profile="S"), "PQC-09")) is ok
+
+
+# ---------------------------------------------------------------- policy gaps that must not pass
+def _pol(ns: str, **spec: Any) -> dict[str, Any]:
+    return {"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"namespace": ns},
+            "spec": {"podSelector": {}, "policyTypes": ["Ingress", "Egress"], **spec}}
+
+
+def test_workload_without_a_k8s_answer_is_a_question() -> None:
+    d = _k8s()
+    del d["workloads"][1]["k8s"]
+    res = review(d)
+    assert "data" in hits(res, "POL-07", "unknown") and res["verdict"] == "incomplete"
+
+
+def test_flow_from_outside_the_cluster_is_checked() -> None:
+    d = _k8s()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["flows"].append({**d["flows"][0], "id": "in", "src": "outside", "dst": "app", "port": 443})
+    assert "no ingress rule for app" in hits(review(d), "POL-02")["in"][1]
+    spec = d["network_policies"][0]["spec"]
+    spec["ingress"] = [{"ports": [{"port": 443}]}]
+    res = review(d)
+    assert "in" not in hits(res, "POL-02") and not hits(res, "POL-06")  # the listed flow needs exactly this opening
+    spec["ingress"] = [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8"]}}], "ports": [{"port": 443}]}]
+    assert not hits(review(d), "POL-02") and not hits(review(d), "POL-06")
+    spec["ingress"] = [{"ports": [{"port": 443}, {"port": 22}]}]
+    assert hits(review(d), "POL-06") == {"policy-1": ("medium", "ingress from every address")}
+    spec["ingress"] = [{"from": [{"ipBlock": {"cidr": "8.0.0.0/7"}}], "ports": [{"port": 443}]}]
+    assert "in" in hits(review(d), "POL-07", "unknown")
+    d["segments"][-1]["cidrs"] = ["8.8.8.0/24"]
+    assert "in" not in hits(review(d), "POL-07", "unknown") and "in" not in hits(review(d), "POL-02")
+
+
+def test_policy_open_to_everyone() -> None:
+    d = _k8s()
+    d["network_policies"][1]["spec"]["ingress"] = [{}]
+    assert hits(review(d), "POL-06") == {"policy-2": ("high", "ingress from every address")}
+    d["network_policies"][1]["spec"]["ingress"] = [{"from": [{"ipBlock": {"cidr": "10.0.0.0/8"}}]}]
+    assert hits(review(d), "POL-06")["policy-2"] == ("high", "ingress from a very wide range")
+
+
+def test_ip_block_over_declared_workloads() -> None:
+    d = _k8s()
+    d["workloads"][0]["address"], d["workloads"][1]["address"] = "10.1.0.5", "10.2.0.5"
+    vault = d["network_policies"][1]["spec"]
+    peer = vault["ingress"][0]["from"]
+    assert review(d)["verdict"] == "no_open_findings"
+    d["network_policies"][0]["spec"]["egress"] = [{}]
+    vault["ingress"] = [{"from": peer, "ports": [{"port": 5432}]}, {"from": [{"ipBlock": {"cidr": "10.1.0.0/16"}}]}]
+    assert "may also let app in" in hits(review(d), "POL-07", "unknown")["data"][1]
+    vault["ingress"][1]["from"][0]["ipBlock"]["except"] = ["10.1.0.0/24"]
+    assert "data" not in hits(review(d), "POL-07", "unknown")
+    vault["ingress"] = [{"from": [{"ipBlock": {"cidr": "10.1.0.0/16"}}], "ports": [{"port": 5432}]}]
+    res = review(d)
+    assert "read" in hits(res, "POL-07", "unknown") and "read" not in hits(res, "POL-02")
+    del d["workloads"][0]["address"]
+    assert "design" in hits(review(d), "POL-07", "unknown")
+
+
+def test_ip_block_to_a_declared_outside_workload() -> None:
+    d = _k8s()
+    d["workloads"][2].update(address="192.0.2.50")
+    egress = d["network_policies"][0]["spec"]["egress"]
+    egress.append({"to": [{"ipBlock": {"cidr": "192.0.2.0/24"}}], "ports": [{"port": 8443}]})
+    assert hits(review(d), "POL-01")["app"] == ("high", "to pdp-1: TCP 8443")
+    d["flows"].append({**d["flows"][0], "id": "ask", "dst": "pdp-1", "port": 8443})
+    assert "app" not in hits(review(d), "POL-01") and "ask" not in hits(review(d), "POL-02")
+    d["workloads"][2].pop("address")
+    d["segments"][2]["cidrs"] = ["192.0.2.0/24"]
+    assert "ask" in hits(review(d), "POL-07", "unknown")  # k8s: no, and no address
+
+
+def test_labels_must_be_text() -> None:
+    d = _k8s()
+    d["workloads"][0]["k8s"]["labels"]["internal"] = True
+    with pytest.raises(seg.DesignError, match="must be text"):
+        review(d)
+
+
+_ALLOW = {"action": "allow", "src": "192.0.2.10", "dst": "198.51.100.10", "proto": "tcp", "port": 5432}
+_DENY = {"action": "deny", "src": "any", "dst": "any", "proto": "any", "port": "any"}
+
+
+def test_many_firewall_findings_do_not_hide_the_bad_rule() -> None:
+    bad = {**_ALLOW, "src": "203.0.113.0/24"}
+    res = review(_firewall([_ALLOW] * 400 + [bad]))
+    assert "rule-401" in hits(res, "POL-01") and "design" in hits(res, "POL-04")
+    assert "design" in hits(res, "POL-07", "unknown")
+
+
+@pytest.mark.parametrize("change", [{"ports": 23}, {"enabled": False}, {"port": None}, {"src": None}, {"proto": "\u00b2"},
+                                    {"proto": "9" * 5000}, {"proto": ["tcp"]}, {"proto": "tpc"}, {"port": list(range(1, 400, 2))}])
+def test_firewall_rules_must_say_what_they_mean(change: dict) -> None:
+    rule = {k: v for k, v in {**_ALLOW, **change}.items() if v is not None}
+    with pytest.raises(seg.DesignError, match="firewall_rules"):
+        review(_firewall([rule, _DENY]))
+
+
+def _egress(rules: list[dict]) -> dict[str, Any]:
+    d = _firewall(rules)
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["flows"].append({**d["flows"][0], "id": "out", "src": "app", "dst": "outside", "port": 443})
+    return d
+
+
+def test_a_flow_to_the_internet_does_not_open_internal_addresses() -> None:
+    out = {**_ALLOW, "dst": "any", "port": 443}
+    assert "internal addresses" in hits(review(_egress([_ALLOW, out, _DENY])), "POL-01")["rule-2"][1]
+    guard = [{**_DENY, "dst": n} for n in ("198.51.100.10", "192.0.2.10", "10.0.0.0/8")]
+    assert review(_egress([_ALLOW, *guard, out, _DENY]))["verdict"] == "no_open_findings"
+    assert "out" in hits(review(_egress([_ALLOW, {**_DENY, "dst": "8.0.0.0/7"}, *guard, out, _DENY])), "POL-02")
+    assert not hits(review(_egress([_ALLOW, {**_DENY, "dst": "8.8.8.8"}, {**_DENY, "dst": "198.18.0.0/15"}, *guard, out, _DENY])), "POL-02")
+    assert "out" in hits(review(_egress([_ALLOW, _DENY])), "POL-02")
+    # Small in volume, but it stops a port, a protocol or one of the design's own hosts.
+    for blocked in ({"port": 443}, {"src": "192.0.2.10", "proto": "tcp", "port": 443}):
+        assert "out" in hits(review(_egress([_ALLOW, *guard, {**_DENY, **blocked}, out, _DENY])), "POL-02")
+    d = _egress([_ALLOW, *guard, {**_DENY, "src": "192.0.2.10"}, {**out, "src": "192.0.2.0/24"}, _DENY])
+    d["segments"][0]["cidrs"] = ["192.0.2.0/24"]
+    d["flows"][-1]["src"] = "front"
+    assert "out" in hits(review(d), "POL-02")
+
+
+def test_firewall_check_handles_both_ip_versions() -> None:
+    d = good()
+    d["segments"][0]["cidrs"], d["segments"][1]["cidrs"] = ["192.0.2.0/24", "2001:db8:1::/64"], ["198.51.100.0/24", "2001:db8:2::/64"]
+    d["flows"][0].update(src="front", dst="vault")
+    d["firewall_rules"] = [{**_ALLOW, "src": "192.0.2.0/24", "dst": "198.51.100.0/24"},
+                           {**_ALLOW, "src": "2001:db8:1::/64", "dst": "2001:db8:2::/64"}, _DENY]
+    assert not hits(review(d), "POL-01") and not hits(review(d), "POL-02")
+    d["segments"][1]["cidrs"] = ["2001:db8:2::/64"]
+    d["segments"][0]["cidrs"] = ["192.0.2.0/24"]
+    assert "read" in hits(review(d), "POL-07", "unknown")
+
+
+def test_address_with_host_bits_is_refused() -> None:
+    with pytest.raises(seg.DesignError, match=r"workloads\[0\].address"):
+        review(with_("workloads.0.address", "192.0.2.10/24"))
+
+
+def test_ip_block_to_a_declared_segment_without_workloads() -> None:
+    d = _k8s()
+    d["segments"].append({"id": "mainframe", "tier": "sensitive", "ingress_default": "deny", "egress_default": "deny",
+                          "intra_segment": "deny", "cidrs": ["10.9.0.0/16"]})
+    d["enforcement"][0]["segments"].append("mainframe")
+    d["network_policies"][0]["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "10.9.0.0/16"}}], "ports": [{"port": 23}]})
+    assert hits(review(d), "POL-01")["app"] == ("high", "to mainframe: TCP 23")
+    d["flows"].append({**d["flows"][0], "id": "host", "dst": "mainframe", "port": 23})
+    assert not hits(review(d), "POL-01")
+
+
+def test_ip_block_with_an_unknown_outside_address_is_a_question() -> None:
+    d = _k8s()
+    d["network_policies"][0]["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "10.9.0.0/24"}}]})
+    assert "pdp-1" in hits(review(d), "POL-07", "unknown")
+
+
+def test_open_egress_still_reaches_declared_outside_workloads() -> None:
+    d = _k8s()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["workloads"][2]["address"] = "10.9.0.5"
+    d["flows"].append({**d["flows"][0], "id": "out", "src": "app", "dst": "outside", "port": 443})
+    for peer in ({}, {"to": [{"ipBlock": {"cidr": "0.0.0.0/0"}}]}):
+        d["network_policies"][0]["spec"]["egress"] = [_k8s()["network_policies"][0]["spec"]["egress"][0], {**peer, "ports": [{"port": 443}]}]
+        res = review(d)
+        assert hits(res, "POL-01")["app"] == ("high", "to pdp-1: TCP 443") and not hits(res, "POL-06")
+
+
+def test_internet_ingress_does_not_accuse_other_outside_workloads() -> None:
+    d = _k8s()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["workloads"].append({"id": "partner", "segment": "outside", "address": "203.0.113.10"})
+    d["flows"].append({**d["flows"][0], "id": "in", "src": "outside", "dst": "app", "port": 443})
+    d["network_policies"][0]["spec"]["ingress"] = [{"from": [{"ipBlock": {"cidr": "0.0.0.0/0"}}], "ports": [{"port": 443}]}]
+    assert not hits(review(d), "POL-01") and not hits(review(d), "POL-06")
+
+
+def test_openings_nobody_listed() -> None:
+    d = _k8s()
+    for i, ip in enumerate(("10.200.0.1", "10.200.0.2", "10.200.0.3", "10.200.0.4")):
+        d["workloads"][i]["address"] = ip
+    vault = d["network_policies"][1]["spec"]
+    vault["ingress"].append({"from": [{"ipBlock": {"cidr": "64.0.0.0/9"}}]})
+    assert hits(review(d), "POL-06")["policy-2"] == ("high", "ingress from a very wide range")
+    vault["ingress"][1] = {"from": [{"ipBlock": {"cidr": "10.7.0.0/24"}}]}
+    assert hits(review(d), "POL-01")["policy-2"] == ("high", "ingress from an ipBlock that no listed flow uses")
+    vault["ingress"][1] = {"from": [{"namespaceSelector": {}}]}
+    assert hits(review(d), "POL-06")["policy-2"] == ("high", "ingress from every pod in the cluster")
+
+
+def test_wide_block_is_fine_when_a_flow_lists_all_of_it() -> None:
+    d = _k8s()
+    for i, ip in enumerate(("10.200.0.1", "10.200.0.2", "10.200.0.3", "10.200.0.4")):
+        d["workloads"][i]["address"] = ip
+    d["segments"].append({"id": "branches", "tier": "untrusted", "cidrs": ["172.16.0.0/12"]})
+    d["flows"].append({**d["flows"][0], "id": "in", "src": "branches", "dst": "app", "port": 443})
+    d["network_policies"][0]["spec"]["ingress"] = [{"from": [{"ipBlock": {"cidr": "172.16.0.0/12"}}], "ports": [{"port": 443}]}]
+    assert review(d)["verdict"] == "no_open_findings"
+    d["segments"][-1]["cidrs"] = ["172.16.5.0/24"]
+    assert "policy-1" in hits(review(d), "POL-06")
+
+
+def test_namespace_labels_belong_to_the_namespace() -> None:
+    d = _k8s()
+    d["workloads"].append({"id": "app-2", "segment": "front", "credential_ttl_hours": 24,
+                           "k8s": {"namespace": "front", "labels": {"app": "app-2"}}})
+    d["network_policies"][0]["spec"]["egress"] = [{"to": [{"namespaceSelector": {"matchLabels": {"team": "vault"}}}], "ports": [{"port": 5432}]}]
+    assert "data" in hits(review(d), "POL-07", "unknown")
+    d["workloads"][1]["k8s"]["namespace_labels"] = {"team": "vault"}
+    d["workloads"][0]["k8s"]["namespace_labels"] = {"team": "shop"}
+    d["network_policies"][1]["spec"]["ingress"][0]["from"] = [{"namespaceSelector": {"matchLabels": {"team": "shop"}}}]
+    res = review(d)
+    assert hits(res, "POL-01")["data"] == ("high", "from app-2: TCP 5432") and not res["questions"]
+    d["workloads"][-1]["k8s"]["namespace_labels"] = {"team": "other"}
+    with pytest.raises(seg.DesignError, match="contradicts"):
+        review(d)
+    d = _k8s()
+    del d["workloads"][0]["k8s"]["labels"]
+    assert "app" in hits(review(d), "POL-07", "unknown")
+
+
+def test_overlapping_addresses_are_questions() -> None:
+    d = _firewall([_ALLOW, _DENY])
+    d["segments"][0]["cidrs"], d["segments"][1]["cidrs"] = ["192.0.0.0/16"], ["198.51.100.0/24"]
+    assert not hits(review(d), "POL-07", "unknown")
+    d["segments"][0]["cidrs"] = ["198.51.0.0/16"]
+    asked = hits(review(d), "POL-07", "unknown")
+    assert "outside the cidrs" in asked["app"][1] and "overlap with front" in asked["vault"][1]
+
+
+def test_key_store_outside_a_control_segment() -> None:
+    d = good()
+    d["segments"].append({"id": "keys", "tier": "workload", "ingress_default": "deny", "egress_default": "deny", "intra_segment": "deny"})
+    d["workloads"].append({"id": "store", "segment": "keys", "role": "kms", "credential_ttl_hours": 24})
+    d["enforcement"][0]["segments"].append("keys")
+    assert hits(review(d), "SEG-07")["keys"][0] == "medium"
+    d["workloads"].append({"id": "logs", "segment": "keys", "role": "logging", "credential_ttl_hours": 24})
+    assert hits(review(d), "SEG-07")["keys"][0] == "high"
+    d["flows"].append({**d["flows"][0], "id": "fetch", "dst": "store", "kex": "none", "transport": "none"})
+    assert hits(review(d), "PQC-01")["fetch"][0] == "critical"
+    d["flows"][-1].update(dst="keys", kex="X25519MLKEM768", transport="tls")
+    d["flows"][0]["kex"] = "SecP384r1MLKEM1024"
+    assert "fetch" in hits(review(d), "PQC-07", "unknown")
+
+
+@pytest.mark.parametrize(("sig", "status"), [
+    ("ml-dsa-87, unknown", "unknown"), ("ml-dsa-65/ecdsa-p256", "open"), ("ml-dsa-65 & ecdsa-p256", "open"),
+    ("ml-dsa-65 rsa-3072", "open"), ("ml-dsa-87 or ml-dsa-87", None), ("mldsa87-ecdsa-p384", "open"),
+])
+def test_signature_lists(sig: str, status: str | None) -> None:
+    d = with_("flows.0.auth_sig", sig)
+    d["flows"][0].update(kex="MLKEM1024", cipher="aes-256-gcm")
+    res = review(d, profile="S")
+    assert {s for s in ("open", "unknown") if "read" in hits(res, "PQC-05", s)} == ({status} if status else set())
+
+
+@pytest.mark.parametrize("cipher", ["aes-256-gcm, unknown", "aes-256-gcm/3des", "aes-256-gcm rc4", "aes-256-gcm+chacha20"])
+def test_cipher_lists_that_are_not_clean(cipher: str) -> None:
+    d = with_("flows.0.cipher", cipher)
+    res = review(d, profile="S")
+    assert "read" in {**hits(res, "PQC-09"), **hits(res, "PQC-09", "unknown")}
+
+
+@pytest.mark.parametrize("value", [int("f" * 4000, 16), {"a": 1}, [[]], 1.5], ids=["huge", "map", "list", "float"])
+def test_odd_profile_values_are_refused(value: Any) -> None:
+    with pytest.raises(seg.DesignError):
+        review(with_("profile", value))
+
+
+def test_work_limit_does_not_invent_findings() -> None:
+    d = good()
+    d["workloads"] = [{"id": f"w{i}", "segment": "front" if i % 2 else "vault", "credential_ttl_hours": 24,
+                       "address": f"10.{i % 2}.0.{i + 1}"} for i in range(200)]
+    pairs = [(a, b) for a in range(1, 200, 2) for b in range(0, 8, 2)][:298]
+    d["flows"] = [{**d["flows"][0], "id": f"f{i}", "src": f"w{a}", "dst": f"w{b}", "port": "80,443,8443"} for i, (a, b) in enumerate(pairs)]
+    d["firewall_rules"] = [{"action": "allow", "src": f"10.1.0.{a + 1}", "dst": f"10.0.0.{b + 1}", "proto": "tcp", "port": "80,443,8443"}
+                           for a, b in pairs] + [_DENY]
+    res = review(d)
+    assert not hits(res, "POL-01") and not hits(res, "POL-02") and not hits(res, "POL-04")
+
+
+def test_flow_inside_a_segment_may_have_a_rule() -> None:
+    d = _firewall([_ALLOW, {**_ALLOW, "src": "10.3.0.1", "dst": "10.3.0.2", "port": 2380}, _DENY])
+    d["workloads"][2]["address"], d["workloads"][3]["address"] = "10.3.0.1", "10.3.0.2"
+    assert "rule-2" in hits(review(d), "POL-01")
+    d["flows"].append({**d["flows"][0], "id": "sync", "src": "pdp-1", "dst": "pdp-2", "port": 2380})
+    assert not hits(review(d), "POL-01")
+    d["firewall_rules"].pop(1)
+    assert not hits(review(d), "POL-02")  # the firewall never sees that traffic
+
+
+def test_rules_that_look_bad_but_are_what_the_design_asks_for() -> None:
+    d = _firewall([_ALLOW, {**_ALLOW, "src": "any", "dst": "192.0.2.10", "port": 8443},
+                   {"action": "allow", "src": "any", "dst": "any", "proto": "icmp", "port": "any"}, _DENY, _DENY])
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["flows"].append({**d["flows"][0], "id": "in", "src": "outside", "dst": "app", "port": 8443})
+    assert hits(review(d), "POL-05") == {"rule-3": ("medium", "any any allow")}
+    d["firewall_rules"][1]["port"] = d["flows"][-1]["port"] = 22
+    assert hits(review(d), "POL-05")["rule-2"][0] == "critical"
+
+
+def test_other_protocols_can_be_listed() -> None:
+    d = _firewall([_ALLOW, {**_ALLOW, "proto": "esp", "port": "any"}, _DENY])
+    d["flows"].append({**d["flows"][0], "id": "tunnel", "proto": "esp", "transport": "ipsec"})
+    del d["flows"][-1]["port"]
+    res = review(d)
+    assert not hits(res, "POL-01") and "tunnel" not in hits(res, "SEG-06")
+
+
+def test_public_service_on_the_far_side_needs_no_mutual_authentication() -> None:
+    d = good()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["flows"].append({**d["flows"][0], "id": "out", "src": "data", "dst": "outside", "port": 443, "auth": "server"})
+    assert "out" not in hits(review(d), "ID-01")
+
+
+def test_stated_credential_of_a_user_workload_is_judged() -> None:
+    d = good()
+    d["segments"].append({"id": "desk", "tier": "user", "ingress_default": "deny", "egress_default": "deny"})
+    d["workloads"].append({"id": "boss", "segment": "desk", "role": "admin"})
+    assert "boss" not in hits(review(d), "ID-02", "unknown")
+    d["workloads"][-1]["credential_ttl_hours"] = 43800
+    assert hits(review(d), "ID-02")["boss"][0] == "medium"
+
+
+def test_longer_way_around_the_target_is_found() -> None:
+    d = good()
+    d["segments"].append({"id": "outside", "tier": "untrusted"})
+    d["workloads"] += [{"id": w, "segment": "front", "credential_ttl_hours": 24} for w in ("b", "c", "e", "x")]
+    for i, (a, b, on) in enumerate((("outside", "app", "identity"), ("app", "pdp-1", "identity"), ("pdp-1", "x", "identity"),
+                                    ("outside", "b", "identity"), ("b", "c", "identity"), ("c", "e", "identity"), ("e", "x", "identity"),
+                                    ("x", "pdp-1", "network"))):
+        d["flows"].append({**d["flows"][0], "id": f"h{i}", "src": a, "dst": b, "authorize_on": on})
+    assert hits(review(d), "SEG-08")["pdp-1"] == ("medium", "outside -> b -> c -> e -> x -> pdp-1 (5 hops, each hop would have to be compromised)")
+
+
+def test_port_zero_does_not_matter() -> None:
+    rule = {**_ALLOW, "port": "any"}
+    d = _firewall([rule, _DENY])
+    d["flows"][0]["port"] = "1-65535"
+    assert not hits(review(d), "POL-01") and not hits(review(d), "POL-02")
+
+
+def test_timestamps_work_with_aliases() -> None:
+    d = seg.loads_design(json.dumps(good()).replace('"2040-01-01"', "2040-01-01T00:00:00Z"))
+    assert review(d)["verdict"] == review(d, alias_ids=True)["verdict"] == "no_open_findings"
+
+
+def test_policy_files_share_one_size_limit(tmp_path: Path) -> None:
+    (tmp_path / "p.yaml").write_text("# " + "x" * 200_000 + "\n")
+    (tmp_path / "d.yaml").write_text(json.dumps({**good(), "policy_files": ["p.yaml"] * 3}))
+    with pytest.raises(seg.DesignError, match="together"):
+        seg.load_design_file(tmp_path / "d.yaml")
+
+
+def test_large_flat_design_finishes_quickly() -> None:
+    d = good()
+    d["workloads"] += [{"id": f"w{i}", "segment": "front", "credential_ttl_hours": 24} for i in range(290)]
+    d["flows"] = [{**d["flows"][0], "id": f"f{i}", "src": "front", "dst": "front"} for i in range(500)]
+    start = time.perf_counter()
+    res = review(d)
+    assert time.perf_counter() - start < 30 and res["chokepoints_worked_out"] is False
+    rule = {**_ALLOW, "proto": "any", "port": ",".join(str(i * 2 + 1) for i in range(100))}
+    with pytest.raises(seg.DesignError, match="too many protocols and ports"):
+        review(_firewall([rule] * 200))
 
 
 # ---------------------------------------------------------------- input handling
@@ -421,7 +935,11 @@ def test_module_cannot_reach_the_network_or_run_commands(module: Any) -> None:
     tree = ast.parse(Path(module.__file__).read_text(encoding="utf-8"))
     names = {a.name.split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.Import) for a in n.names}
     names |= {(n.module or "").split(".")[0] for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
-    assert not names & {"socket", "ssl", "urllib", "http", "requests", "httpx", "aiohttp", "subprocess", "os", "asyncio"}
+    assert not names & {"socket", "ssl", "urllib", "http", "requests", "httpx", "aiohttp", "subprocess", "asyncio"}
+    # os is there to open a design file without following links. Nothing else of it may be used.
+    used = {n.attr for n in ast.walk(tree) if isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "os"}
+    assert used <= {"open", "fdopen", "fstat", "O_RDONLY"} and "os" not in {
+        (n.module or "") for n in ast.walk(tree) if isinstance(n, ast.ImportFrom)}
 
 
 def test_random_damage_only_ever_raises_design_error() -> None:
@@ -492,4 +1010,64 @@ def test_inline_policies_beside_policy_files_must_be_a_list(tmp_path, value):
     f = tmp_path / "d.yaml"
     f.write_text(f"schema: {seg.SCHEMA}\npolicy_files: [p.yaml]\nnetwork_policies: {value}\n", encoding="utf-8")
     with pytest.raises(seg.DesignError, match="network_policies must be a list"):
+        seg.load_design_file(f)
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "2026-02-30",
+        "2026-01-01T99:00:00Z",
+        "!!int abc",
+        "!!float abc",
+        "!!bool abc",
+        "!!timestamp abc",
+        "9" * 6000,
+    ],
+)
+def test_values_yaml_cannot_build_are_refused_not_crashed(value):
+    text = f"schema: {seg.SCHEMA}\ntrust_anchors: [{{id: root, alg: ml-dsa-87, expires: {value}}}]\n"
+    with pytest.raises(seg.DesignError, match="cannot be read"):
+        seg.loads_design(text)
+
+
+def test_unquoted_port_range_is_refused() -> None:
+    text = json.dumps(good()).replace('"port": 5432', '"port": 20:21')
+    with pytest.raises(seg.DesignError, match="quote it"):
+        seg.loads_design(text)
+
+
+def test_missing_and_outside_files_get_the_same_answer(tmp_path: Path) -> None:
+    inside, outside = tmp_path / "in", tmp_path / "out"
+    inside.mkdir()
+    outside.mkdir()
+    (outside / "real.yaml").write_text("a: 1\n")
+    said = set()
+    for name in (outside / "real.yaml", outside / "gone.yaml", inside / "gone.yaml", "a\0b.yaml"):
+        with pytest.raises(seg.DesignError) as err:
+            seg.load_design_file(name, roots=[inside.resolve()])
+        said.add(str(err.value))
+    assert len(said) == 1
+    said = set()
+    for name in ("../out/real.yaml", "../out/gone.yaml", "a\0b.yaml", "\ud800.yaml"):
+        (inside / "d.yaml").write_text(json.dumps({**good(), "policy_files": [name]}))
+        with pytest.raises(seg.DesignError) as err:
+            seg.load_design_file(inside / "d.yaml")
+        said.add(str(err.value))
+    assert len(said) == 1
+
+
+def test_file_swapped_after_the_check_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    f, other = tmp_path / "d.yaml", tmp_path / "secret.yaml"
+    f.write_text(json.dumps(good()))
+    other.write_text("a: 1\n")
+    real_open = os.open
+
+    def swap(path: Any, flags: int, *a: Any, **kw: Any) -> int:
+        fd = real_open(path, flags, *a, **kw)
+        if Path(path) == f.resolve():
+            os.replace(other, f)
+        return fd
+    monkeypatch.setattr(os, "open", swap)
+    with pytest.raises(seg.DesignError, match="changed|could not"):
         seg.load_design_file(f)
