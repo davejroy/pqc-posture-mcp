@@ -4,13 +4,12 @@ All notable changes to `pqc-posture-mcp` are documented here, including pull-req
 
 ## Unreleased
 
-- **Segmentation design review:** `pqc_verify_zero_trust` gains `mode='design'`, which reviews a whole post-quantum zero trust micro-segmentation design against 35 fixed rules and returns a verdict, findings, open questions, reach per workload and an order of work. It can compare the design with Kubernetes NetworkPolicy objects or ordered firewall rules. The tool count does not change.
+- **Simpler regular expressions ([#76](https://github.com/davejroy/pqc-posture-mcp/pull/76)):** rewrites the four patterns SonarQube reported (`python:S8786`) in `pqc_posture_mcp/remediate.py` and `pqc_setup/cli.py`. Two similar patterns in the nginx and Dockerfile fixers get the same treatment, which also removes a `NOSONAR` comment. The patterns now run in linear time, and their output is unchanged. Added `tests/test_regex_backtracking.py`.
+- **Segmentation design review ([#87](https://github.com/davejroy/pqc-posture-mcp/pull/87)):** `pqc_verify_zero_trust` gains `mode='design'`, which reviews a whole post-quantum zero trust micro-segmentation design against 35 fixed rules and returns a verdict, findings, open questions, reach per workload and an order of work. It can compare the design with Kubernetes NetworkPolicy objects or ordered firewall rules. The tool count does not change.
   - New offline command `pqc-review-segmentation` (no model, no network) with a `--fail-on` gate.
   - `design_path` keeps the file out of the chat and `alias_ids` replaces names with position labels.
   - Five new facts: NIST SP 800-207, SP 800-207A, CISA microsegmentation guidance, NSA zero trust network guidance and Kubernetes NetworkPolicy semantics.
   - Guide, rules and limits: [`docs/SEGMENTATION-REVIEW.md`](docs/SEGMENTATION-REVIEW.md). Example: [`examples/segmentation-review/`](examples/segmentation-review/).
-
----
 
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
