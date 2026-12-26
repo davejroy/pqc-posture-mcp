@@ -44,6 +44,7 @@ MAX_TARGETS_SHOWN = 25
 DEFAULT_HORIZON_YEAR = 2035  # NIST IR 8547 disallows quantum-vulnerable public-key algorithms after 2035
 
 _ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:/-]{0,79}")
+_PORT = re.compile(r"[0-9]{1,5}")
 UNKNOWN = "unknown"
 
 TIERS = ("untrusted", "user", "workload", "sensitive", "control")
@@ -275,7 +276,10 @@ def load_design_file(path: str | Path, *, roots: list[Path] | None = None) -> di
         return raw
     if not isinstance(names, list) or len(names) > 50:
         raise DesignError("policy_files must be a list of up to 50 file names")
-    docs = list(raw.get("network_policies") or [])
+    inline = raw.get("network_policies")
+    if inline is not None and not isinstance(inline, list):
+        raise DesignError("network_policies must be a list")
+    docs = list(inline or [])
     for i, name in enumerate(names):
         try:
             child = (real.parent / str(name)).resolve(strict=True)
@@ -558,7 +562,7 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
             k = _keys(o["k8s"], f"{w}.k8s", {"namespace", "labels", "namespace_labels", "ports"})
             ns = str(k.get("namespace") or "default")
             ports = _str_map(k.get("ports"), f"{w}.k8s.ports")
-            if any(not v.isdigit() or not 0 < int(v) <= 65535 for v in ports.values()):
+            if any(not _PORT.fullmatch(v) or not 0 < int(v) <= 65535 for v in ports.values()):
                 _fail(f"{w}.k8s.ports", "must map names to port numbers")
             pod = netpol.Pod(ns, _str_map(k.get("labels"), f"{w}.k8s.labels"),
                              {**_str_map(k.get("namespace_labels"), f"{w}.k8s.namespace_labels"), netpol.NS_NAME_LABEL: ns},

@@ -476,3 +476,20 @@ def test_guide_lists_every_rule_and_source():
     for rule, spec in seg.RULES.items():
         row = next(line for line in text.splitlines() if line.startswith(f"| {rule} |"))
         assert spec[0] in row and all(f"`{fact}`" in row for fact in spec[3])
+
+
+@pytest.mark.parametrize("port", ["\u00b2", "\u0663", "9" * 5000, "0", "65536", "-1", "8.5"])
+def test_named_port_must_be_a_plain_number(port):
+    design = {"schema": seg.SCHEMA, "segments": [{"id": "a", "tier": "workload"}],
+              "workloads": [{"id": "w", "segment": "a", "k8s": {"namespace": "n", "ports": {"web": port}}}]}
+    with pytest.raises(seg.DesignError, match=r"ports"):
+        seg.review_design(design)
+
+
+@pytest.mark.parametrize("value", ["{kind: NetworkPolicy}", "text", "7"])
+def test_inline_policies_beside_policy_files_must_be_a_list(tmp_path, value):
+    (tmp_path / "p.yaml").write_text("kind: NetworkPolicy\n", encoding="utf-8")
+    f = tmp_path / "d.yaml"
+    f.write_text(f"schema: {seg.SCHEMA}\npolicy_files: [p.yaml]\nnetwork_policies: {value}\n", encoding="utf-8")
+    with pytest.raises(seg.DesignError, match="network_policies must be a list"):
+        seg.load_design_file(f)
