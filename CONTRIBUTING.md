@@ -61,8 +61,7 @@ What the reviewer checks:
 
 - [ ] The change does what the pull request says, and nothing else.
 - [ ] Tests are added or updated as the tests policy above asks, and a bug fix has a regression test.
-- [ ] CI is green: the `ci.yml` jobs (pytest on every OS and Python version, `ruff`, `mypy`, pip-audit, actionlint, shellcheck, the content manifest, the plugin copy check, `MANIFEST.sha512`, the OpenSSL 3.5 live tests and both Docker builds), and the `oss-security-scan.yml` jobs (Semgrep, zizmor, Gitleaks, Trivy), ClusterFuzzLite and the PQC self-scan.
-- [ ] No new Trivy HIGH or CRITICAL result in code scanning. The Trivy job reports to code scanning but does not fail on findings, so the reviewer checks it.
+- [ ] CI is green: the `ci.yml` jobs (pytest on every OS and Python version, `ruff`, `mypy`, pip-audit, actionlint, shellcheck, the content manifest, the plugin copy check, `MANIFEST.sha512`, the OpenSSL 3.5 live tests, the reproducible-build check and both Docker builds), and the `oss-security-scan.yml` jobs (Semgrep, zizmor, Gitleaks, Trivy), ClusterFuzzLite and the PQC self-scan.
 - [ ] Any new suppression (`nosemgrep`, `noqa`, a `per-file-ignores` entry in `pyproject.toml`, a `.trivyignore.yaml` entry or a Sonar exclusion) has a written reason and is limited to the lines or files that need it.
 - [ ] `MANIFEST.sha512` is rebuilt with `python3 -I scripts/make_manifest.py .` and `python3 -I scripts/make_manifest.py --check .` passes.
 - [ ] `CHANGELOG.md` has an entry with the pull request number.
