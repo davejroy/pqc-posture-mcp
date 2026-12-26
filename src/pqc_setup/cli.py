@@ -240,7 +240,8 @@ def _toml_str(s: str) -> str:
     return json.dumps(s)
 
 
-_TOML_HEADER_RE = re.compile(r"^\s*(\[\[?)\s*([^\[\]]+?)\s*(\]\]?)\s*(?:#.*)?$")
+# Group 2 keeps the padding around the name; callers strip it. That keeps matching linear.
+_TOML_HEADER_RE = re.compile(r"^\s*(\[\[?)([^\[\]]+)(\]\]?)\s*(?:#.*)?$")
 
 
 def _strip_codex_managed_sections(text: str) -> tuple[str, list[str]]:

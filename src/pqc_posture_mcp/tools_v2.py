@@ -430,9 +430,9 @@ def register(
 
     @mcp.tool(annotations={**WRITE_CBOM, "title": "Write CBOM inventory entries"}, tags={"cbom"}, auth=write_auth)
     async def pqc_write_cbom(
-        action: Annotated[Literal["add_asset", "record_probe", "remove_asset"], Field(description="Write action: add_asset (manual catalog entry), record_probe (live probe + persist verified grade), or remove_asset (unregister reversible local catalog entry by asset_id). Requires pqc:write scope on HTTP.")],
-        asset_id: Annotated[str | None, Field(description="For action='remove_asset': asset identifier to unregister from the local CBOM catalog.", max_length=120)] = None,
-        name: Annotated[str | None, Field(description="For action='add_asset' or 'record_probe': short asset name.", max_length=160)] = None,
+        action: Annotated[Literal["add_asset", "update_asset", "record_probe", "remove_asset"], Field(description="Write action: add_asset (manual catalog entry), update_asset (edit metadata of an existing entry in place by asset_id), record_probe (live probe + persist verified grade), or remove_asset (unregister reversible local catalog entry by asset_id). Requires pqc:write scope on HTTP.")],
+        asset_id: Annotated[str | None, Field(description="For action='update_asset' or 'remove_asset': asset identifier from pqc_read_cbom action='list'.", max_length=120)] = None,
+        name: Annotated[str | None, Field(description="For action='add_asset' or 'record_probe': short asset name. For action='update_asset': new name.", max_length=160)] = None,
         asset_type: Annotated[Literal["protocol", "algorithm", "certificate", "related-crypto-material", "key", "service"], Field(description="For action='add_asset': CycloneDX crypto asset type.")] = "protocol",
         location: Annotated[str | None, Field(description="For action='add_asset': host:port, URL, or file location.", max_length=253)] = None,
         address: Annotated[str | None, Field(description="For action='add_asset': optional canonical host:port address for backslide high-water matching.", max_length=255)] = None,
@@ -442,6 +442,7 @@ def register(
         authorized_to_scan: AUTHORIZED = False,
         sni: Annotated[str | None, Field(description="For action='record_probe': optional TLS SNI hostname.", max_length=253)] = None,
         algorithms: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset': algorithm names (max 30).", max_length=30)] = None,
+        cipher_suites: Annotated[list[Annotated[str, Field(max_length=80)]] | None, Field(description="For action='add_asset' or 'update_asset': cipher suite names, e.g. TLS_AES_256_GCM_SHA384 (max 30).", max_length=30)] = None,
         grade: Annotated[str | None, Field(description="For action='add_asset': posture grade (S, H1024, H768, HX, CPSK, C, FAIL, UNVERIFIED).", max_length=16)] = None,
         exception_id: Annotated[str | None, Field(description="Optional documented exception ID (e.g. E-04).", max_length=16)] = None,
         owner: Annotated[str | None, Field(description="Optional asset owner.", max_length=120)] = None,
@@ -453,12 +454,16 @@ def register(
         material_type: Annotated[str | None, Field(description="For related-crypto-material: key/PSK material type.", max_length=64)] = None,
         size_bits: Annotated[int | None, Field(ge=64, le=16384, description="For related-crypto-material: key size in bits.")] = None,
         storage: Annotated[str | None, Field(description="For related-crypto-material: storage location (e.g. HSM, secrets manager).", max_length=120)] = None,
+        clear: Annotated[list[Literal["owner", "notes", "exception_id", "algorithms", "cipher_suites", "subject", "issuer", "not_after", "sha512_fingerprint", "material_type", "size_bits", "storage"]] | None, Field(description="For action='update_asset': optional field names to remove from the asset.", max_length=12)] = None,
         timeout_s: TIMEOUT = 5.0,
     ) -> dict:
-        """Add, probe-and-record, or unregister entries in the local CycloneDX 1.6 CBOM catalog.
+        """Add, edit, probe-and-record, or unregister entries in the local CycloneDX 1.6 CBOM catalog.
 
         Actions: `action='add_asset'` stores a manual cryptographic asset (requires `name`, optional
-        `location`/`address`/`grade`/`algorithms`/certificate/key metadata); `action='record_probe'`
+        `location`/`address`/`grade`/`algorithms`/certificate/key metadata); `action='update_asset'`
+        edits metadata of one existing entry in place by `asset_id` (only the fields passed change,
+        `clear` removes fields; grade, location and protocol are never edited, and probe-sourced
+        entries accept only name/owner/notes/exception_id); `action='record_probe'`
         executes an allowlisted live TLS/SSH/Postgres handshake (requires `host` and
         `authorized_to_scan=True`, `openWorldHint=True`) and appends a timestamped observation
         (`idempotentHint=False`) with monotonic high-water backslide protection; `action='remove_asset'`
@@ -472,6 +477,27 @@ def register(
         Returns the updated asset record, grade, and backslide status; raises ToolError on missing
         required action fields, unauthorized targets, or invalid metadata. Requires `pqc:write` on HTTP.
         """
+        if action == "update_asset":
+            if not asset_id:
+                raise ToolError("asset_id is required when action='update_asset'")
+            return await _call(
+                handlers["pqc_cbom_update_asset"],
+                asset_id=asset_id,
+                name=name,
+                owner=owner,
+                notes=notes,
+                exception_id=exception_id,
+                algorithms=algorithms,
+                cipher_suites=cipher_suites,
+                subject=subject,
+                issuer=issuer,
+                not_after=not_after,
+                sha512_fingerprint=sha512_fingerprint,
+                material_type=material_type,
+                size_bits=size_bits,
+                storage=storage,
+                clear=clear,
+            )
         if action == "remove_asset":
             if not asset_id:
                 raise ToolError("asset_id is required when action='remove_asset'")
@@ -501,6 +527,7 @@ def register(
             address=address,
             host=host,
             algorithms=algorithms,
+            cipher_suites=cipher_suites,
             grade=grade,
             exception_id=exception_id,
             owner=owner,
