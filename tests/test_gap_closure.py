@@ -684,6 +684,8 @@ def test_tls_probe_auto_discovers_sni_and_completes_scan(test_cert, monkeypatch)
     ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     ctx.minimum_version = ssl.TLSVersion.TLSv1_3
     ctx.load_cert_chain(*test_cert)
+    # Some Python builds leave X25519 out of the server's default groups; the test asserts it.
+    ctx.set_ecdh_curve("X25519")
 
     def sni_cb(sock, server_name, context):
         if server_name != "app.example.test":
