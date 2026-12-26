@@ -493,7 +493,7 @@ def test_capability_checks_are_cached_and_deadline_bound(monkeypatch):
     tls_handshake.clear_capability_cache()
     calls.clear()
     tls_handshake._openssl35_python(Deadline.after(0.4))
-    assert all(t is not None and t <= 0.4 for _c, t in calls)
+    assert all(t is not None and t <= 0.4 for _c, t in calls), calls
 
 
 # --------------------------------------------------------------------------- 9/10. honest TLS grading
