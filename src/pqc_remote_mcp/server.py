@@ -52,6 +52,7 @@ from pqc_posture_mcp import (
     migration_planner,
     remediate,
     sbom_bridge,
+    segmentation,
     standards,
     zt_graph,
 )
@@ -976,21 +977,36 @@ def create_server(auth: AuthProvider | None = None, *, include_tool_surface: boo
             """
             return handlers["pqc_gap_report"](results=results, profile=profile, title=title)
 
-        @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, or firewall"}, tags={"zero-trust", "math"})
+        @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, firewall, or design"}, tags={"zero-trust", "math"})
         def pqc_verify_zero_trust(
-            mode: Annotated[Literal["topology", "segmentation", "firewall"], Field(description="Verification mode: topology (semiring), segmentation (Gomory-Hu min-cut), or firewall (exact 4D interval algebra).")],
+            mode: Annotated[Literal["topology", "segmentation", "firewall", "design"], Field(description="Verification mode: topology (semiring), segmentation (Gomory-Hu min-cut), firewall (exact 4D interval algebra), or design (rule-based review of a whole post-quantum micro-segmentation design).")],
             flows: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For mode='topology' or 'segmentation': flow/edge dicts (max 500).")] = None,
             nodes: Annotated[list[dict[str, Any]] | None, Field(max_length=200, description="Optional zone/node dicts (max 200).")] = None,
             untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=50, description="Untrusted source node IDs (max 50).")] = None,
             sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(max_length=50, description="Sensitive target node IDs (max 50).")] = None,
             rules: Annotated[list[dict[str, Any]] | None, Field(max_length=500, description="For mode='firewall': ordered firewall rules (max 500).")] = None,
             authorized_flows: Annotated[list[dict[str, Any]] | None, Field(max_length=200, description="For mode='firewall': optional Flow Register authorized flows (max 200).")] = None,
+            design: Annotated[dict[str, Any] | None, Field(description="For mode='design': inline design mapping, schema pqc-segmentation-design/1. Use placeholder ids; a hosted server sees what you send.")] = None,
+            profile: Annotated[Literal["S", "T"] | None, Field(description="For mode='design': S (strict CNSA 2.0) or T (transition); omit to use the design's own profile.")] = None,
+            horizon_year: Annotated[int, Field(ge=2026, le=2060, description="For mode='design': assumed year recorded classical traffic becomes readable (default 2035).")] = 2035,
+            output: Annotated[Literal["json", "markdown"], Field(description="For mode='design': json (structured) or markdown (report text).")] = "json",
         ) -> dict[str, Any]:
-            """Run deterministic Zero-Trust mathematical verifiers (semiring routing, Gomory-Hu min-cut, 4D firewall).
+            """Run deterministic Zero-Trust verifiers (semiring routing, min-cut, 4D firewall) or review a segmentation design.
 
-            When to use vs. sibling tools: Use this for formal architecture and firewall policy
-            verification; use `pqc_analyze_posture` for migration scheduling, drift detection, or CBOM diversity.
+            When to use vs. sibling tools: Use `mode='design'` to judge a whole post-quantum
+            micro-segmentation design, and the other modes for one formal calculation on raw flows or
+            firewall rules; use `pqc_analyze_posture` for migration scheduling, drift detection, or CBOM diversity.
             """
+            if mode == "design":
+                if design is None:
+                    raise ToolError("design is required when mode='design'")
+                try:
+                    res = segmentation.review_design(design, profile=profile, horizon_year=horizon_year)
+                except segmentation.DesignError as exc:
+                    raise ToolError(str(exc)) from exc
+                if output == "markdown":
+                    return {"verdict": res["verdict"], "markdown": segmentation.to_markdown(res)}
+                return res
             if mode == "firewall":
                 if not rules:
                     raise ToolError("rules list is required when mode='firewall'")

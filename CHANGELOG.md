@@ -2,6 +2,16 @@
 
 All notable changes to `pqc-posture-mcp` are documented here, including pull-request and release provenance.
 
+## Unreleased
+
+- **Segmentation design review:** `pqc_verify_zero_trust` gains `mode='design'`, which reviews a whole post-quantum zero trust micro-segmentation design against 35 fixed rules and returns a verdict, findings, open questions, reach per workload and an order of work. It can compare the design with Kubernetes NetworkPolicy objects or ordered firewall rules. The tool count does not change.
+  - New offline command `pqc-review-segmentation` (no model, no network) with a `--fail-on` gate.
+  - `design_path` keeps the file out of the chat and `alias_ids` replaces names with position labels.
+  - Five new facts: NIST SP 800-207, SP 800-207A, CISA microsegmentation guidance, NSA zero trust network guidance and Kubernetes NetworkPolicy semantics.
+  - Guide, rules and limits: [`docs/SEGMENTATION-REVIEW.md`](docs/SEGMENTATION-REVIEW.md). Example: [`examples/segmentation-review/`](examples/segmentation-review/).
+
+---
+
 ## 2.1.0 (2026-12-22): Security Review Fixes, Signed Draft Releases, Stricter Defaults ([#21](https://github.com/davejroy/pqc-posture-mcp/pull/21), [#40](https://github.com/davejroy/pqc-posture-mcp/pull/40), [#41](https://github.com/davejroy/pqc-posture-mcp/pull/41), [#42](https://github.com/davejroy/pqc-posture-mcp/pull/42), [#43](https://github.com/davejroy/pqc-posture-mcp/pull/43), [#44](https://github.com/davejroy/pqc-posture-mcp/pull/44), [#45](https://github.com/davejroy/pqc-posture-mcp/pull/45), [#50](https://github.com/davejroy/pqc-posture-mcp/pull/50), [#58](https://github.com/davejroy/pqc-posture-mcp/pull/58), [#71](https://github.com/davejroy/pqc-posture-mcp/pull/71))
 
 2.0.2 was never published. Its changes, listed in the next section, ship in 2.1.0.

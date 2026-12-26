@@ -608,24 +608,36 @@ def register(
             title=system_name,
         )
 
-    @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, or firewall"}, tags={"zero-trust", "math"})
+    @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, firewall, or design"}, tags={"zero-trust", "math"})
     async def pqc_verify_zero_trust(
-        mode: Annotated[Literal["topology", "segmentation", "firewall"], Field(description="Verification mode: topology (semiring weakest-link PQC/AAL & lateral paths), segmentation (Gusfield/Gomory-Hu all-pairs min-cut & PEP placement), or firewall (exact 4D packet-header hyper-rectangle shadowing/leak proof).")],
+        mode: Annotated[Literal["topology", "segmentation", "firewall", "design"], Field(description="Verification mode: topology (semiring weakest-link PQC/AAL & lateral paths), segmentation (Gusfield/Gomory-Hu all-pairs min-cut & PEP placement), firewall (exact 4D packet-header hyper-rectangle shadowing/leak proof), or design (rule-based review of a whole post-quantum micro-segmentation design).")],
         flows: Annotated[list[dict[str, Any]] | None, Field(description="For mode='topology' or 'segmentation': list of flow/edge dicts (max 500).", max_length=500)] = None,
         nodes: Annotated[list[dict[str, Any]] | None, Field(description="For mode='topology' or 'segmentation': optional list of zone/node dicts (max 200).", max_length=200)] = None,
         untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(description="For mode='topology' or 'segmentation': untrusted source node IDs (max 50).", max_length=50)] = None,
         sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(description="For mode='topology' or 'segmentation': sensitive crown-jewel node IDs (max 50).", max_length=50)] = None,
         rules: Annotated[list[dict[str, Any]] | None, Field(description="For mode='firewall': ordered firewall rule list {id, action, src, dst, proto, port} (max 500).", max_length=500)] = None,
         authorized_flows: Annotated[list[dict[str, Any]] | None, Field(description="For mode='firewall': optional Flow Register authorized flows to verify (max 200).", max_length=200)] = None,
+        design: Annotated[dict[str, Any] | None, Field(description="For mode='design': design mapping, schema pqc-segmentation-design/1 (see docs/SEGMENTATION-REVIEW.md). Give design or design_path, not both.")] = None,
+        design_path: Annotated[str | None, Field(description="For mode='design': local design file under operator-allowlisted PQC_CODE_SCAN_ROOTS, so its contents are not pasted into the chat.", max_length=400)] = None,
+        profile: Annotated[Literal["S", "T"] | None, Field(description="For mode='design': S (strict CNSA 2.0) or T (transition); omit to use the design's own profile.")] = None,
+        horizon_year: Annotated[int, Field(description="For mode='design': assumed year recorded classical traffic becomes readable (2026 to 2060, default 2035).", ge=2026, le=2060)] = 2035,
+        alias_ids: Annotated[bool, Field(description="For mode='design': replace every id with a position label (S1, W3, F2) so real names stay out of the answer.")] = False,
+        output: Annotated[Literal["json", "markdown"], Field(description="For mode='design': json (structured) or markdown (report text).")] = "json",
     ) -> dict:
-        """Run deterministic Zero-Trust mathematical verifiers (semiring routing, Gomory-Hu min-cut, 4D firewall).
+        """Run deterministic Zero-Trust verifiers (semiring routing, min-cut, 4D firewall) or review a segmentation design.
 
-        When to use vs. sibling tools: Use this for formal architecture and firewall policy
-        verification; use `pqc_plan_migration` for budgeted rollout scheduling or `pqc_watch_drift`
-        for continuous probe-stream monitoring.
+        When to use vs. sibling tools: Use `mode='design'` to judge a whole post-quantum
+        micro-segmentation design against cited rules, and the other modes for one formal
+        calculation on raw flows or firewall rules; use `pqc_plan_migration` for budgeted rollout
+        scheduling or `pqc_watch_drift` for continuous probe-stream monitoring.
 
-        Returns exact weakest-link paths, min-cut PEP edges, or exact 4D shadowed/leaked rule proofs.
+        Returns exact weakest-link paths, min-cut PEP edges, exact 4D shadowed/leaked rule proofs, or
+        (design) a verdict with findings, open questions and an order of work. Design mode reads the
+        design only: it never scans a network or a cluster, and its result is not a certification.
         """
+        if mode == "design":
+            return await _call(handlers["zt_review_design"], design=design, design_path=design_path, profile=profile,
+                               horizon_year=horizon_year, alias_ids=alias_ids, output=output)
         if mode == "firewall":
             if not rules:
                 raise ToolError("rules list is required when mode='firewall'")

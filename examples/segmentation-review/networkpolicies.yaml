@@ -1,0 +1,71 @@
+# Synthetic NetworkPolicy set for after.yaml: default deny in each namespace, then one allow per flow and side.
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: web}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: orders}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: ledger}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: default-deny, namespace: trust}
+spec: {podSelector: {}, policyTypes: [Ingress, Egress]}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: storefront-out, namespace: web}
+spec:
+  podSelector: {matchLabels: {app: storefront}}
+  policyTypes: [Egress]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: orders}}, podSelector: {matchLabels: {app: orders}}}]
+      ports: [{protocol: TCP, port: 8443}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: trust}}, podSelector: {matchLabels: {app: issuing-ca}}}]
+      ports: [{protocol: TCP, port: 9443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: orders, namespace: orders}
+spec:
+  podSelector: {matchLabels: {app: orders}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: web}}, podSelector: {matchLabels: {app: storefront}}}]
+      ports: [{protocol: TCP, port: 8443}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: ledger}}, podSelector: {matchLabels: {app: ledger-db}}}]
+      ports: [{protocol: TCP, port: pg}]
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: trust}}, podSelector: {matchLabels: {app: issuing-ca}}}]
+      ports: [{protocol: TCP, port: 9443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: ledger-db, namespace: ledger}
+spec:
+  podSelector: {matchLabels: {app: ledger-db}}
+  policyTypes: [Ingress, Egress]
+  ingress:
+    - from: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: orders}}, podSelector: {matchLabels: {app: orders}}}]
+      ports: [{protocol: TCP, port: 5432}]
+  egress:
+    - to: [{namespaceSelector: {matchLabels: {kubernetes.io/metadata.name: trust}}, podSelector: {matchLabels: {app: issuing-ca}}}]
+      ports: [{protocol: TCP, port: 9443}]
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata: {name: issuing-ca, namespace: trust}
+spec:
+  podSelector: {matchLabels: {app: issuing-ca}}
+  policyTypes: [Ingress]
+  ingress:
+    - from:
+        - {namespaceSelector: {matchExpressions: [{key: kubernetes.io/metadata.name, operator: In, values: [web, orders, ledger]}]}}
+      ports: [{protocol: TCP, port: 9443}]
