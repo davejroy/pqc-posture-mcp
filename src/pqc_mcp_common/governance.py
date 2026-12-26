@@ -104,7 +104,9 @@ def clean_text(s: str, max_len: int, counts: dict[str, int]) -> str:
 
 def clean_value(v: Any, max_len: int, counts: dict[str, int], depth: int = 0) -> Any:
     if depth > 40:
-        return v
+        # Fail closed: a value this deep is not scanned, so it is not passed on either.
+        counts["removed_too_deep"] = counts.get("removed_too_deep", 0) + 1
+        return "[removed: nested more than 40 levels deep]"
     if isinstance(v, str):
         return clean_text(v, max_len, counts)
     if isinstance(v, dict):
