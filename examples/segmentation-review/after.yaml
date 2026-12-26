@@ -1,0 +1,51 @@
+# The same synthetic bookshop, redesigned. One workload group per segment, enforcement on the node,
+# identity-based access, hybrid ML-KEM on every internal flow, and one dated exception.
+schema: pqc-segmentation-design/1
+system: example-bookshop
+profile: T
+
+segments:
+  - {id: internet, tier: untrusted}
+  - {id: staff, tier: user, ingress_default: deny, egress_default: deny}
+  - {id: web, tier: workload, ingress_default: deny, egress_default: deny, intra_segment: deny}
+  - {id: orders-zone, tier: workload, ingress_default: deny, egress_default: deny, intra_segment: deny}
+  - {id: ledger, tier: sensitive, ingress_default: deny, egress_default: deny, intra_segment: deny}
+  - {id: trust, tier: control, ingress_default: deny, egress_default: deny, intra_segment: deny}
+
+workloads:
+  - {id: laptop, segment: staff}
+  - {id: storefront, segment: web, credential_ttl_hours: 24, k8s: {namespace: web, labels: {app: storefront}}}
+  - {id: orders, segment: orders-zone, credential_ttl_hours: 24, k8s: {namespace: orders, labels: {app: orders}}}
+  - {id: ledger-db, segment: ledger, credential_ttl_hours: 24, k8s: {namespace: ledger, labels: {app: ledger-db}, ports: {pg: 5432}}}
+  - {id: issuing-ca, segment: trust, role: ca, credential_ttl_hours: 24, k8s: {namespace: trust, labels: {app: issuing-ca}}}
+  - {id: policy-a, segment: trust, role: pdp, credential_ttl_hours: 24, k8s: {namespace: trust, labels: {app: policy, copy: a}}}
+  - {id: policy-b, segment: trust, role: pdp, credential_ttl_hours: 24, k8s: {namespace: trust, labels: {app: policy, copy: b}}}
+
+enforcement:
+  - {id: node-policy, kind: node, segments: [web, orders-zone, ledger, trust], mode: enforce, on_failure: closed, logs: yes}
+  - {id: staff-agent, kind: host, segments: [staff], mode: enforce, on_failure: closed, logs: yes}
+
+flows:
+  - {id: shop-in, src: internet, dst: storefront, port: 443, transport: tls, kex: X25519MLKEM768, kex_evidence: probed,
+     decrypted_on_path: no, fallback: classical, auth: server, auth_sig: ecdsa-p256, owner: web, purpose: customers browse and buy}
+  - {id: shop-orders, src: storefront, dst: orders, port: 8443, transport: tls, kex: X25519MLKEM768, kex_evidence: probed,
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: web, purpose: place orders}
+  - {id: orders-ledger, src: orders, dst: ledger-db, port: 5432, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, shelf_life_years: 10, owner: orders, purpose: post entries}
+  - {id: cert-storefront, src: storefront, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+  - {id: cert-orders, src: orders, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+  - {id: cert-ledger, src: ledger-db, dst: issuing-ca, port: 9443, transport: tls, kex: SecP384r1MLKEM1024, kex_evidence: probed,
+     decrypted_on_path: no, fallback: none, auth: mutual, auth_sig: ml-dsa-65, authorize_on: identity, owner: platform, purpose: renew identity}
+
+trust_anchors:
+  - {id: company-root, alg: ml-dsa-87, expires: 2041-01-01}
+
+operations: {break_glass_tested: yes, rollback_plan: yes, monitor_first: yes}
+
+exceptions:
+  - {id: old-browsers, rule: PQC-02, targets: [shop-in], owner: web, expires: 2027-12-31,
+     control: checkout pages carry nothing that stays secret for years, reason: some customers use old browsers}
+
+policy_files: [networkpolicies.yaml]

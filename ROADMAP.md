@@ -20,6 +20,12 @@ This roadmap outlines intended work and explicit non-goals for **`pqc-posture-mc
   - NIST FIPS 206 (FN-DSA) and HQC backup KEM OID/wire-probe support once finalized by NIST.
   - Expanded IETF CNSA 2.0 TLS/SSH/IPsec final RFC profile checks and automated `pqc-scan` SARIF-to-OSCAL federation.
 
+- **Segmentation design review (follow-ups to the first version):**
+  - Fill `kex_evidence` from stored probe results, so "probed" is checked and not only declared.
+  - Read Cilium, Calico and Istio policy, AdminNetworkPolicy and cloud security-group exports.
+  - Compare a design with exported flow logs, offline.
+  - SARIF and OSCAL output for design findings.
+
 ## Explicit Non-Goals
 - **No offensive exploitation or unauthorized scanning:** `pqc-posture-mcp` is strictly a defensive assessment, inventory, and compliance tool.
 - **No telemetry or phone-home behavior:** Local CLI and MCP servers will always remain 100% offline-capable and zero-telemetry.

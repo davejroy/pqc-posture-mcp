@@ -1,0 +1,39 @@
+# Synthetic example: an online bookshop with one flat server segment.
+# Every name here is invented. Addresses use the RFC 5737 documentation ranges.
+schema: pqc-segmentation-design/1
+system: example-bookshop
+profile: T
+
+segments:
+  - {id: internet, tier: untrusted}
+  - {id: staff, tier: user, ingress_default: deny, egress_default: allow, cidrs: [198.51.100.0/24]}
+  - {id: servers, tier: workload, ingress_default: allow, egress_default: allow, intra_segment: allow, cidrs: [192.0.2.0/24]}
+
+workloads:
+  - {id: laptop, segment: staff, address: 198.51.100.10}
+  - {id: storefront, segment: servers, credential_ttl_hours: 8760, address: 192.0.2.10}
+  - {id: orders, segment: servers, credential_ttl_hours: 8760, address: 192.0.2.20}
+  - {id: ledger-db, segment: servers, address: 192.0.2.30}
+  - {id: issuing-ca, segment: servers, role: ca, credential_ttl_hours: 43800, address: 192.0.2.40}
+
+enforcement:
+  - {id: edge-firewall, kind: network, segments: [servers], mode: enforce, on_failure: open, logs: no}
+
+flows:
+  - {id: shop-in, src: internet, dst: storefront, port: 443, transport: tls, kex: X25519MLKEM768, fallback: classical,
+     auth: server, auth_sig: ecdsa-p256, owner: web, purpose: customers browse and buy}
+  - {id: shop-orders, src: storefront, dst: orders, port: 8443, transport: tls, kex: X25519, auth: server,
+     auth_sig: rsa-2048, authorize_on: network, shelf_life_years: 10}
+  - {id: orders-ledger, src: orders, dst: ledger-db, port: 5432, transport: none, auth: none, authorize_on: network,
+     shelf_life_years: 10}
+  - {id: staff-anything, src: staff, dst: servers, port: any, transport: ssh, kex: curve25519-sha256, auth: mutual,
+     auth_sig: ed25519, authorize_on: network}
+  - {id: cert-issue, src: issuing-ca, dst: orders, port: 9443, transport: tls, kex: X25519, auth: server,
+     auth_sig: rsa-2048, authorize_on: network}
+
+trust_anchors:
+  - {id: company-root, alg: rsa-4096, expires: 2041-01-01}
+
+firewall_rules:
+  - {action: allow, src: any, dst: 192.0.2.10/32, proto: tcp, port: 443}
+  - {action: allow, src: 198.51.100.0/24, dst: 192.0.2.0/24, proto: any, port: any}

@@ -747,44 +747,58 @@ def register(
             title=system_name,
         )
 
-    @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, or firewall"}, tags={"zero-trust", "math"})
+    @mcp.tool(annotations={**RO, "title": "Verify Zero-Trust topology, segmentation, firewall, or design"}, tags={"zero-trust", "math"})
     async def pqc_verify_zero_trust(
-        mode: Annotated[Literal["topology", "segmentation", "firewall"], Field(description="Verification mode: topology (semiring weakest-link PQC/AAL & lateral paths), segmentation (Gusfield/Gomory-Hu all-pairs min-cut & PEP placement), or firewall (exact 4D packet-header hyper-rectangle shadowing/leak proof).")],
+        mode: Annotated[Literal["topology", "segmentation", "firewall", "design"], Field(description="Verification mode: topology (semiring weakest-link PQC/AAL & lateral paths), segmentation (Gusfield/Gomory-Hu all-pairs min-cut & PEP placement), firewall (exact 4D packet-header hyper-rectangle shadowing/leak proof), or design (rule-based review of a whole post-quantum micro-segmentation design).")],
         flows: Annotated[list[dict[str, Any]] | None, Field(description="For mode='topology' or 'segmentation': list of flow/edge dicts (max 500).", max_length=500)] = None,
         nodes: Annotated[list[dict[str, Any]] | None, Field(description="For mode='topology' or 'segmentation': optional list of zone/node dicts (max 200).", max_length=200)] = None,
         untrusted_sources: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(description="For mode='topology' or 'segmentation': untrusted source node IDs (max 50).", max_length=50)] = None,
         sensitive_targets: Annotated[list[Annotated[str, Field(max_length=120)]] | None, Field(description="For mode='topology' or 'segmentation': sensitive crown-jewel node IDs (max 50).", max_length=50)] = None,
         rules: Annotated[list[dict[str, Any]] | None, Field(description="For mode='firewall': ordered firewall rule list {id, action, src, dst, proto, port} (max 500).", max_length=500)] = None,
         authorized_flows: Annotated[list[dict[str, Any]] | None, Field(description="For mode='firewall': optional Flow Register authorized flows to verify (max 200).", max_length=200)] = None,
+        design: Annotated[dict[str, Any] | None, Field(description="For mode='design': design mapping, schema pqc-segmentation-design/1 (see docs/SEGMENTATION-REVIEW.md). Give design or design_path, not both.")] = None,
+        design_path: Annotated[str | None, Field(description="For mode='design': local design file under operator-allowlisted PQC_CODE_SCAN_ROOTS, so its contents are not pasted into the chat.", max_length=400)] = None,
+        profile: Annotated[Literal["S", "T"] | None, Field(description="For mode='design': S (strict CNSA 2.0) or T (transition); omit to use the design's own profile.")] = None,
+        horizon_year: Annotated[int, Field(description="For mode='design': assumed year recorded classical traffic becomes readable (2026 to 2060, default 2035).", ge=2026, le=2060)] = 2035,
+        alias_ids: Annotated[bool, Field(description="For mode='design': replace every id with a position label (S1, W3, F2) so real names stay out of the answer.")] = False,
+        output: Annotated[Literal["json", "markdown"], Field(description="For mode='design': json (structured) or markdown (report text).")] = "json",
     ) -> dict:
-        """Run deterministic Zero-Trust verifiers (semiring routing, Gomory-Hu min-cut, 4D firewall).
+        """Run deterministic Zero-Trust verifiers (semiring routing, min-cut, 4D firewall) or review a segmentation design.
 
-        When to use vs. sibling tools: Use this for formal architecture and firewall policy checks; use
-        `pqc_plan_migration` to schedule upgrades or `pqc_watch_drift` to monitor probe streams.
+        When to use vs. sibling tools: Use `mode='design'` to judge a whole post-quantum
+        micro-segmentation design, and the other modes for one formal calculation on raw flows or
+        firewall rules; use `pqc_plan_migration` to schedule upgrades or `pqc_watch_drift` to monitor
+        probe streams.
 
         Inputs by `mode`: `topology` and `segmentation` need `flows` (directed `{src, dst}` edges with
         optional `pqc_grade`, `aal`, `sensitivity` as a number or low/medium/high/critical, `protocol`,
         `port`, `compromise_prob`) and accept `nodes` (`{id, zone, role}`), `untrusted_sources` and
         `sensitive_targets`. `firewall` needs `rules` in first-match order (`{id, action: allow|deny,
         src, dst, proto, port}`; `any` covers IPv4 and IPv6, ports take 443, '80,443' or '1000-2000')
-        and optional `authorized_flows` (`{src, dst, proto, port}`, proto defaulting to tcp). Fields of
-        the other modes are ignored.
+        and optional `authorized_flows` (`{src, dst, proto, port}`, proto defaulting to tcp). `design`
+        needs exactly one of `design` or `design_path`, and accepts `profile`, `horizon_year`,
+        `alias_ids` and `output`. Fields of the other modes are ignored.
 
         Omitted sources or targets are picked by zone or role (for example internet, iot or guest as
         sources; management, database or kms as targets), falling back to the first flow's source and
         the last flow's destination; `endpoint_selection` says which. An explicit empty list or an
         unknown, case-sensitive ID raises ToolError instead.
 
-        Behavior: pure computation; no network or storage. Raises ToolError on a missing `flows` or
-        `rules` list, malformed graphs or non-finite numbers, invalid CIDRs, ports or protocols, or
-        duplicate rule IDs. Firewall analysis stops at 3,000,000 box operations and then sets
-        `proof_exact` false.
+        Behavior: pure computation; no network or storage. Design mode reads the design only: it never
+        scans a network or a cluster, and its result is not a certification. Raises ToolError on a
+        missing `flows` or `rules` list, malformed graphs or non-finite numbers, invalid CIDRs, ports or
+        protocols, duplicate rule IDs, or an unreadable design. Firewall analysis stops at 3,000,000 box
+        operations and then sets `proof_exact` false.
 
         Returns for topology weakest-link PQC and AAL, control-plane violations and the most likely
         lateral attack paths; for segmentation the Gomory-Hu tree, the minimum PEP cut set and
         `isolated`; for firewall shadowed and redundant rule IDs, exposures, the default-deny verdict,
-        Flow Register checks and `proof_exact`.
+        Flow Register checks and `proof_exact`; for design a verdict, findings, open questions, reach
+        per workload and an order of work.
         """
+        if mode == "design":
+            return await _call(handlers["zt_review_design"], design=design, design_path=design_path, profile=profile,
+                               horizon_year=horizon_year, alias_ids=alias_ids, output=output)
         if mode == "firewall":
             if not rules:
                 raise ToolError("rules list is required when mode='firewall'")
