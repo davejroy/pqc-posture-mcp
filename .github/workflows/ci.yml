@@ -144,7 +144,7 @@ jobs:
           for n in 1 2; do
             mkdir -p "$RUNNER_TEMP/build$n/src"
             git archive HEAD | tar -x -C "$RUNNER_TEMP/build$n/src"
-            (cd "$RUNNER_TEMP/build$n/src" && uv build --out-dir "$RUNNER_TEMP/build$n/dist")
+            (cd "$RUNNER_TEMP/build$n/src" && uv build --build-constraints requirements/build-backend.txt --out-dir "$RUNNER_TEMP/build$n/dist")
             # Exactly one wheel and one sdist, or the comparison below proves nothing.
             wheels=("$RUNNER_TEMP/build$n/dist"/*.whl)
             sdists=("$RUNNER_TEMP/build$n/dist"/*.tar.gz)
