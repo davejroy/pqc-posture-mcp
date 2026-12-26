@@ -98,17 +98,52 @@ def _fix_openssl(text: str, profile: str) -> FixResult:
 
 def _nginx_set(out: str, name_re: str, replacement: str, anchor_hazards: list[str]) -> tuple[str, bool]:
     """Replace a directive (even mid-line after `;`/`{`); return (text, found)."""
-    pat = r"(?im)(^|[;{])([ \t]*)" + name_re + r"[ \t]+[^;\n]+;"
-    if re.search(pat, out):
-        return re.sub(pat, lambda m: f"{m.group(1)}{m.group(2)}{replacement}", out), True
-    return out, False
+    pat = re.compile(r"(?i)(^|[;{])([ \t]*)" + name_re + r"[ \t][^;\n]+;")
+    found = False
+    lines = out.split("\n")
+    for i, line in enumerate(lines):
+        # A directive ends at `;`, so text after the last one cannot match; leaving it out keeps this linear.
+        stop = line.rfind(";") + 1
+        head, count = pat.subn(lambda m: f"{m.group(1)}{m.group(2)}{replacement}", line[:stop])
+        if count:
+            lines[i] = head + line[stop:]
+            found = True
+    return "\n".join(lines), found
+
+
+_LISTEN_LINE_RE = re.compile(r"(?i)[ \t]*listen[ \t]")
+_LISTEN_INLINE_RE = re.compile(r"(?i)[;{][ \t]*listen[ \t]")
+_TLS_PARAM_RE = re.compile(r"(?i)\b(?:ssl|quic)\b")
+
+
+def _tls_listen(line: str) -> int | None:
+    """End offset of the first TLS ``listen ...;`` statement in one line; one after `;` or `{` beats one that starts the line.
+
+    Walks the line one `;`-terminated statement at a time, so the cost stays linear in its length.
+    """
+    at_line_start = None
+    start = 0
+    while (end := line.find(";", start)) != -1:
+        m = _LISTEN_INLINE_RE.search(line, max(start - 1, 0), end)
+        if m and _TLS_PARAM_RE.search(line, m.end(), end):
+            return end + 1
+        if start == 0:
+            m = _LISTEN_LINE_RE.match(line, 0, end)
+            if m and _TLS_PARAM_RE.search(line, m.end(), end):
+                at_line_start = end + 1
+        start = end + 1
+    return at_line_start
 
 
 def _nginx_insert(out: str, directive: str, hazards: list[str]) -> str:
     """Insert a directive inside the first TLS `server` block (after its `listen ... ssl;` statement), else `http {`."""
-    m = re.search(r"(?im)^([ \t]*)(?:[^\n]*?[;{][ \t]*)?listen[ \t]+[^;\n]*\b(?:ssl|quic)\b[^;\n]*;", out)
-    if m:
-        return out[: m.end()] + f"\n{m.group(1)}{directive}" + out[m.end():]
+    offset = 0
+    for line in out.split("\n"):
+        end = _tls_listen(line)
+        if end is not None:
+            indent = line[: len(line) - len(line.lstrip(" \t"))]
+            return out[: offset + end] + f"\n{indent}{directive}" + out[offset + end:]
+        offset += len(line) + 1
     m = re.search(r"(?im)^([ \t]*)http[ \t]*\{[^\n]*$", out)
     if m:
         return out[: m.end()] + f"\n{m.group(1)}    {directive}" + out[m.end():]
@@ -309,13 +344,34 @@ def _fix_swanctl(text: str, profile: str) -> FixResult:
     return out, changes, "swanctl --load-all --noprompt && pqc_probe_network(target='<host>', protocol='ike', authorized_to_scan=True)", hazards
 
 
-_FROM_RE = re.compile(r"(?im)^(?P<indent>[ \t]*)FROM(?P<flags>(?:[ \t]+--\S+)*)[ \t]+(?P<image>\S+)(?P<rest>[^\n]*)$")
+_FROM_RE = re.compile(r"(?im)^(?P<indent>[ \t]*)FROM(?P<flags>(?:[ \t]+--\S+)*)[ \t]+(?P<image>\S+)(?P<rest>[^\n]*)")
 _IMAGE_UPGRADES: tuple[tuple[re.Pattern[str], str, str], ...] = (
     (re.compile(r"(?i)^(?P<reg>(?:docker\.io/)?(?:library/)?)ubuntu:(?:20\.04|22\.04|24\.04|focal|jammy|noble)\S*$"),
      "ubuntu:26.04", "Ubuntu 26.04 (OpenSSL 3.5+)"),
     (re.compile(r"(?i)^(?P<reg>(?:docker\.io/)?(?:library/)?)debian:(?:11|12|bullseye|bookworm)\S*$"),
      "debian:13-slim", "Debian 13 (Trixie, OpenSSL 3.5+)"),
 )
+
+
+_CURL_TOKEN_RE = re.compile(r"\bcurl\b|(?<=[ \t])(?:-k|--insecure)\b")
+
+
+def _curl_verify_tls(text: str) -> str:
+    """Replace the first -k/--insecure after each `curl` on a line with --tlsv1.3."""
+    lines = text.split("\n")
+    for i, line in enumerate(lines):
+        parts: list[str] = []
+        pos = 0
+        after_curl = False
+        for m in _CURL_TOKEN_RE.finditer(line):
+            if m.group() == "curl":
+                after_curl = True
+            elif after_curl:
+                parts += [line[pos:m.start()].rstrip(" \t"), " --tlsv1.3"]
+                pos = m.end()
+                after_curl = False
+        lines[i] = "".join(parts) + line[pos:]
+    return "\n".join(lines)
 
 
 def _fix_dockerfile(text: str, profile: str) -> FixResult:
@@ -349,12 +405,12 @@ def _fix_dockerfile(text: str, profile: str) -> FixResult:
         out = env_pat.sub("", out)
         changes.append("Remove insecure ENV NODE_TLS_REJECT_UNAUTHORIZED=0")
         hazards.append("TLS verification is re-enabled for Node: services using private CAs need NODE_EXTRA_CA_CERTS.")
-    if re.search(r"(?i)NODE_TLS_REJECT_UNAUTHORIZED\s*=?\s*['\"]?0", out):
+    if re.search(r"(?i)NODE_TLS_REJECT_UNAUTHORIZED\s*(?:=\s*)?['\"]?0", out):
         hazards.append("NODE_TLS_REJECT_UNAUTHORIZED=0 also appears inside a multi-variable ENV or RUN line; remove it manually.")
 
-    curl_pat = re.compile(r"(\bcurl\b[^\n]*?)(?:[ \t]+-k\b|[ \t]+--insecure\b)")  # NOSONAR - bounded single-line curl arg
-    if curl_pat.search(out):
-        out = curl_pat.sub(r"\1 --tlsv1.3", out)
+    curl_fixed = _curl_verify_tls(out)
+    if curl_fixed != out:
+        out = curl_fixed
         changes.append("Replace curl -k/--insecure with --tlsv1.3")
         hazards.append("curl now verifies certificates: downloads from hosts with private or broken certificates fail until the CA is trusted.")
     return out, changes, "docker build . && docker run --rm <image> openssl version", hazards
