@@ -140,7 +140,9 @@ def _parse_part(part: str) -> int | None:
     if _OCT_BYTE.match(part):
         return int(part, 8)
     if part.isascii() and part.isdigit():
-        return int(part, 10)
+        # No IPv4 part exceeds 4294967295 (10 digits). Longer runs are not an address, and int() of a
+        # run past Python's 4300-digit limit would raise ValueError instead of returning None.
+        return int(part, 10) if len(part) <= 10 else None
     return None
 
 

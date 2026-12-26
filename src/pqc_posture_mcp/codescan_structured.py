@@ -82,6 +82,29 @@ _ALG_KEYS = {
     "algorithm", "alg", "algorithms", "jwt_alg", "jwt_algorithm", "signing_algorithm",
     "key_spec", "customer_master_key_spec", "keyspec", "hash_algorithm", "digest",
 }
+# Keys where the value "none" means unsigned JWTs: an algorithm key (alg, algorithm, algorithms,
+# or a name ending in one of them, such as JWT_ALG, TOKEN_ALGORITHM or jwtAlgorithm). A word below
+# in the key, or in the section it sits under, marks a cipher, hash, compression, encryption or
+# other non-JWT algorithm; there "none" is not a JWT setting, so it stays a placeholder.
+_JWT_ALG_SUFFIXES = ("alg", "algorithm", "algorithms")
+_NON_JWT_ALG_WORDS = (
+    "cipher", "hash", "digest", "checksum", "compress", "encrypt", "sse", "kms", "ssl", "tls",
+    "kex", "exchange", "kdf", "password", "passwd", "balanc", "sort",
+)
+
+
+def _name_words(text: str) -> list[str]:
+    """Words of a key or section path: split on case changes and anything not a letter or digit."""
+    return re.findall(r"[a-z0-9]+", re.sub(r"([a-z0-9])([A-Z])", r"\1_\2", text).lower())
+
+
+def _is_jwt_alg_key(key: str, section: str = "") -> bool:
+    if not key.lower().endswith(_JWT_ALG_SUFFIXES):
+        return False
+    words = _name_words(section) + _name_words(key)
+    return not any(w.startswith(_NON_JWT_ALG_WORDS) for w in words)
+
+
 _SECRET_KEYS = {
     "private_key", "privatekey", "jwt_secret", "signing_key", "encryption_key",
     "aes_key", "hmac_secret", "presharedkey", "preshared_key", "client_secret",
@@ -343,7 +366,10 @@ def _audit_kv_tree(
 
     def _check_alg_value(key: str, sub_path: str, val: Any) -> None:
         s = _flatten_str(val)
-        if not s or is_placeholder_value(s):
+        # "none" is a real JWT algorithm value (unsigned tokens), not a placeholder, but only for a
+        # JWT algorithm key.
+        jwt_none = s.strip().lower() == "none" and _is_jwt_alg_key(key, sub_path)
+        if not s or (is_placeholder_value(s) and not jwt_none):
             return
         ln = _find_line(lines, key)
         sl = s.lower().strip()
@@ -788,7 +814,9 @@ def scan_env(
         k, v = [p.strip() for p in code.split("=", 1)]
         v_clean = v.strip("'\"")
         kl = k.lower()
-        if is_placeholder_value(v_clean):
+        # "none" for a JWT algorithm key is the unsigned-JWT setting, not a placeholder.
+        alg_none = v_clean.lower() == "none" and _is_jwt_alg_key(k)
+        if is_placeholder_value(v_clean) and not alg_none:
             continue
         if kl == "node_tls_reject_unauthorized" and v_clean == "0":
             emit(i, "cfg-tls-noverify", "weak", "TLS verify disabled", "high", _TLS_NOVERIFY, raw, cwe="CWE-295")
@@ -907,7 +935,8 @@ def extract_dependencies(path: str, text: str) -> list[str]:
                             m = re.match(r"\s*([A-Za-z0-9_.\-]+)", item)
                             if m:
                                 out.append(m.group(1))
-        poetry = ((data.get("tool") or {}).get("poetry") or {}) if isinstance(data, dict) else {}
+        tool = data.get("tool") if isinstance(data, dict) else None
+        poetry = (tool.get("poetry") or {}) if isinstance(tool, dict) else {}
         if isinstance(poetry, dict):
             for sec in ("dependencies", "dev-dependencies"):
                 d = poetry.get(sec)

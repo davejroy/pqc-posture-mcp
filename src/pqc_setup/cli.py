@@ -295,7 +295,13 @@ def _verify_codex_strip(path: Path, old_data: dict, base: str) -> None:
             f"{path}: could not safely remove the old pqc entries ({exc}). Nothing was changed. "
             "Edit that file by hand or run with --client print."
         ) from None
-    leftover = sorted(n for n in (base_data.get("mcp_servers") or {}) if n in MANAGED)
+    base_servers = base_data.get("mcp_servers") or {}
+    if not isinstance(base_servers, dict):
+        raise SetupError(
+            f"{path}: mcp_servers is not a table (for example [[mcp_servers]]), so it can't be edited safely. "
+            "Nothing was changed. Edit that file by hand or run with --client print."
+        )
+    leftover = sorted(n for n in base_servers if n in MANAGED)
     if leftover:
         raise SetupError(
             f"{path} defines {', '.join(leftover)} inline (for example mcp_servers = {{ ... }} or a dotted key) "
@@ -687,6 +693,14 @@ def cmd_uninstall(a: argparse.Namespace) -> int:
     return 0
 
 
+def _status_line(label: str, servers: object) -> str:
+    """One status line for a client config; a servers value that is not a table is reported, not iterated."""
+    if not isinstance(servers, dict):
+        return f"{label}: unexpected format (the servers entry is not an object or table)"
+    ours = sorted(n for n in servers if n in MANAGED)
+    return f"{label}: " + (", ".join(ours) if ours else "not set up")
+
+
 def cmd_status(a: argparse.Namespace) -> int:
     desktop_path = Path(a.config_path) if a.config_path else find_desktop_config()
     _say(f"pqc-setup {__version__}, Python {platform.python_version()} at {sys.executable}")
@@ -700,16 +714,14 @@ def cmd_status(a: argparse.Namespace) -> int:
         except SetupError as exc:
             _say(f"Claude Desktop: {exc}")
             return 1
-        ours = sorted(n for n in servers if n in MANAGED)
-        _say(f"Claude Desktop ({desktop_path}): " + (", ".join(ours) if ours else "not set up"))
+        _say(_status_line(f"Claude Desktop ({desktop_path})", servers))
     _say("Claude Code: " + ("'claude' found, run: claude mcp list" if shutil.which("claude") else "'claude' not found"))
 
     cx = codex_config_path()
     if cx.is_file():
         try:
             data = tomllib.loads(cx.read_text(encoding="utf-8"))
-            ours = sorted(n for n in (data.get("mcp_servers") or {}) if n in MANAGED)
-            _say(f"OpenAI Codex CLI ({cx}): " + (", ".join(ours) if ours else "not set up"))
+            _say(_status_line(f"OpenAI Codex CLI ({cx})", data.get("mcp_servers") or {}))
         except tomllib.TOMLDecodeError as exc:
             _say(f"OpenAI Codex CLI ({cx}): invalid TOML ({exc})")
     else:
@@ -718,8 +730,7 @@ def cmd_status(a: argparse.Namespace) -> int:
     gm = gemini_config_path()
     if gm.is_file():
         try:
-            ours = sorted(n for n in load_config(gm).get("mcpServers", {}) if n in MANAGED)
-            _say(f"Gemini CLI / Antigravity ({gm}): " + (", ".join(ours) if ours else "not set up"))
+            _say(_status_line(f"Gemini CLI / Antigravity ({gm})", load_config(gm).get("mcpServers", {})))
         except SetupError as exc:
             _say(f"Gemini CLI / Antigravity: {exc}")
     else:
@@ -728,8 +739,7 @@ def cmd_status(a: argparse.Namespace) -> int:
     cu = cursor_config_path()
     if cu.is_file():
         try:
-            ours = sorted(n for n in load_config(cu).get("mcpServers", {}) if n in MANAGED)
-            _say(f"Cursor ({cu}): " + (", ".join(ours) if ours else "not set up"))
+            _say(_status_line(f"Cursor ({cu})", load_config(cu).get("mcpServers", {})))
         except SetupError as exc:
             _say(f"Cursor: {exc}")
 
