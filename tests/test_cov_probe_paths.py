@@ -618,6 +618,17 @@ def test_probe_tls_notes_classical_fallback_next_to_a_pq_group(monkeypatch):
     assert res.certificates == [{"subject": "CN=www.example.com"}]
 
 
+def test_tls_result_preserves_legacy_positional_constructor_order():
+    result = tls_probe.TlsProbeResult(
+        "example.invalid", 443, None, "H768", True, ["X25519MLKEM768"], [], [], True,
+        [], [], 12, [], [], None, ["legacy note"], "example.invalid", True, "verified",
+        False, "C", ["TLS1.2"],
+    )
+    assert result.pq_testable is False
+    assert result.classical_grade == "C" and result.legacy_versions == ["TLS1.2"]
+    assert result.peer_authentication == "not_performed"
+
+
 def test_probe_tls_reports_every_failed_sni_retry(monkeypatch):
     monkeypatch.setattr(tls_probe, "probe_group", lambda h, p, g, **k: _gr(g))
     monkeypatch.setattr(tls_probe, "_legacy_versions", lambda *a, **k: [])

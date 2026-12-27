@@ -157,10 +157,10 @@ class TlsProbeResult:
     # probe host, so the grade is UNVERIFIED (no verdict; ranked like FAIL) and classical_grade holds
     # what did complete.
     grade_status: str = "verified"
-    peer_authentication: str = "not_performed"
     pq_testable: bool = True
     classical_grade: str | None = None
     legacy_versions: list[str] = field(default_factory=list)
+    peer_authentication: str = "not_performed"
 
 
 def _ext(ext_type: int, data: bytes) -> bytes:

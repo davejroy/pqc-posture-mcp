@@ -269,6 +269,13 @@ def test_probe_ike_unknown_grade_has_empty_plain(tools, env):
     assert out["plain"] == "" and out["errors"] == []
 
 
+def test_ike_result_preserves_legacy_positional_constructor_order():
+    result = ike_probe.IkeProbeResult(500, "H768", ["ML-KEM-768"])
+    assert result.grade == "H768" and result.mlkem_accepted == ["ML-KEM-768"]
+    assert result.measurement_scope == "ike_sa_init_offer_selection"
+    assert result.peer_authenticated is False
+
+
 @pytest.mark.parametrize("err", [ike_probe.IkeProbeError("bad cookie from responder"), OSError("network is down")])
 def test_probe_ike_failures_become_tool_errors(tools, env, err):
     fns, _store, _reg = tools

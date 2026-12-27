@@ -214,11 +214,6 @@ def _parse_reply(data: bytes, spi_i: bytes) -> IkeReply:
 @dataclass
 class IkeProbeResult:
     port: int
-    measurement_scope: str = "ike_sa_init_offer_selection"
-    peer_authenticated: bool = False
-    ike_intermediate_completed: bool = False
-    child_sa_negotiated: bool = False
-    tunnel_established: bool = False
     grade: str = "FAIL"
     mlkem_accepted: list[str] = field(default_factory=list)
     mlkem_refused: list[str] = field(default_factory=list)
@@ -232,6 +227,11 @@ class IkeProbeResult:
     rounds: list[dict] = field(default_factory=list)
     errors: list[str] = field(default_factory=list)
     notes: list[str] = field(default_factory=list)
+    measurement_scope: str = "ike_sa_init_offer_selection"
+    peer_authenticated: bool = False
+    ike_intermediate_completed: bool = False
+    child_sa_negotiated: bool = False
+    tunnel_established: bool = False
 
 
 def _exchange(sock: socket.socket, dest: tuple, pkt: bytes, natt: bool, timeout: float) -> bytes | None:
