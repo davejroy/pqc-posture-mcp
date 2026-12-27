@@ -160,6 +160,7 @@ def test_xfail_no_run():
     assert outcomes["test_demo.py::test_body_skip"]["ran"] is False
     assert outcomes["test_demo.py::test_xfail_runs"] == {"ran": True, "reason": ""}
     assert outcomes["test_demo.py::test_xfail_no_run"]["ran"] is False
+    assert "test_demo.py" not in outcomes
     assert check_skips.collect([log], ["xfail-fixture"])[0]["test_demo.py::test_xfail_no_run"] == [False]
 
 
@@ -171,6 +172,6 @@ def test_module_level_skip_may_run_on_another_job(tmp_path):
     assert check_skips.main(["--expect-job", "job-without", str(skipped_log)]) == 1
     ran_log = _run_outcome_log(tmp_path / "job_with", "job-with", "json")
     ran = json.loads(ran_log.read_text(encoding="utf-8"))
-    assert ran["outcomes"]["test_gone.py"] == {"ran": True, "reason": ""}
+    assert "test_gone.py" not in ran["outcomes"]
     assert ran["outcomes"]["test_gone.py::test_never"] == {"ran": True, "reason": ""}
     assert check_skips.main(["--expect-job", "job-without", "--expect-job", "job-with", str(skipped_log), str(ran_log)]) == 0

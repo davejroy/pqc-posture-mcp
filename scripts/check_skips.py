@@ -81,7 +81,22 @@ def collect(paths: list[Path], expected_jobs: list[str]) -> tuple[dict[str, list
 
 
 def never_ran(ran: dict[str, list[bool]]) -> list[str]:
-    return sorted(nodeid for nodeid, flags in ran.items() if not any(flags))
+    executed_nodes = {
+        nodeid for nodeid, flags in ran.items()
+        if "::" in nodeid and any(flags)
+    }
+    missing = []
+    for nodeid, flags in ran.items():
+        if any(flags):
+            continue
+        # A module-level collection skip is satisfied by collected test nodes
+        # from that module running in another expected job. Individual nodes
+        # remain separately audited, so one passing child cannot hide another
+        # child that never ran.
+        if "::" not in nodeid and any(child.startswith(f"{nodeid}::") for child in executed_nodes):
+            continue
+        missing.append(nodeid)
+    return sorted(missing)
 
 
 def main(argv: list[str]) -> int:

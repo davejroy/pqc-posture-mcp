@@ -330,8 +330,6 @@ def pytest_runtest_logreport(report):
         # A call-phase xfail ran its body. A runtime skip did not complete the test.
         skipped = report.skipped and not hasattr(report, "wasxfail")
         _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": _skip_reason(report) if skipped else ""}
-        if not skipped:
-            _OUTCOMES[report.nodeid.split("::", 1)[0]] = {"ran": True, "reason": ""}
 
 
 def pytest_collectreport(report):
