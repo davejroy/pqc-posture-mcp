@@ -157,6 +157,7 @@ class TlsProbeResult:
     # probe host, so the grade is UNVERIFIED (no verdict; ranked like FAIL) and classical_grade holds
     # what did complete.
     grade_status: str = "verified"
+    peer_authentication: str = "not_performed"
     pq_testable: bool = True
     classical_grade: str | None = None
     legacy_versions: list[str] = field(default_factory=list)
@@ -348,6 +349,7 @@ def probe_group(host: str, port: int, group: str, *, sni: str | None,
         evidence = {
             "method": hs.method,
             "finished_verified": True,
+            "peer_authentication": "not_performed",
             "cipher": hs.cipher,
             "protocol": hs.protocol,
             "certificates": hs.certificates,
@@ -569,6 +571,10 @@ def probe_tls(host: str, port: int = 443, *, sni: str | None = None,
     certs: list[dict[str, Any]] = []
     cert_notes: list[str] = []
     notes: list[str] = []
+    notes.append(
+        "TLS Finished verification confirms handshake key possession only; certificate trust and hostname "
+        "are not validated, so peer identity is unauthenticated."
+    )
     method: str | None = None
     best = _best(accepted)
     if best:

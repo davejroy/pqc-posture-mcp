@@ -256,6 +256,9 @@ def test_probe_ike_success_shapes_result(tools, env):
     assert out["host"] == "127.0.0.1" and out["address"] == "127.0.0.1" and out["protocol"] == "ipsec"
     assert out["plain"] == standards.GRADE_LEGEND["H1024"]["plain"]
     assert out["fact_ids"] == ["ikev2-mlkem", "strongswan-6", "omb-m2615"]
+    assert out["measurement_scope"] == "ike_sa_init_offer_selection"
+    assert out["peer_authenticated"] is False and out["ike_intermediate_completed"] is False
+    assert out["child_sa_negotiated"] is False and out["tunnel_established"] is False
     assert out["integrity"]["alg"] == "SHA-512"
 
 

@@ -219,7 +219,9 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
         Use this for live UDP 500/4500 IPsec gateways; use pqc_lint_config(kind='swanctl') to
         audit strongSwan config files offline.
 
-        Sends read-only IKE_SA_INIT packets only (no IKE_AUTH, no tunnel, no credentials).
+        Sends read-only IKE_SA_INIT packets only (no IKE_AUTH, IKE_INTERMEDIATE, peer authentication,
+        child SA, tunnel, or credentials). An accepted ML-KEM ADDKE1 is offer-selection evidence only,
+        not a completed additional key exchange or authenticated hybrid tunnel.
         Requires authorized_to_scan=true and an allowlisted target; raises ToolError on scope or
         socket failures. Returns grade, accepted ML-KEM groups, plain explanation, fact_ids, and
         SHA-512 integrity envelope.

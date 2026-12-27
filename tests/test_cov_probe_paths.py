@@ -435,6 +435,7 @@ def test_probe_group_aes256_only_offer_restricts_the_handshake(monkeypatch, clas
     assert seen["ciphersuites"] == ["TLS_AES_256_GCM_SHA384"]
     assert res.accepted and res.verification == "handshake_completed"
     assert res.evidence["finished_verified"] is True and res.evidence["cipher"] == "TLS_AES_256_GCM_SHA384"
+    assert res.evidence["peer_authentication"] == "not_performed"
 
 
 def test_probe_group_reraises_probe_errors_and_wraps_os_errors(monkeypatch, classical_only_host):
@@ -610,6 +611,10 @@ def test_probe_tls_notes_classical_fallback_next_to_a_pq_group(monkeypatch):
     assert res.grade == "H768" and res.accepted_groups == ["X25519MLKEM768", "x25519"]
     assert res.aes256_gcm_sha384 is True
     assert any(n.startswith("classical fallback still accepted (x25519)") for n in res.notes)
+    assert res.peer_authentication == "not_performed"
+    assert any("peer identity is unauthenticated" in n for n in res.notes)
+    serialized = tls_probe.result_asdict(res)
+    assert serialized["peer_authentication"] == "not_performed"
     assert res.certificates == [{"subject": "CN=www.example.com"}]
 
 
@@ -912,6 +917,11 @@ def test_ike_notes_flag_short_keys_non_p384_groups_and_missing_intermediate():
                                    encryption="AES-CBC-128")
     res.grade = ike_probe.grade(res)
     notes = ike_probe.notes_for(res)
+    assert res.measurement_scope == "ike_sa_init_offer_selection"
+    assert res.peer_authenticated is False
+    assert res.ike_intermediate_completed is False
+    assert res.child_sa_negotiated is False and res.tunnel_established is False
+    assert any("peer is unauthenticated" in note for note in notes)
     assert res.grade == "C"
     assert "IKE encryption AES-CBC-128 is short of AES-256 (CNSA 2.0)." in notes
     assert any(n.startswith("ML-KEM-512 accepted but graded C") for n in notes)

@@ -356,6 +356,7 @@ def test_inspect_endpoint_python_ssl_path(monkeypatch, ec_der):
     out = certs.inspect_endpoint("192.0.2.10", 443, None, 5.0)
     assert out["source"] == "tls" and out["fetch_method"] == "python-ssl"
     assert out["count"] == 1 and out["verification"] == certs.CLAIMED_BASIS
+    assert out["peer_authentication"] == "not_performed"
     assert out["verdict"]["grade"] == "CLASSICAL"
 
 

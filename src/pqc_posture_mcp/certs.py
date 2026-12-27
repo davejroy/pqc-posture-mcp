@@ -285,4 +285,5 @@ def inspect_endpoint(addr: str, port: int, sni: str | None, timeout: float) -> d
             raise first from None
     certs = [inspect_der(d) for d in chain]
     return {"source": "tls", "fetch_method": method, "verification": CLAIMED_BASIS,
+            "peer_authentication": "not_performed",
             "count": len(certs), "certificates": certs, "verdict": chain_verdict(certs)}

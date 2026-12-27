@@ -214,6 +214,11 @@ def _parse_reply(data: bytes, spi_i: bytes) -> IkeReply:
 @dataclass
 class IkeProbeResult:
     port: int
+    measurement_scope: str = "ike_sa_init_offer_selection"
+    peer_authenticated: bool = False
+    ike_intermediate_completed: bool = False
+    child_sa_negotiated: bool = False
+    tunnel_established: bool = False
     grade: str = "FAIL"
     mlkem_accepted: list[str] = field(default_factory=list)
     mlkem_refused: list[str] = field(default_factory=list)
@@ -402,7 +407,8 @@ def grade(res: IkeProbeResult) -> str:
 def notes_for(res: IkeProbeResult) -> list[str]:
     out = ["IKEv2 ML-KEM uses IANA IDs from draft-ietf-ipsecme-ikev2-mlkem, still an Internet-Draft.",
            "This probe sees the IKE_SA_INIT choice only. The ML-KEM exchange itself runs in IKE_INTERMEDIATE and "
-           "child SAs (ESP) are not inspected."]
+           "child SAs (ESP) are not inspected. The peer is unauthenticated; no IKE_AUTH, completed additional "
+           "key exchange, child SA, or tunnel is established."]
     if "ML-KEM-512" in res.mlkem_accepted:
         out.append("ML-KEM-512 accepted but graded C: it is below the ML-KEM-768 floor of the reference profile.")
     if res.encryption and not res.encryption.startswith("AES-GCM-16-256") and not res.encryption.endswith("-256"):
