@@ -179,8 +179,8 @@ def test_sshd_fix_keeps_compat_kex_and_sha512_and_respects_match() -> None:
     kex = re.search(r"(?m)^KexAlgorithms (\S+)$", out)
     assert kex is not None
     algs = kex.group(1).split(",")
-    assert algs[0] == "mlkem768x25519-sha256"
-    assert "sntrup761x25519-sha512@openssh.com" in algs and "sntrup761x25519-sha512" in algs
+    # OQS OpenSSH 10.3 rejects the unsuffixed alias at config parse time.
+    assert algs == ["mlkem768x25519-sha256", "sntrup761x25519-sha512@openssh.com"]
     assert re.search(r"(?m)^MACs hmac-sha2-512-etm@openssh.com$", out)
     assert re.search(r"(?m)^HostKeyAlgorithms rsa-sha2-256$", out)
     # New global keywords must land before the Match block.

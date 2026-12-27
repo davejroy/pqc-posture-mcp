@@ -25,6 +25,14 @@ def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
     return result
 
 
+def _successful(job: object) -> bool:
+    if not isinstance(job, dict) or set(job) != {"result", "outputs"}:
+        return False
+    outputs = job["outputs"]
+    return (job["result"] == "success" and isinstance(outputs, dict)
+            and all(isinstance(value, str) for value in outputs.values()))
+
+
 def main(argv: list[str]) -> int:
     if len(argv) != 1:
         print("check_readiness: expected one JSON needs object", file=sys.stderr)
@@ -35,7 +43,7 @@ def main(argv: list[str]) -> int:
             actual = sorted(needs) if isinstance(needs, dict) else type(needs).__name__
             raise ValueError(f"required job set mismatch: expected={sorted(EXPECTED_JOBS)}, actual={actual}")
         invalid = [name for name, result in needs.items()
-                   if not isinstance(result, dict) or result.get("result") != "success"]
+                   if not _successful(result)]
         if invalid:
             raise ValueError(f"required jobs did not succeed: {sorted(invalid)}")
     except (json.JSONDecodeError, ValueError) as exc:

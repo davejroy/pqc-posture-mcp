@@ -16,7 +16,7 @@ _spec.loader.exec_module(check_readiness)
 
 
 def _needs(result="success"):
-    return {name: {"result": result} for name in check_readiness.EXPECTED_JOBS}
+    return {name: {"result": result, "outputs": {}} for name in check_readiness.EXPECTED_JOBS}
 
 
 def test_all_required_jobs_succeed(tmp_path):
@@ -54,3 +54,47 @@ def test_ci_aggregate_dependencies_match_checker_contract():
     import yaml
     workflow = yaml.safe_load((Path(__file__).resolve().parents[1] / ".github/workflows/ci.yml").read_text(encoding="utf-8"))
     assert set(workflow["jobs"]["release-readiness"]["needs"]) == check_readiness.EXPECTED_JOBS
+
+
+@pytest.mark.parametrize("bad", [
+    {"result": "success"}, {"result": "success", "outputs": None},
+    {"result": "success", "outputs": {"id": 1}},
+    {"result": "success", "outputs": {}, "unexpected": True},
+    {"result": True, "outputs": {}},
+])
+def test_malformed_dependency_fails(bad):
+    needs = _needs()
+    needs["test"] = bad
+    assert check_readiness.main([json.dumps(needs)]) == 1
+
+
+def test_substituted_dependency_fails():
+    needs = _needs()
+    needs["other"] = needs.pop("manifest")
+    assert check_readiness.main([json.dumps(needs)]) == 1
+
+
+def test_delivery_and_scan_steps_do_not_ignore_errors():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    workflows = root / ".github/workflows"
+    ci = yaml.safe_load((workflows / "ci.yml").read_text(encoding="utf-8"))
+    steps = ci["jobs"]["test"]["steps"]
+    upload, = [s for s in steps if s.get("uses", "").startswith("codecov/codecov-action@")]
+    gate, = [s for s in steps if "check_coverage.py" in s.get("run", "")]
+    assert steps.index(upload) > steps.index(gate)
+    assert upload["if"] == gate["if"]
+    assert upload["with"]["fail_ci_if_error"] is True
+    assert not upload.get("continue-on-error")
+    oss = yaml.safe_load((workflows / "oss-security-scan.yml").read_text(encoding="utf-8"))
+    assert set(oss["jobs"]) == {"trivy", "semgrep", "zizmor", "gitleaks"}
+    for job in oss["jobs"].values():
+        assert not job.get("continue-on-error")
+        assert all(not step.get("continue-on-error") for step in job["steps"])
+        sarif, = [s for s in job["steps"] if "/upload-sarif@" in s.get("uses", "")]
+        assert "success() ||" in sarif["if"]
+    action = yaml.safe_load((root / "action.yml").read_text(encoding="utf-8"))
+    scan, = [s["run"] for s in action["runs"]["steps"] if "pqc-scan " in s.get("run", "")]
+    assert 'RC=$?' in scan and 'exit "$' + '{RC}"' in scan
+    assert 'if [ ! -s "$report" ]' in scan

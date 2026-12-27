@@ -21,7 +21,7 @@ inputs:
     required: false
     default: ""
   fail-on:
-    description: "Fail build threshold: none | high | medium | any | score:<0-100>"
+    description: "Fail build threshold: none | high | medium | any | score:<0-100>. Unknown modes fail. Secrets fail every enabled gate."
     required: false
     default: "none"
   sarif-file:
@@ -119,6 +119,14 @@ runs:
           --emit "json=${JSON_FILE}" --emit "markdown=${MD_FILE}"
         RC=$?
         set -e
+        if [ "$RC" -eq 0 ]; then
+          for report in "$JSON_FILE" "$SARIF_FILE" "$CBOM_FILE" "$MD_FILE"; do
+            if [ ! -s "$report" ]; then
+              echo "::error::Missing or empty scan report"
+              exit 2
+            fi
+          done
+        fi
         if [ -s "${JSON_FILE}" ]; then
           python3 - "${JSON_FILE}" >> "${GITHUB_OUTPUT}" <<'PY'
         import json, re, sys

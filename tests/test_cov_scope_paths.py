@@ -768,7 +768,14 @@ def test_unreadable_single_file_is_a_scan_error(tmp_path, monkeypatch):
     ("medium", [{"severity": "low"}], [], False),
     ("any", [{"severity": "low"}], [], True),
     ("any", [{"severity": "low", "context": "test"}], [], False),
-    ("bogus", [{"severity": "high"}], [], False),  # unknown mode never fails
+    ("bogus", [{"severity": "high"}], [], True),
+    ("", [], [], True),
+    ("score:-1", [], [], True),
+    ("score:101", [], [], True),
+    ("score:5_0", [], [], True),
+    ("score:50", [], [], False),
+    ("score:51", [], [], True),
+    ("score:0", [], [{"kind": "pem"}], True),
 ])
 def test_fail_on_modes(mode, findings, secrets, expected):
     assert scan_cli._should_fail(mode, findings, secrets, 50) is expected

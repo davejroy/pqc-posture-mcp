@@ -10,6 +10,12 @@ Check coverage in the three jobs that generate the JSON reports. Missing reports
 
 For Windows FIPS posture, only a registry DWORD of 0 or 1 supplies a known policy state. Missing or malformed policy data is unknown. This signal alone cannot establish module validation or approved-mode operation.
 
+## Interpreting workflow results
+
+Check the exact source commit, workflow, run and attempt for each receipt. The eight dependencies of release-readiness include the test matrix as one job. Its result alone cannot identify which matrix cells ran. Reconcile nine outcome logs and three coverage uploads separately. Treat missing or cancelled runs as unresolved. Never substitute a pull request head for a merge commit.
+
+Review Trivy, Semgrep, zizmor and Gitleaks in the OSS workflow, ClusterFuzzLite in the fuzz workflow and cnsa2-audit in dogfood. SARIF upload actions do not execute CodeQL analysis. No dedicated CodeQL analysis workflow is defined here. Confirm any default setup separately. A missing fuzz SARIF file gives no evidence of delivery. A dogfood score of 60 meets its numerical floor only. Review findings independently of that score. Unknown gate names, invalid score cutoffs and detected secrets fail enabled CLI gates.
+
 ## Required internal gates
 
 | Gate | Required evidence | Pass condition |
@@ -22,7 +28,7 @@ For Windows FIPS posture, only a registry DWORD of 0 or 1 supplies a known polic
 | Aggregate readiness | `release-readiness` consumes the exact expected internal job set | Every required job is present and successful. A skipped, missing, cancelled, malformed, or failed input fails readiness. |
 | Collection inventory control | `scripts/check_collection.py` validates a reviewed inventory against pytest collection manifests and explicit run context | Every inventoried test is collected where expected and runs in at least one expected job. Duplicate, missing, deselected, malformed, stale, or spoofed evidence fails. |
 
-The current `release-readiness` DAG covers the eight named jobs in this workflow only. It does not gate the separate OSS scan, fuzz, or dogfood workflow runs, nor provider-owned uploads and ratings. Those remain independent evidence and must be reviewed for the same source revision. The aggregate check has been added to CI, but repository branch protection has not been changed to require it.
+The current `release-readiness` DAG covers the eight named jobs in this workflow only. It does not gate the separate OSS scan, fuzz, or dogfood workflow runs, nor provider-side processing and ratings. Those remain independent evidence and must be reviewed for the same source revision. The aggregate check has been added to CI, but repository branch protection has not been changed to require it.
 
 The existing skip audit's test-ID universe currently comes from uploaded pytest outcome logs. It detects tests that were collected but never ran in any expected job. It cannot detect a test omitted from collection by every job. The local inventory validator closes that gap only when supplied a complete reviewed inventory and manifests from the full job matrix. Neither exists in hosted CI yet, so describe the active audit narrowly as checking collected test IDs.
 
@@ -45,7 +51,7 @@ Coverage floors are set at 90% for both measures. The initial Windows/Python 3.1
 | OpenSSF Scorecard | Full-SHA action pins, least permissions, dependency and secret checks, protected review flow, and a named aggregate readiness check | Scorecard's hosted analysis, repository metadata, and score refresh. A passing local check does not establish a particular Scorecard score. |
 | OpenSSF Best Practices | License and contribution metadata, reproducible build evidence, documentation and test gates, vulnerability response information | Badge assessment and any external review or badge approval. |
 | Sonar | Ruff security and correctness rules, configured mypy checks, deterministic and negative tests, line and branch thresholds, and complexity/duplication thresholds when measured | SonarCloud's analysis profile, hosted analysis result, and provider-specific score. Do not claim equivalence without matching the profile and report. |
-| Codecov | Generate coverage reports locally and enforce both thresholds before upload | Upload receipt, hosted report processing, and Codecov's own status. Current upload uses `fail_ci_if_error: false`, so upload success is informational. |
+| Codecov | Generate coverage reports locally and enforce both thresholds before upload | Upload receipt, hosted report processing, and Codecov's own status. A Codecov action error blocks the matrix job. Classify delivery errors separately from measured coverage. Successful delivery does not prove ingestion or a provider grade. |
 | Glama | Validate MCP metadata, public tool descriptions and schemas, local examples, and package smoke tests | Registry listing, external review, and provider rating. Local checks cannot promise a Glama score. |
 
 External ratings must be described as unknown until the provider reports them for the exact revision. Do not submit external assessments until the internal gate is proven and human review requirements are met.

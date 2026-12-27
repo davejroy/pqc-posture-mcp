@@ -238,18 +238,18 @@ def _should_fail(
     *,
     incomplete: bool = False,
 ) -> bool:
-    mode = (fail_on or "none").strip().lower()
+    mode = fail_on.strip().lower()
     if mode == "none":
         return False
     if incomplete:
         # A gate that saw nothing, or only part of the tree, must not pass.
         return True
     if mode.startswith("score:"):
-        try:
-            threshold = int(mode.split(":", 1)[1])
-        except ValueError:
+        cutoff = mode.removeprefix("score:")
+        if not (1 <= len(cutoff) <= 3 and cutoff.isascii() and cutoff.isdecimal()):
             return True
-        return score < threshold
+        # Missing evidence and secrets cannot be offset by a numerical score.
+        return bool(secrets_found) or type(score) is not int or not int(cutoff) <= score <= 100
     prod = [f for f in findings if f.get("context") not in ("test", "doc-snippet") and f.get("category") != "pqc-ready"]
     if secrets_found:
         return True
@@ -259,7 +259,7 @@ def _should_fail(
         return any(f.get("severity") in ("high", "medium") for f in prod)
     if mode == "any":
         return bool(prod)
-    return False
+    return True  # Unknown gates must never silently select report-only mode.
 
 
 _MD_SPECIAL = re.compile(r"([\\`*_\[\]|~])")

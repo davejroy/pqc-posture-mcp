@@ -212,8 +212,8 @@ def _fix_postgres(text: str, profile: str) -> FixResult:
     return out, changes, "pqc_probe_network(target='<host>', protocol='tls', port=5432, starttls='postgres', authorized_to_scan=True)", hazards
 
 
-# OpenSSH: mlkem768x25519-sha256 needs OpenSSH 9.9+; sntrup761x25519-sha512@openssh.com 8.5+ (the un-suffixed alias 9.9+).
-_SSHD_KEX = "mlkem768x25519-sha256,sntrup761x25519-sha512,sntrup761x25519-sha512@openssh.com"
+# OpenSSH: mlkem768x25519-sha256 needs OpenSSH 9.9+; some builds reject the unqualified SNTRUP alias.
+_SSHD_KEX = "mlkem768x25519-sha256,sntrup761x25519-sha512@openssh.com"
 _SSHD_CIPHERS = "aes256-gcm@openssh.com,aes256-ctr"
 _SSHD_MACS = "hmac-sha2-512-etm@openssh.com"
 _SSHD_HOSTKEY_ALGS = "ssh-ed25519,rsa-sha2-512"

@@ -78,15 +78,14 @@ jobs:
       - name: Enforce separate line and branch coverage floors
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         run: uv run python scripts/check_coverage.py coverage.json --min-lines 90 --min-branches 90
-      # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
-      # upload never fails CI. SonarCloud runs Automatic Analysis, which does not import this report.
+      # Report delivery separately from measured coverage. An upload error blocks readiness.
       - name: Upload coverage to Codecov (pinned SHA)
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml
           flags: ${{ runner.os }}
-          fail_ci_if_error: false
+          fail_ci_if_error: true
 
   supply-chain:
     name: pip-audit, actionlint, shellcheck (hash-locked tools)
@@ -238,8 +237,8 @@ jobs:
           retention-days: 7
 
   skip-audit:
-    # Fails if any test is skipped in every job above, so no test can quietly never run.
-    name: every test runs somewhere
+    # Audits the union of observed IDs. Tests absent from every collection require an independent inventory.
+    name: every observed test runs somewhere
     needs: [test, live-openssl35, legacy-openssl30]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest

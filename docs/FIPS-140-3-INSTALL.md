@@ -1,11 +1,8 @@
 # FIPS 140-3 Installation & Verification Guide
 
-`pqc-posture-mcp` is engineered to run cleanly inside **FIPS 140-3** environments (FedRAMP, CMMC 2.0, NIST SP 800-53 `SC-13`, DoD IL4/IL5) with zero weak-hash usage (`SHA-384`/`SHA-512` only, verified by CI AST policy tests).
+The server reports OS policy, cryptography backend and OpenSSL CLI signals. These can describe different libraries. Record the actual module version, operating environment, applicable security policy and approved configuration independently. The installer’s system Python preference alone cannot establish which provider handles an operation.
 
-> **Important FIPS 140-3 Boundary Note:**
-> An open-source Python package cannot be "FIPS 140-3 validated" on its own. FIPS 140-3 compliance comes from executing Python against a **CMVP-validated OS cryptographic module** (such as Ubuntu Pro FIPS 24.04 OpenSSL, RHEL 9 OpenSSL FIPS provider, Chainguard FIPS `#5523`, or OpenSSL 3.5 FIPS `#5586`).
->
-> **Critical pitfall avoided by `--fips`:** By default, `uv` downloads a standalone CPython binary that statically links its own *non-FIPS* OpenSSL. Passing `--fips` tells the installer to use **`--python-preference only-system`**, forcing `pqc-posture-mcp` to link strictly against your OS's CMVP-validated OpenSSL FIPS provider.
+The field `fips_active` means at least one positive signal. The legacy field `fully_validated` means OS policy plus a positive backend or CLI signal. Neither field certifies the deployment.
 
 ---
 
@@ -132,33 +129,16 @@ docker run --rm pqc-posture-mcp:1.0.0-fips pqc-setup doctor --fips
 | Variable | Value | Behavior |
 |---|---|---|
 | `PQC_FIPS_MODE` | `1` | Enables FIPS posture logging and activates FIPS checks in `pqc-setup doctor`. |
-| `PQC_FIPS_STRICT` | `1` | **Fail-closed:** refuses to start the MCP server if neither OS kernel FIPS nor an active OpenSSL FIPS provider is detected. |
+| `PQC_FIPS_STRICT` | `1` | Refuses startup unless OS policy, the cryptography backend or the OpenSSL CLI reports active. A single positive signal suffices. |
 | `OPENSSL_CONF` | `/etc/ssl/openssl.cnf` | Optional explicit OpenSSL configuration loading the `fips` provider. |
 | `OPENSSL_FORCE_FIPS_MODE` | `1` | Enforces FIPS mode in RHEL/UBI OpenSSL 3.x libraries. |
 | `PQC_RESULT_SIGNING_ALG` | `ml-dsa-87` | Uses FIPS 204 ML-DSA-87 (requires OpenSSL 3.5+ FIPS module such as CMVP `#5586`) for signed probe evidence. |
 
 ---
 
-## Key 2026 FIPS 140-3 Compliance Rules (3PAO & FedRAMP Essentials)
+## Reviewing deployment evidence
 
-1. **FIPS 140-2 Sunset (September 21, 2026):** All remaining FIPS 140-2 certificates moved to the CMVP Historical List on September 21, 2026. Existing systems may continue temporarily under documented risk/POA&M tracking, but **new FedRAMP, CMMC, and federal deployments require Active FIPS 140-3 modules**. `pqc_verify_compliance(check="cmvp")` flags `HISTORICAL_FIPS_140_2` vs `ACTIVE_FIPS_140_3` automatically.
-2. **Mandatory SP 800-90B Entropy Source Validation (ESV):** Unlike FIPS 140-2, FIPS 140-3 requires a separate **ESV certificate** for the entropy source (e.g., Linux `jitterentropy` / hardware TRNG conditioned per SP 800-90B). Confirm your OS vendor's CMVP security policy includes its ESV certificate number.
-3. **FIPS 140-3 IG D.S & NIST SP 800-227 Hybrid KEMs:**
-   - Pure ML-KEM (`MLKEM1024`) follows IG D.S Scenario 1 (FIPS 203 + SP 800-227 + CASTs).
-   - Approved hybrid KEMs follow IG D.S Scenario 2 (`KEM-Hybrid` / `KEM-Hybrid-Full`) and require ciphertext/public-key-bound combiners (SP 800-227 Sec. 4.6.2).
-   - **3PAO Caveat:** `X25519MLKEM768` relies on X25519 (non-approved in FIPS 140-3, permitted only as *"no security claimed"* in MIS Table 8 alongside FIPS 203 ML-KEM). For FedRAMP / CNSA 2.0 hybrid legs, prefer **`SecP384r1MLKEM1024`** (both legs FIPS-approved) or pure **`MLKEM1024`**.
-
----
-
-## Testing Checklist for Your FIPS 140-3 VM
-
-When you spin up your FIPS 140-3 VM to validate after release, run:
-1. `cat /proc/sys/crypto/fips_enabled` -> confirms `1`
-2. `openssl list -providers` -> confirms `fips` active
-3. `pqc-setup doctor --fips` -> confirms all 3 servers load, SHA-512 manifest passes, and FIPS checks pass
-4. `PQC_FIPS_STRICT=1 uv run --python-preference only-system --with-editable ".[test]" pytest -q` -> verifies the entire test suite runs cleanly under strict FIPS 140-3 (confirming zero accidental MD5/SHA-1/non-FIPS calls at runtime)
-5. `pqc_verify_compliance(check="cmvp", query="5586")` inside your AI client -> verifies CMVP certificate lookup against your VM's OpenSSL version.
-
----
-
-*Maintained by **Tyrvant Technologies LLC** (Veteran-Owned · Certified Texas VetHUB) - [tyrvant.com](https://tyrvant.com)*
+1. Record the OS policy state and the output of `openssl list -providers`. Identify which OpenSSL executable produced the report.
+2. Compare those observations with Python linkage and backend status from the deployed interpreter. Resolve conflicting signals before relying on them.
+3. Record the results of `pqc-setup doctor --fips` and the tests actually executed, including skips. Test results cover exercised paths only.
+4. Compare the deployed module, version and configuration against the applicable certificate and security policy. A CMVP lookup by certificate number does not inspect the local installation.
