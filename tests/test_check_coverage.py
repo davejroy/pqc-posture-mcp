@@ -56,3 +56,34 @@ def test_invalid_thresholds_fail_closed(tmp_path, line_floor, branch_floor, caps
     report = _report(tmp_path / "coverage.json")
     assert check_coverage.main([str(report), "--min-lines", line_floor, "--min-branches", branch_floor]) == 2
     assert "thresholds must be" in capsys.readouterr().err
+
+def test_ci_coverage_producer_and_gate_share_three_platforms():
+    import yaml
+
+    root = Path(__file__).resolve().parents[1]
+    steps = yaml.safe_load((root / ".github/workflows/ci.yml").read_text(encoding="utf-8"))["jobs"]["test"]["steps"]
+    report, = [step for step in steps if "--cov-report=json:coverage.json" in step.get("run", "")]
+    gate, = [step for step in steps if "scripts/check_coverage.py" in step.get("run", "")]
+    assert steps.index(report) < steps.index(gate)
+    assert gate["if"] == report["if"] == (
+        "(matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || "
+        "(matrix.os != 'ubuntu-latest' && matrix.python == '3.14')"
+    )
+    assert "coverage.json --min-lines 90 --min-branches 90" in gate["run"]
+    assert not gate.get("continue-on-error")
+
+
+def test_all_production_modules_are_type_checked():
+    import tomllib
+
+    root = Path(__file__).resolve().parents[1]
+    config = tomllib.loads((root / "pyproject.toml").read_text(encoding="utf-8"))["tool"]["mypy"]
+    assert config["check_untyped_defs"] is True
+    assert set(config["files"]) == {p.relative_to(root).as_posix() for p in (root / "src").rglob("*.py")}
+
+
+def test_duplicate_coverage_counts_cannot_overwrite_a_failure(tmp_path):
+    report = tmp_path / "coverage.json"
+    report.write_text('{"totals":{"covered_lines":0,"covered_lines":100,"num_statements":100,'
+                      '"covered_branches":100,"num_branches":100}}', encoding="utf-8")
+    assert check_coverage.main([str(report), "--min-lines", "90", "--min-branches", "90"]) == 2

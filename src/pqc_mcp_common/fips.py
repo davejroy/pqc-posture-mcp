@@ -47,7 +47,7 @@ def _windows_fips_policy() -> bool | None:
         root = getattr(winreg, "HKEY_LOCAL_MACHINE", None)
         open_key = getattr(winreg, "OpenKey", None)
         query_value = getattr(winreg, "QueryValueEx", None)
-        if root is None or not callable(open_key) or not callable(query_value):
+        if root is None or not hasattr(winreg, "REG_DWORD") or not callable(open_key) or not callable(query_value):
             return None
         open_key_typed: Callable[[object, str], AbstractContextManager[object]] = open_key
         query_value_typed: Callable[[object, str], tuple[object, int]] = query_value
@@ -55,10 +55,11 @@ def _windows_fips_policy() -> bool | None:
             root,
             r"SYSTEM\CurrentControlSet\Control\Lsa\FipsAlgorithmPolicy",
         ) as key:
-            val, _ = query_value_typed(key, "Enabled")
-            if not isinstance(val, (str, int)):
+            val, kind = query_value_typed(key, "Enabled")
+            # Only a binary REG_DWORD policy value is usable evidence.
+            if kind != winreg.REG_DWORD or type(val) is not int or val not in (0, 1):
                 return None
-            return bool(int(val))
+            return val == 1
     except (ImportError, OSError, TypeError, ValueError):
         return None
 

@@ -46,7 +46,7 @@ jobs:
         run: uv run python -c "from pathlib import Path; from pqc_skills_mcp.content import verify_manifest; ok, probs = verify_manifest(Path('src/pqc_skills_mcp/content')); assert ok, probs; print('MANIFEST OK')"
       - name: Verify plugin copy in sync
         run: uv run python scripts/build_plugin.py --check
-      - name: Lint (ruff incl. bugbear + bandit rules) and type-check (mypy, module list in pyproject.toml)
+      - name: Lint (ruff incl. bugbear + bandit rules) and type-check all production modules
         if: matrix.os == 'ubuntu-latest' && matrix.python == '3.13'
         run: |
           uv run ruff check src/ tests/ scripts/
@@ -59,7 +59,7 @@ jobs:
         env:
           OUTCOME_LOG: ${{ runner.temp }}/outcomes.json
           OUTCOME_JOB_ID: test-${{ matrix.os }}-${{ matrix.python }}
-        run: uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+        run: uv run pytest -q -rs --outcome-log="$OUTCOME_LOG" --outcome-job-id="$OUTCOME_JOB_ID"
       # Every job's log feeds the skip audit below: a test may skip on one platform only.
       # The log goes outside the work tree: test_privacy_hygiene scans every file in the checkout.
       - name: Upload test outcome log for the skip audit
@@ -76,6 +76,7 @@ jobs:
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         run: uv run pytest -q -k "not is_linear" --cov=pqc_posture_mcp --cov=pqc_skills_mcp --cov=pqc_remote_mcp --cov=pqc_mcp_common --cov=pqc_setup --cov=pqc_all_mcp --cov-branch --cov-report=xml:coverage.xml --cov-report=json:coverage.json --cov-report=term-missing:skip-covered
       - name: Enforce separate line and branch coverage floors
+        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         run: uv run python scripts/check_coverage.py coverage.json --min-lines 90 --min-branches 90
       # Tokenless upload (public repo, OIDC-less): Codecov may rate-limit tokenless uploads, so a failed
       # upload never fails CI. SonarCloud runs Automatic Analysis, which does not import this report.
@@ -189,7 +190,7 @@ jobs:
           OUTCOME_JOB_ID: live-openssl35
         run: |
           uv sync --frozen --extra test
-          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG" --outcome-job-id="$OUTCOME_JOB_ID"
       - name: Upload test outcome log for the skip audit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -226,7 +227,7 @@ jobs:
           OUTCOME_JOB_ID: legacy-openssl30
         run: |
           uv sync --frozen --extra test
-          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG"
+          uv run pytest -q -rs --outcome-log="$OUTCOME_LOG" --outcome-job-id="$OUTCOME_JOB_ID"
       - name: Upload test outcome log for the skip audit
         if: ${{ !cancelled() }}
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -253,7 +254,7 @@ jobs:
           path: outcomes
       - name: Check that no test was skipped in every job
         # 7 matrix jobs (9 combinations less 2 excluded) + live-openssl35 + legacy-openssl30.
-        # Update the count when the jobs above change; a wrong count fails with exit 2.
+        # Keep the expected identities in sync with every producer.
         run: >-
           python3 -I scripts/check_skips.py
           --expect-job test-ubuntu-latest-3.12

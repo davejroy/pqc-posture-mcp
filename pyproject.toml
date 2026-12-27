@@ -108,8 +108,7 @@ ignore = ["F601"]  # Intentional Unicode homoglyph mapping tables in scope.py
 
 [tool.mypy]
 python_version = "3.12"
-# Modules that type-check cleanly today (CI runs plain `uv run mypy`). Add a module here once it passes;
-# remaining modules are a tracked follow-up.
+# Keep all production modules enrolled. The workflow contract test checks this list.
 files = [
   "src/pqc_all_mcp/__init__.py",
   "src/pqc_all_mcp/server.py",

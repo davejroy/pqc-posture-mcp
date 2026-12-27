@@ -12,6 +12,15 @@ from pathlib import Path
 from typing import Any
 
 
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate coverage key: {key}")
+        result[key] = value
+    return result
+
+
 def _count(totals: dict[str, Any], key: str) -> int:
     value = totals.get(key)
     if type(value) is not int or value < 0:
@@ -37,7 +46,7 @@ def main(argv: list[str]) -> int:
         print("check_coverage: thresholds must be between 0 and 100", file=sys.stderr)
         return 2
     try:
-        report = json.loads(args.report.read_text(encoding="utf-8"))
+        report = json.loads(args.report.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
         if not isinstance(report, dict) or not isinstance(report.get("totals"), dict):
             raise ValueError("expected coverage.py JSON with a totals object")
         totals = report["totals"]

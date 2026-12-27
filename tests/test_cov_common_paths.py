@@ -675,6 +675,7 @@ def test_linux_kernel_fips_reads_proc_flag(monkeypatch, fake, want):
 
 def _fake_winreg(value=None, error=None):
     mod = types.ModuleType("winreg")
+    mod.REG_DWORD = 4
     mod.HKEY_LOCAL_MACHINE = "HKLM"
     opened = []
 
@@ -715,9 +716,20 @@ def test_windows_fips_policy_is_unknown_when_the_key_is_missing_or_not_windows(m
     assert fips._windows_fips_policy() is None
 
 
-def test_windows_fips_policy_is_unknown_when_registry_value_is_malformed(monkeypatch):
+@pytest.mark.parametrize("value", ["not-an-integer", "1", True, 2, -1, None])
+def test_windows_fips_policy_is_unknown_when_registry_value_is_malformed(monkeypatch, value):
     monkeypatch.setattr(fips, "os", SimpleNamespace(name="nt", environ=os.environ))
-    monkeypatch.setitem(sys.modules, "winreg", _fake_winreg(value="not-an-integer"))
+    monkeypatch.setitem(sys.modules, "winreg", _fake_winreg(value=value))
+    assert fips._windows_fips_policy() is None
+
+
+def test_windows_fips_requires_dword_evidence(monkeypatch):
+    monkeypatch.setattr(fips, "os", SimpleNamespace(name="nt"))
+    reg = _fake_winreg(value=1)
+    reg.QueryValueEx = lambda key, name: (1, 11)  # REG_QWORD
+    monkeypatch.setitem(sys.modules, "winreg", reg)
+    assert fips._windows_fips_policy() is None
+    monkeypatch.setitem(sys.modules, "winreg", None)
     assert fips._windows_fips_policy() is None
 
 

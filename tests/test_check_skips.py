@@ -90,6 +90,11 @@ def test_exact_ci_outcome_identities_match_declared_matrix_and_uploaders():
         identity = next(((step.get("env") or {}).get("OUTCOME_JOB_ID") for step in job.get("steps", [])
                          if (step.get("env") or {}).get("OUTCOME_JOB_ID")), None)
         if any(str((step.get("with") or {}).get("name", "")).startswith("outcomes-") for step in job.get("steps", [])):
+            producers = [s for s in job["steps"] if "--outcome-log" in s.get("run", "")]
+            assert len(producers) == 1
+            producer = producers[0]
+            assert producer["env"]["OUTCOME_JOB_ID"] == identity
+            assert '--outcome-log="$OUTCOME_LOG" --outcome-job-id="$OUTCOME_JOB_ID"' in producer["run"]
             if identity == "test-${{ matrix.os }}-${{ matrix.python }}":
                 uploaders.update(f"test-{os_name}-{python_version}" for os_name in matrix["os"]
                                  for python_version in matrix["python"]

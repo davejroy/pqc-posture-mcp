@@ -2,13 +2,21 @@
 
 This policy keeps quality, documentation, and security as separate release gates. A pass in one area cannot compensate for a failure in another. Provider scores are external signals and never evidence that a release is free of functional or security defects.
 
+## Reviewing a candidate
+
+Record the commit, workflow run and attempt before comparing evidence. Seven OS and Python combinations plus two OpenSSL capability jobs supply nine distinct outcome logs. Each pytest invocation must pass both `--outcome-log` and `--outcome-job-id` explicitly. A local run defaults to `local`. Never relabel a receipt to satisfy the audit. Re-run the producer when its identity is wrong.
+
+Check coverage in the three jobs that generate the JSON reports. Missing reports or duplicate JSON keys invalidate the evidence. The other four matrix jobs still run the full test suite. Keep the producer and threshold conditions identical when changing the matrix.
+
+For Windows FIPS posture, only a registry DWORD of 0 or 1 supplies a known policy state. Missing or malformed policy data is unknown. This signal alone cannot establish module validation or approved-mode operation.
+
 ## Required internal gates
 
 | Gate | Required evidence | Pass condition |
 | --- | --- | --- |
 | Functional quality | Full supported Python and OS matrix, exact job-identified outcome logs, deterministic build comparison, lint and type checks | Every expected job reports success. Every collected test ID runs in at least one expected job. Duplicate, missing, malformed, or unexpected outcome evidence fails closed. Two wheel/sdist builds from separate source copies have identical SHA-512 manifests. Ruff reports zero findings. |
 | Coverage | `coverage.py` JSON from one run on each supported OS. The performance-only `is_linear` tests are excluded from coverage runs and listed in the command. | Each OS run has at least 90% statement coverage and at least 90% branch coverage, checked as separate thresholds. No upload status can replace either threshold. |
-| Cross-platform typing | The configured full mypy module list on Ubuntu, plus `ssh_probe.py` on Windows and macOS | Zero type errors in each required type-check job. Expand the cross-platform module set as platform-specific errors are fixed. Do not silence platform errors with broad ignores. |
+| Cross-platform typing | Run mypy over every Python file under src on Ubuntu 3.13, Windows 3.14 and macOS 3.14, including unannotated function bodies. | Zero diagnostics. The enrollment test rejects missing or stale paths. Static platform selection alone cannot establish runtime compatibility. |
 | Documentation | Tool registry/schema checks, generated plugin parity, manifest validation, runnable example validation, first-party link validation, and changelog review | Every public tool has a non-empty description and a valid input/output schema. All runnable examples pass. No broken first-party links. Generated plugin and content manifest match exactly. Claims about peer authentication, capabilities, and diagnostics match implementation and tests. |
 | Security | Locked dependency audit, secret scan, SAST, workflow/action pin checks, runtime image scan, SBOM/provenance checks, and threat-aware negative tests | No new unadjudicated High or Critical findings. No secret findings. Actions use full commit pins. Runtime images are scanned. SBOM and provenance attestations are verified against the release digest. Negative tests fail closed. No broad suppressions are added. |
 | Aggregate readiness | `release-readiness` consumes the exact expected internal job set | Every required job is present and successful. A skipped, missing, cancelled, malformed, or failed input fails readiness. |
