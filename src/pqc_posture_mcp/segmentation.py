@@ -1342,7 +1342,7 @@ class _Review:
         """Rules that open more than named peers, unless a listed flow needs exactly that."""
         declared = [ipaddress.ip_network(c) for s in self.d.segments.values() for c in self._inside(s)]
         chosen: dict[tuple[int, str], list[str]] = {}
-        needed: dict[tuple[str, str, tuple[netpol.Net, ...]], netpol.PortSpace] = {}
+        needed: dict[tuple[str, str, str, tuple[netpol.Net, ...]], netpol.PortSpace] = {}
         known: dict[tuple[str, str, tuple[netpol.Net, ...]], bool] = {}
 
         def uses(far: str, x: netpol.Opening) -> bool:
@@ -1356,11 +1356,12 @@ class _Review:
                 chosen[key] = [w for w, p in pods.items() if netpol.selecting([x.policy], p, x.direction)]
             left = []
             for w in chosen[key]:
-                if (w, x.direction, x.blocks) not in needed:
-                    needed[(w, x.direction, x.blocks)] = netpol.union([
+                want = (w, x.direction, x.kind, x.blocks)  # the kind too: "everyone" and "pods" both have no blocks
+                if want not in needed:
+                    needed[want] = netpol.union([
                         space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x)])
                 ports, _ = netpol.rule_ports(x.rule, x.policy, pods[w] if x.direction == "Ingress" else None)
-                if netpol.subtract(ports, needed[(w, x.direction, x.blocks)]):
+                if netpol.subtract(ports, needed[want]):
                     left.append(w)
             if chosen[key] and not left:
                 continue

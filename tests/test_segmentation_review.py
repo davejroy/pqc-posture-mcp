@@ -659,6 +659,58 @@ def test_openings_nobody_listed() -> None:
     assert hits(review(d), "POL-06")["policy-2"] == ("high", "ingress from every pod in the cluster")
 
 
+def _storefront(*ingress: dict[str, Any]) -> dict[str, Any]:
+    d = seg.load_design_file(EXAMPLES / "after.yaml")
+    next(p for p in d["network_policies"] if p["metadata"]["name"] == "storefront")["spec"]["ingress"] = list(ingress)
+    return d
+
+
+def test_rule_order_does_not_change_which_opening_is_flagged() -> None:
+    # Both rules have no address block, so only their kind tells the needed one from the one no flow lists.
+    ports = [{"protocol": "TCP", "port": 443}]
+    public, cluster = {"ports": ports}, {"from": [{"namespaceSelector": {}}], "ports": ports}
+    assert not hits(review(_storefront(public)), "POL-06")
+    for rules in ((public, cluster), (cluster, public)):
+        found = [f for f in review(_storefront(*rules))["findings"] if f["rule"] == "POL-06"]
+        assert [t["note"] for f in found for t in f["targets"]] == ["ingress from every pod in the cluster"]
+
+
+def test_order_in_the_file_never_changes_the_result() -> None:
+    rnd = random.Random(20261226)  # noqa: S311 - repeatable test data, not a secret
+    ports = [{"protocol": "TCP", "port": 443}, {"port": 8443}, {"protocol": "TCP", "port": "pg"}, {"protocol": "UDP", "port": 53}]
+    peers = [{"namespaceSelector": {}}, {"podSelector": {}}, {"ipBlock": {"cidr": "0.0.0.0/0"}}, {"ipBlock": {"cidr": "64.0.0.0/9"}},
+             {"ipBlock": {"cidr": "0.0.0.0/0", "except": ["10.0.0.0/8"]}}, {"ipBlock": {"cidr": "192.0.2.0/24"}},
+             {"namespaceSelector": {"matchLabels": {"kubernetes.io/metadata.name": "web"}}}]
+    base = seg.load_design_file(EXAMPLES / "after.yaml")
+
+    def result(d: dict[str, Any]) -> Any:
+        res = review(copy.deepcopy(d))
+        # A long list shows its first entries in file order, so only complete lists are compared entry by entry.
+        return res["verdict"], res["counts"], sorted(
+            (f["rule"], f["status"], f["severity"], f["count"],
+             [] if f["targets_not_shown"] else sorted((t["id"], t.get("note", "")) for t in f["targets"])) for f in res["findings"])
+
+    for _ in range(150):
+        d = copy.deepcopy(base)
+        for pol in d["network_policies"]:
+            for way, end in (("ingress", "from"), ("egress", "to")):
+                if rnd.random() < 0.4:
+                    extra = [{**({end: rnd.sample(peers, rnd.randint(1, 2))} if rnd.random() < 0.8 else {}),
+                              "ports": rnd.sample(ports, rnd.randint(1, 2))} for _ in range(2)]
+                    pol["spec"][way] = [*(pol["spec"].get(way) or []), *extra]
+        moved = copy.deepcopy(d)
+        for key in ("segments", "workloads", "enforcement", "flows", "trust_anchors"):
+            rnd.shuffle(moved[key])
+        for pol in moved["network_policies"]:
+            for way, end in (("ingress", "from"), ("egress", "to")):
+                rules = pol["spec"].get(way) or []
+                rnd.shuffle(rules)
+                for rule in rules:
+                    for part in (end, "ports"):
+                        rnd.shuffle(rule.get(part, []))
+        assert result(d) == result(moved)
+
+
 def test_wide_block_is_fine_when_a_flow_lists_all_of_it() -> None:
     d = _k8s()
     for i, ip in enumerate(("10.200.0.1", "10.200.0.2", "10.200.0.3", "10.200.0.4")):
