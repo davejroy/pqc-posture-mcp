@@ -938,15 +938,17 @@ class _Review:
                              "only monitored" if peps else "no enforcement point listed")
             else:
                 self.facts["decided"] += 1
-            if self.crowded(s.id) and self.need(s.intra, "SEG-05", s.id, "Is traffic inside the segment denied by default?"):
-                if s.intra == "allow":
-                    self.add("SEG-05", "high" if high else "medium", s.id, "workloads can reach each other freely")
-                elif self.enforcing(s.id, inside=True):
-                    pass
-                elif self.enforcing(s.id, UNKNOWN, inside=True):
-                    self.need(UNKNOWN, "SEG-05", s.id, "Does an enforcement point that sees traffic inside the segment enforce, or only monitor?")
-                else:
-                    self.add("SEG-05", "high" if high else "medium", s.id, "deny is stated, but nothing listed can enforce it inside the segment")
+            if self.crowded(s.id):
+                sev = "high" if high else "medium"
+                sure, maybe = (bool(self.enforcing(s.id, m, inside=True)) for m in ("enforce", UNKNOWN))
+                if not sure and not maybe and s.intra != "allow":  # no answer about the default changes this
+                    self.add("SEG-05", sev, s.id, ("deny is stated, but " if s.intra == "deny" else "")
+                             + "nothing listed can enforce a deny inside the segment")
+                elif self.need(s.intra, "SEG-05", s.id, "Is traffic inside the segment denied by default?"):
+                    if s.intra == "allow":
+                        self.add("SEG-05", sev, s.id, "workloads can reach each other freely")
+                    elif not sure:
+                        self.need(UNKNOWN, "SEG-05", s.id, "Does an enforcement point that sees traffic inside the segment enforce, or only monitor?")
             roles = [self.role(m) for m in self.d.members[s.id]]
             others = {"workload"} if s.tier == "control" else set(ROLES) - CONTROL_ROLES
             if CONTROL_ROLES & set(roles) and s.tier != "user":
@@ -983,7 +985,8 @@ class _Review:
             if not checked:
                 for b in targets:
                     unchecked.setdefault(b, set()).update(sources)
-        for src, dst, checked in {(f.src, f.dst, f.auth == "mutual" and f.authorize_on == "identity") for f in self.d.flows.values()}:
+        for src, dst, checked in {(f.src, f.dst, f.auth in ("mutual", UNKNOWN) and f.authorize_on in ("identity", UNKNOWN))
+                                  for f in self.d.flows.values()}:  # an open question is not yet a missing check
             join(self.members(src), self.members(dst), checked)
         for s in self.d.segments.values():
             if s.intra == "allow":
@@ -1236,6 +1239,8 @@ class _Review:
             if self.need(a.alg, "PQC-06", a.id, "Which algorithm does it sign with?") and a.alg == "pq" and strict:
                 self.add("PQC-06", "medium", a.id, "post-quantum, but profile S requires ML-DSA-87")
             if not self.need(a.expires, "PQC-06", a.id, "When does it expire?") or a.expires is None:
+                if a.alg == "classical":  # the date can only make this worse
+                    self.add("PQC-06", "medium" if strict else "low", a.id, "classical signature, expiry not stated")
                 continue
             if a.expires < self.today:
                 self.add("PQC-06", "high", a.id, f"expired {a.expires.isoformat()}")

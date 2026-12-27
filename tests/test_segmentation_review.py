@@ -1237,27 +1237,32 @@ def test_flow_with_nothing_stated_still_gets_one_encryption_question() -> None:
 
 
 def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
-    """Try each possible answer. What all of them give is never missed, and what is reported is never cleared by one."""
+    """Try each possible answer. What all of them give is reported, at the mildest severity that any of them gives."""
     rng = random.Random(7)  # noqa: S311 - repeatable test data, not a secret
     kex = ["X25519", "X25519MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "MLKEM512"]
     answers: dict[str, dict[str, list[Any]]] = {
         "segments": {"ingress_default": ["deny", "allow"], "egress_default": ["deny", "allow"], "intra_segment": ["deny", "allow"]},
         "enforcement": {"mode": ["enforce", "monitor"], "on_failure": ["closed", "open"], "logs": ["yes", "no"]},
-        "trust_anchors": {"alg": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"]},
+        "workloads": {"credential_ttl_hours": [1, 200, 5000]},
+        "trust_anchors": {"alg": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"], "expires": ["2026-01-01", "2028-01-01", "2033-01-01", "2040-01-01"]},
         "flows": {"kex": kex, "fallback": ["none", "classical", "plaintext"], "cipher": ["aes-256-gcm", "aes-128-gcm"],
                   "auth": ["mutual", "server", "none"], "auth_sig": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"],
                   "authorize_on": ["identity", "network", "none"], "shelf_life_years": [0, 1, 30], "onward_kex": kex}}
 
-    def open_and_asked(d: dict[str, Any]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
-        got: dict[str, set[tuple[str, str]]] = {"open": set(), "unknown": set()}
+    def opened(d: dict[str, Any]) -> dict[tuple[str, str], int]:
+        out: dict[tuple[str, str], int] = {}
         for f in review(copy.deepcopy(d))["findings"]:
-            got.setdefault(f["status"], set()).update((f["rule"], t["id"]) for t in f["targets"])
-        return got["open"], got["unknown"]
+            for t in f["targets"] if f["status"] == "open" else ():
+                key = (f["rule"], t["id"])
+                out[key] = min(out.get(key, 9), seg.SEVERITY_RANK[f["severity"]])
+        return out
 
-    for _ in range(600):
+    for _ in range(700):
         d = good()
         d["profile"] = rng.choice("TS")
-        d["flows"][0]["decrypted_on_path"] = "yes"
+        d["flows"].append({**d["flows"][0], "id": "more", "src": "data", "dst": rng.choice(["app", "pdp-1"])})
+        d["flows"][0]["decrypted_on_path"] = d["flows"][1]["decrypted_on_path"] = "yes"
+        d["segments"][0]["tier"] = rng.choice(["workload", "untrusted", "user"])
         d["enforcement"].append({"id": "p2", "kind": rng.choice(seg.PEP_KINDS), "segments": rng.sample(["front", "vault", "brain"], 2)})
         d["enforcement"][0]["kind"] = rng.choice(seg.PEP_KINDS)
         for part, fields in answers.items():
@@ -1269,16 +1274,42 @@ def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
         name = rng.choice(list(answers[part]))
         i = rng.randrange(len(d[part]))
         d[part][i].pop(name, None)
-        shown, asked = open_and_asked(d)
+        shown = opened(d)
         each = []
         for value in answers[part][name]:
             full = copy.deepcopy(d)
             full[part][i][name] = value
-            each.append(open_and_asked(full)[0])
-        assert set.intersection(*each) <= shown | asked, (part, name, d[part][i])
+            each.append(opened(full))
+        for key in set.intersection(*map(set, each)):
+            assert shown.get(key) == max(one[key] for one in each), (key, name, d[part][i])
         for rule, target in shown:
             for one in each:  # another rule may name the same weakness once the answer is known
-                assert (rule, target) in one or target in {t for _, t in one}, (rule, name, d[part][i])
+                assert (rule, target) in one or target in {t for _, t in one} or rule == "PQC-07", (rule, name, d[part][i])
+
+
+def test_classical_anchor_without_an_expiry_is_still_a_finding() -> None:
+    d = with_("trust_anchors.0", {"id": "root", "alg": "rsa-4096"})
+    assert hits(review(d), "PQC-06")["root"][0] == "low"
+    d["profile"] = "S"
+    res = review(d)
+    assert hits(res, "PQC-06")["root"][0] == "medium" and "root" in hits(res, "PQC-06", "unknown")
+
+
+def test_segment_nothing_can_enforce_inside_is_a_finding_whatever_its_default() -> None:
+    d = with_("enforcement.0.kind", "gateway")
+    d["segments"][2].pop("intra_segment")
+    res = review(d)
+    assert "brain" in hits(res, "SEG-05") and "brain" not in hits(res, "SEG-05", "unknown")
+
+
+def test_open_question_on_the_last_hop_is_not_yet_a_missing_check() -> None:
+    d = with_("segments.0.tier", "untrusted")
+    d["flows"].append({**d["flows"][0], "id": "last", "src": "data", "dst": "pdp-1", "port": 443})
+    d["flows"][1].pop("authorize_on")
+    res = review(d)
+    assert hits(res, "SEG-08")["pdp-1"][0] == "low" and "last" in hits(res, "SEG-09", "unknown")
+    d["flows"][1]["authorize_on"] = "network"
+    assert hits(review(d), "SEG-08")["pdp-1"][0] == "medium"
 
 
 def test_named_port_of_another_protocol_leaves_the_denial_standing() -> None:
