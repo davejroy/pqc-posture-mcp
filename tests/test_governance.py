@@ -75,6 +75,7 @@ async def test_tool_surface_digest_changes_with_description(monkeypatch):
         return "x"
 
     da, db = await governance.tool_surface(a), await governance.tool_surface(b)
+    assert da["sha512"] == "df972fce44b0b37f00f0533d3ee80392bcda7fe2b791ec835fa84711e7cc808966255105f37b3570efe2d0312e7332c31978414cd864ddea776ac8cd39e375b4"
     assert len(da["sha512"]) == 128 and da["sha512"] != db["sha512"]
     monkeypatch.setenv("MCP_TOOL_SURFACE_SHA512", da["sha512"])
     await governance.check_tool_surface_pin(a)
@@ -101,3 +102,20 @@ async def test_audit_omits_target_values_by_default(tmp_path, monkeypatch):
     rec = json.loads(audit.read_text().splitlines()[-1])
     assert "targets" not in rec and "a.example" not in audit.read_text()
     assert rec["arg_keys"] == ["host", "note"] and rec["caller"] == "local"
+
+
+async def test_tool_surface_rejects_malformed_annotations(monkeypatch):
+    from types import SimpleNamespace
+
+    assert governance._annotation_fields({"readOnlyHint": True}) == {"readOnlyHint": True}
+    mcp = FastMCP("malformed")
+
+    async def malformed_tools():
+        return [SimpleNamespace(
+            name="bad", description="bad annotations", parameters={}, output_schema=None,
+            annotations="unexpected",
+        )]
+
+    monkeypatch.setattr(mcp, "list_tools", malformed_tools)
+    with pytest.raises(TypeError, match="tool annotations must be a mapping"):
+        await governance.tool_surface(mcp)

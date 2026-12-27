@@ -13,8 +13,8 @@ High-water groups are tombstones: they are never deleted. Lookups are indexed
 by canonical address and hostname. Each write still rewrites the JSON file, so
 cost grows with the number of groups and assets (O(n) per write). There is no
 persistent read cache: every locked section re-reads the file (ext4 can reuse
-inodes). Concurrent writers take an advisory flock on a sidecar lock file
-(Linux/Unix; Windows has only the in-process thread lock). Shared reader locks
+inodes). Concurrent writers take an advisory lock on a sidecar lock file
+(`flock` on POSIX and `msvcrt.locking` on Windows). Shared reader locks
 are not FIFO: a stream of readers can delay a writer until the lock timeout.
 The data directory itself must not be a symlink (re-checked on every lock).
 Every path component is resolved and verified on each lock: components are
@@ -49,16 +49,7 @@ import uuid
 from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
-
-try:
-    import fcntl
-except ImportError:  # pragma: no cover - Windows uses msvcrt
-    fcntl = None  # type: ignore[assignment]
-
-try:
-    import msvcrt
-except ImportError:  # pragma: no cover - POSIX uses fcntl
-    msvcrt = None  # type: ignore[assignment]
+from typing import NoReturn, Protocol, cast
 
 from pqc_posture_mcp.cert_strength import (
     cert_downgrade_note, fallback_note, groups_are_pq_only,
@@ -76,6 +67,63 @@ from pqc_posture_mcp.scope import (
     parse_ip_literal,
     parse_location,
 )
+
+_fcntl_module: object | None
+try:
+    import fcntl as _fcntl_import
+except ImportError:  # pragma: no cover - Windows uses msvcrt
+    _fcntl_module = None
+else:
+    _fcntl_module = _fcntl_import
+
+_msvcrt_module: object | None
+try:
+    import msvcrt as _msvcrt_import
+except ImportError:  # pragma: no cover - POSIX uses fcntl
+    _msvcrt_module = None
+else:
+    _msvcrt_module = _msvcrt_import
+
+
+class _FcntlBackend(Protocol):
+    F_GETFL: int
+    F_SETFL: int
+    LOCK_EX: int
+    LOCK_SH: int
+    LOCK_NB: int
+    LOCK_UN: int
+
+    def fcntl(self, fd: int, command: int, argument: int | None = None) -> int: ...
+    def flock(self, fd: int, operation: int) -> None: ...
+
+
+class _MsvcrtBackend(Protocol):
+    LK_NBLCK: int
+    LK_UNLCK: int
+
+    def locking(self, fd: int, mode: int, nbytes: int) -> None: ...
+
+
+def _load_fcntl_backend(module: object) -> _FcntlBackend | None:
+    constants = ("F_GETFL", "F_SETFL", "LOCK_EX", "LOCK_SH", "LOCK_NB", "LOCK_UN")
+    if not all(isinstance(getattr(module, name, None), int) for name in constants):
+        return None
+    if not all(callable(getattr(module, name, None)) for name in ("fcntl", "flock")):
+        return None
+    return cast(_FcntlBackend, module)
+
+
+def _load_msvcrt_backend(module: object) -> _MsvcrtBackend | None:
+    constants = ("LK_NBLCK", "LK_UNLCK")
+    if not all(isinstance(getattr(module, name, None), int) for name in constants):
+        return None
+    if not callable(getattr(module, "locking", None)):
+        return None
+    return cast(_MsvcrtBackend, module)
+
+
+fcntl: _FcntlBackend | None = _load_fcntl_backend(_fcntl_module)
+msvcrt: _MsvcrtBackend | None = _load_msvcrt_backend(_msvcrt_module)
 
 HISTORY_LIMIT = 500
 ACK_LIMIT = 10_000
@@ -556,7 +604,7 @@ def _clear_nonblock(fd: int) -> None:
         pass
 
 
-def _raise_open_error(exc: OSError, what: str) -> None:
+def _raise_open_error(exc: OSError, what: str) -> NoReturn:
     if exc.errno in {errno.ELOOP, getattr(errno, "EMLINK", errno.ELOOP)}:
         raise StoreError(f"{what} must not be a symlink") from exc
     if exc.errno == errno.EISDIR:
@@ -906,7 +954,8 @@ class Store:
         if hasattr(os, "O_NONBLOCK"):
             flags |= os.O_NONBLOCK
         try:
-            fd = self._open_in_dir(_STORE_FILE, flags)
+            opened_fd = self._open_in_dir(_STORE_FILE, flags)
+            fd = opened_fd
         except FileNotFoundError:
             data = {"version": 1, "assets": [], "history": [], "high_water": []}
             self._index_hw([])
@@ -914,9 +963,9 @@ class Store:
         except OSError as exc:
             _raise_open_error(exc, "store file")
         try:
-            _check_owned_regular(os.fstat(fd), "store file")
-            _clear_nonblock(fd)
-            with os.fdopen(fd, "r", encoding="utf-8") as fh:
+            _check_owned_regular(os.fstat(opened_fd), "store file")
+            _clear_nonblock(opened_fd)
+            with os.fdopen(opened_fd, "r", encoding="utf-8") as fh:
                 fd = None
                 data = json.load(fh)
         finally:
@@ -1082,9 +1131,9 @@ class Store:
                 hw.append(entry)
             else:
                 primary = matched[0]
-                for extra in matched[1:]:
-                    _merge_group(primary, extra)
-                    hw.remove(extra)
+                for other_group in matched[1:]:
+                    _merge_group(primary, other_group)
+                    hw.remove(other_group)
                 primary["addresses"] = _union(list(primary.get("addresses") or []), addresses)
                 primary["hostnames"] = _union(list(primary.get("hostnames") or []), hostnames)
                 if _better_grade(grade, primary.get("best_grade")) == grade and grade != primary.get("best_grade"):

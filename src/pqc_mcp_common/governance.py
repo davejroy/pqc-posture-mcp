@@ -34,7 +34,8 @@ import hashlib
 import json
 import os
 import re
-from typing import Any
+from collections.abc import Mapping
+from typing import Any, TypedDict
 
 import pydantic_core
 from fastmcp import FastMCP
@@ -240,19 +241,62 @@ def add_output_guard(mcp: FastMCP) -> None:
     mcp.add_middleware(OutputGuardMiddleware())
 
 
-async def tool_surface(mcp: FastMCP) -> dict:
+class _ToolSurfaceRow(TypedDict):
+    name: str
+    description: str
+    input: Any
+    output: Any
+    annotations: dict[str, Any]
+
+
+class _ToolSurfaceSummary(TypedDict):
+    name: str
+    read_only: Any
+
+
+def _annotation_fields(value: object) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, Mapping):
+        fields = value
+    else:
+        model_dump = getattr(value, "model_dump", None)
+        if not callable(model_dump):
+            raise TypeError("tool annotations must be a mapping or a model with model_dump")
+        fields = model_dump(exclude_none=True)
+        if not isinstance(fields, dict):
+            raise TypeError("tool annotation model_dump must return a mapping")
+    result: dict[str, Any] = {}
+    for key, item in fields.items():
+        if not isinstance(key, str):
+            raise TypeError("tool annotation keys must be strings")
+        result[key] = item
+    return result
+
+
+async def tool_surface(mcp: FastMCP) -> dict[str, Any]:
     tools = await mcp.list_tools()
-    rows = []
-    for t in sorted(tools, key=lambda x: x.name):
-        ann = t.annotations.model_dump(exclude_none=True) if t.annotations else {}
-        rows.append({"name": t.name, "description": t.description or "", "input": t.parameters,
-                     "output": t.output_schema, "annotations": ann})
+    rows: list[_ToolSurfaceRow] = []
+    for tool in sorted(tools, key=lambda item: item.name):
+        rows.append({
+            "name": tool.name,
+            "description": tool.description or "",
+            "input": tool.parameters,
+            "output": tool.output_schema,
+            "annotations": _annotation_fields(tool.annotations),
+        })
     blob = json.dumps(rows, sort_keys=True, separators=(",", ":"), default=str).encode()
+    summaries: list[_ToolSurfaceSummary] = [
+        {
+            "name": row["name"],
+            "read_only": row["annotations"].get(
+                "readOnlyHint", row["annotations"].get("read_only_hint")
+            ),
+        }
+        for row in rows
+    ]
     return {"server": mcp.name, "tool_count": len(rows), "sha512": hashlib.sha512(blob).hexdigest(),
-            "tools": [{"name": r["name"], "read_only": r["annotations"].get("readOnlyHint",
-                                                                            r["annotations"].get("read_only_hint"))}
-                      for r in rows],
-            "pin_with": "MCP_TOOL_SURFACE_SHA512"}
+            "tools": summaries, "pin_with": "MCP_TOOL_SURFACE_SHA512"}
 
 
 def add_tool_surface_resource(mcp: FastMCP) -> None:

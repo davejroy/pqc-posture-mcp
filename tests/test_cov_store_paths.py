@@ -652,6 +652,22 @@ def _fake_fcntl(flock):
     return types.SimpleNamespace(LOCK_SH=1, LOCK_EX=2, LOCK_NB=4, LOCK_UN=8, flock=flock)
 
 
+def test_lock_backend_loaders_require_the_complete_api():
+    complete_fcntl = types.SimpleNamespace(
+        F_GETFL=1, F_SETFL=2, LOCK_EX=4, LOCK_SH=8, LOCK_NB=16, LOCK_UN=32,
+        fcntl=lambda fd, command, argument=None: 0, flock=lambda fd, operation: None,
+    )
+    complete_msvcrt = types.SimpleNamespace(
+        LK_NBLCK=1, LK_UNLCK=2, locking=lambda fd, mode, nbytes: None,
+    )
+    partial_fcntl = types.SimpleNamespace(LOCK_EX=1, flock=lambda fd, operation: None)
+    partial_msvcrt = types.SimpleNamespace(LK_NBLCK=1)
+    assert sm._load_fcntl_backend(complete_fcntl) is complete_fcntl
+    assert sm._load_msvcrt_backend(complete_msvcrt) is complete_msvcrt
+    assert sm._load_fcntl_backend(partial_fcntl) is None
+    assert sm._load_msvcrt_backend(partial_msvcrt) is None
+
+
 def test_flock_retries_then_succeeds(st: sm.Store, monkeypatch):
     clock = _Clock()
     attempts = []
@@ -739,10 +755,15 @@ def test_msvcrt_lock_retry_timeout_and_unlock(st: sm.Store, tmp_path: Path, monk
 
 
 def test_no_lock_backend_fails_closed(st: sm.Store, monkeypatch):
+    st.set_last_run(["before"])
+    store_before = st.file.read_bytes()
     monkeypatch.setattr(sm, "fcntl", None)
     monkeypatch.setattr(sm, "msvcrt", None)
     with pytest.raises(sm.StoreError, match="locking is unsupported"):
-        st._flock(7, exclusive=True)
+        st.last_run()
+    with pytest.raises(sm.StoreError, match="locking is unsupported"):
+        st.set_last_run(["after"])
+    assert st.file.read_bytes() == store_before
 
 
 # ---------------------------------------------------------------------------
