@@ -47,6 +47,7 @@ MAX_EXPANDED_FLOWS = 50_000  # workload pairs after whole-segment flows are expa
 MAX_TARGETS_SHOWN = 25
 MAX_LISTED = 200  # open questions and chokepoints in one result; the rest is counted
 MAX_PORT_RANGES = 100  # per flow or firewall rule
+MAX_OPENING_STEPS = 10_000_000  # port boundaries times flows, summed over the wide blocks
 MAX_FIREWALL_WORK = 20_000_000  # squared address, protocol and port combinations, summed over the rules
 WIDE_PORTS, ANY_PORTS = 100, 32_768  # more ports than this is a wide range; more than this is as good as any port
 DEFAULT_HORIZON_YEAR = 2035  # NIST IR 8547 disallows quantum-vulnerable public-key algorithms after 2035
@@ -537,7 +538,8 @@ _LIST = re.compile(r"[,;|/&\[\]\s]+")
 def _weakest(value: Any, where: str, classify: Callable[[str], str | None], order: tuple[str, ...], need: str) -> str:
     """Classify each entry of a value such as 'ml-dsa-87, rsa-3072' and return the weakest. An offer is what may be used.
 
-    Hyphens and plus signs join one name, as in a composite signature. Anything else separates entries.
+    Hyphens and plus signs join one name, as in a composite signature. Anything else separates entries. With an
+    unknown entry, a middling known one is returned as 'pq?': at best that, and the rest is still a question.
     """
     if value is None:
         return UNKNOWN
@@ -545,11 +547,14 @@ def _weakest(value: Any, where: str, classify: Callable[[str], str | None], orde
     kinds = {UNKNOWN if p == UNKNOWN else classify(p) for p in parts if p}
     if not kinds or None in kinds:
         _fail(where, need + "; write one name without spaces, and separate several with commas")
-    return next(k for k in (order[0], UNKNOWN, *order[1:]) if k in kinds)
+    known = next((k for k in order if k in kinds), UNKNOWN)
+    if UNKNOWN not in kinds or known == order[0]:
+        return known
+    return UNKNOWN if known in (order[-1], UNKNOWN) else f"{known}?"
 
 
 def _sig(value: Any, where: str) -> str:
-    """Classify a signature algorithm: mldsa87, pq, classical or unknown."""
+    """Classify a signature algorithm: mldsa87, pq, classical, unknown, or 'pq?' for pq and something unknown."""
     def kind(text: str) -> str | None:
         if text in ("mldsa87", "sshmldsa87"):
             return "mldsa87"
@@ -561,6 +566,10 @@ def _sig(value: Any, where: str) -> str:
         return None
     return _weakest(value, where, kind, ("classical", "pq", "mldsa87"),
                     "must name a signature algorithm such as ml-dsa-65, ecdsa-p384 or rsa-3072, or unknown")
+
+
+def _stated(kind: str) -> str:
+    return UNKNOWN if kind.endswith("?") else kind
 
 
 def _cipher(value: Any, where: str) -> str:
@@ -873,6 +882,7 @@ class _Review:
         self.today = standards._today()
         self.hits: list[_Hit] = []
         self.facts = {"decided": 0, "unknown": 0}
+        self._steps = 0
         self._routes: dict[str, dict[str, str]] = {}
         self._listed: dict[tuple[str, str], list[tuple[str, netpol.PortSpace]]] = {}
 
@@ -1163,11 +1173,11 @@ class _Review:
                 self.add("SEG-09", "high" if guarded or f.authorize_on == "none" else "medium", f.id,
                          "no authorization" if f.authorize_on == "none" else "")
         if f.auth != "none" and f.transport != "none" and (f.auth != UNKNOWN or f.auth_sig != UNKNOWN):
-            if self.need(f.auth_sig, "PQC-05", f.id, "Which signature algorithm proves identity?"):
-                if f.auth_sig == "classical":
-                    self.add("PQC-05", "medium" if self.profile == "S" else "low", f.id)
-                elif f.auth_sig == "pq" and self.profile == "S":
-                    self.add("PQC-05", "medium", f.id, "post-quantum, but profile S requires ML-DSA-87")
+            self.need(_stated(f.auth_sig), "PQC-05", f.id, "Which signature algorithm proves identity?")
+            if f.auth_sig == "classical":
+                self.add("PQC-05", "medium" if self.profile == "S" else "low", f.id)
+            elif f.auth_sig in ("pq", "pq?") and self.profile == "S":
+                self.add("PQC-05", "medium", f.id, "post-quantum, but profile S requires ML-DSA-87")
 
     def _outlives(self, f: Flow) -> bool:
         return f.shelf_life_years is not None and self.today.year + f.shelf_life_years >= self.horizon
@@ -1256,7 +1266,8 @@ class _Review:
             self.need(None, "PQC-06", "design", "Which root keys or certificate authorities issue workload identities?")
         strict = self.profile == "S"
         for a in self.d.anchors.values():
-            if self.need(a.alg, "PQC-06", a.id, "Which algorithm does it sign with?") and a.alg == "pq" and strict:
+            self.need(_stated(a.alg), "PQC-06", a.id, "Which algorithm does it sign with?")
+            if a.alg in ("pq", "pq?") and strict:
                 self.add("PQC-06", "medium", a.id, "post-quantum, but profile S requires ML-DSA-87")
             if not self.need(a.expires, "PQC-06", a.id, "When does it expire?") or a.expires is None:
                 if a.alg == "classical":  # the date can only make this worse
@@ -1407,7 +1418,9 @@ class _Review:
             block = numbers.setdefault(x.blocks, len(numbers))
             for w, says in chosen[key].items():
                 want = (w, x.direction, x.kind, block)  # the kind too: "everyone" and "pods" both have no blocks
-                if want not in needed:
+                if want not in needed and x.kind == "wide":
+                    needed[want] = self._together(w, x)
+                elif want not in needed:
                     needed[want] = netpol.union([
                         space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x, block) is not False])
                 ports, names = netpol.rule_ports(x.rule, x.policy, pods.get(w) if x.direction == "Ingress" else None)
@@ -1428,13 +1441,30 @@ class _Review:
             self.add("POL-06", "high" if guarded else "medium", f"policy-{x.policy.index}", f"{way} {what}")
 
     def _uses(self, far: str, x: netpol.Opening) -> bool | None:
-        """Does a flow with this far end need the opening? A wide block has to be needed in full. None = no address stated."""
+        """Does a flow with this far end need the opening? None = no address stated."""
         if self._anywhere(far):
             return x.kind == "everyone" or (x.kind == "block" and all(netpol.is_public(b) for b in x.blocks))
         nets = [ipaddress.ip_network(a) for a in self._addresses(far)]
-        if x.kind == "block":
-            return any(netpol.touches(x.blocks, n) for n in nets) if nets else None
-        return bool(x.blocks) and netpol.inside(x.blocks, nets)
+        return (any(netpol.touches(x.blocks, n) for n in nets) if nets else None) if x.kind == "block" else False
+
+    def _together(self, w: str, x: netpol.Opening) -> netpol.PortSpace:
+        """The ports for which the listed flows of ``w``, taken together, need every address of a wide block."""
+        flows = [(space, netpol.PUBLIC if self._anywhere(far) else tuple(
+            n for a in self._addresses(far) or self._could_be(far) if netpol.touches(x.blocks, n := ipaddress.ip_network(a))))
+                 for far, space in self._flows_of(w, x.direction)]
+        if not netpol.inside(x.blocks, [n for _, nets in flows for n in nets]):
+            return {}
+        out: list[netpol.PortSpace] = [space for space, nets in flows if netpol.inside(x.blocks, nets)]
+        for proto in netpol.PROTOS:
+            cuts = sorted({y for space, _ in flows for lo, hi in space.get(proto, []) for y in (lo, hi + 1)})
+            self._steps += len(cuts) * sum(len(space.get(proto, [])) + len(nets) for space, nets in flows)
+            if self._steps > MAX_OPENING_STEPS:
+                raise DesignError("too many port ranges to compare with a wide ipBlock; split the design or name fewer ports")
+            for lo, end in zip(cuts, cuts[1:], strict=False):
+                here = [n for space, nets in flows if any(a <= lo <= b for a, b in space.get(proto, [])) for n in nets]
+                if netpol.inside(x.blocks, here):
+                    out.append({proto: [(lo, end - 1)]})
+        return netpol.union(out)
 
     def _outside_the_cluster(self, ev: netpol.Evaluator, pods: dict[str, netpol.Pod]) -> None:
         """Flows and openings with one end in Kubernetes and the other end somewhere else."""

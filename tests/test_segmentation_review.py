@@ -1483,3 +1483,28 @@ def test_mistakes_are_refused_in_policies_for_other_pods_too(rule: dict) -> None
                                   "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [rule]}})
     with pytest.raises(seg.DesignError, match="network_policies"):
         review(d)
+
+
+def test_known_weak_entry_counts_beside_an_unknown_one() -> None:
+    for path, rule, target in (("flows.0.auth_sig", "PQC-05", "read"), ("trust_anchors.0.alg", "PQC-06", "root")):
+        d = {**with_(path, "ml-dsa-65, unknown"), "profile": "S"}
+        assert hits(review(d), rule)[target][0] == "medium" and target in hits(review(d), rule, "unknown")
+        d["profile"] = "T"  # allowed there, so only the question is left
+        assert target not in hits(review(d), rule) and target in hits(review(d), rule, "unknown")
+
+
+def test_flows_that_need_a_wide_block_together() -> None:
+    d = _k8s()
+    for i, net in enumerate(("10.2.0.0/16", "10.3.0.0/16")):
+        d["segments"].append({**d["segments"][0], "id": f"site-{i}", "cidrs": [net]})
+        d["flows"].append({**d["flows"][0], "id": f"to-{i}", "src": "app", "dst": f"site-{i}", "port": 8443})
+    egress = d["network_policies"][0]["spec"]["egress"]
+    egress.append({"to": [{"ipBlock": {"cidr": "10.2.0.0/15"}}], "ports": [{"port": 8443}]})
+    assert not hits(review(d), "POL-06")
+    egress[-1] = {"to": [{"ipBlock": {"cidr": "10.2.0.0/16"}}, {"ipBlock": {"cidr": "10.3.0.0/16"}}], "ports": [{"port": 8443}]}
+    assert not hits(review(d), "POL-06")
+    egress[-1] = {"to": [{"ipBlock": {"cidr": "10.2.0.0/15"}}], "ports": [{"port": 8443, "endPort": 8444}]}
+    assert "policy-1" in hits(review(d), "POL-06")  # one port more than the flows need
+    egress[-1]["ports"] = [{"port": 8443}]
+    d["flows"][-1]["port"] = 9443  # now each half needs another port
+    assert "policy-1" in hits(review(d), "POL-06")

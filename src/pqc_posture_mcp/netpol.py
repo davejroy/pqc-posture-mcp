@@ -304,6 +304,20 @@ NOT_PUBLIC: tuple[ipaddress.IPv4Network, ...] = tuple(ipaddress.IPv4Network(x) f
 PUBLIC_V6: tuple[ipaddress.IPv6Network, ...] = (ipaddress.IPv6Network("2000::/3"), ipaddress.IPv6Network("64:ff9b::/96"))
 
 
+def _public_v4() -> list[Net]:
+    """What is left of the IPv4 addresses without NOT_PUBLIC."""
+    out: list[Net] = []
+    at = 0
+    for x in sorted(NOT_PUBLIC):
+        if int(x.network_address) > at:
+            out += ipaddress.summarize_address_range(ipaddress.IPv4Address(at), x.network_address - 1)
+        at = max(at, int(x.broadcast_address) + 1)
+    return out  # the last entry of NOT_PUBLIC ends at 255.255.255.255
+
+
+PUBLIC: tuple[Net, ...] = (*_public_v4(), *PUBLIC_V6)
+
+
 def is_private(net: Net) -> bool:
     return isinstance(net, ipaddress.IPv4Network) and any(net.subnet_of(x) for x in NOT_PUBLIC)
 
