@@ -73,6 +73,7 @@ Five fields have a default instead: `proto` is `tcp`, `role` is `workload`, `pro
 Some fields need a little care:
 
 - **`address`** is one host, or a network with no host bits. `10.0.0.5/16` is refused, because it would stand for the whole range.
+- **`id`** can be any name but `design`, `policy-1` or `rule-1` and the like. The report uses those for the design itself and for its policies and rules.
 - **`proto`** is `tcp`, `udp`, `sctp`, `icmp`, `icmpv6`, `esp`, `ah` or `any`.
 - **`k8s.namespace_labels`** belong to the namespace, so one workload can state them for all. Policies that pick namespaces by another label ask for them.
 - **`k8s: no`** says a workload runs outside the cluster. When you add policies, a workload with no `k8s` block and no `address` becomes a question.
@@ -160,6 +161,7 @@ Addresses that appear in two segments, or outside their own, are a question in b
 - Another segment without `cidrs` stands for the addresses of its workloads.
 - An untrusted segment without `cidrs` stands for the public internet. Rules that block private ranges, or a few bad addresses, do not break a flow to it.
 - A rule such as "allow web to any, port 443" is reported when it also opens an address you declared inside.
+- Leave out an address, and the review asks for it. A rule that the flow could explain is not reported until you answer. A rule that no address could explain still is.
 - A rule open to every source is not reported when a listed internet flow uses it, although your own workloads can use it too.
 
 Fact ids resolve with `pqc_verify_compliance` (`check='facts_search'`).

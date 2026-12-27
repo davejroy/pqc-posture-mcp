@@ -583,6 +583,8 @@ def _str_map(value: Any, where: str) -> dict[str, str]:
 
 
 def _unique(ids: dict[str, Any], new: str, where: str) -> None:
+    if _POSITION.fullmatch(new):  # the report uses these for the design itself and for policies and rules
+        _fail(where, "is a name the report uses itself (design, policy-1, rule-1); choose another id")
     if new in ids:
         _fail(where, "repeats an id that is already used")
 
@@ -1522,47 +1524,69 @@ class _Review:
         self._addresses_agree()
         register: list[dict[str, Any]] = []
         origin: list[str] = []
+        unsure: list[dict[str, Any]] = []  # flows with an unstated end, as wide as any answer could make them
+        unsure_of: list[str] = []
+        unasked: list[tuple[str, dict[str, Any]]] = []
         inside = 0
         for f in self.d.flows.values():
             if self.segment_of(f.src).id == self.segment_of(f.dst).id:
                 inside += 1  # a zone firewall never sees traffic that stays inside one segment, but a rule may list it
             local = self.segment_of(f.src).id == self.segment_of(f.dst).id
             srcs, dsts = self._addresses(f.src), self._addresses(f.dst)
-            if local and not (srcs and dsts):
-                continue
-            if not srcs or not dsts:
-                self.need(None, "POL-07", f.id, "Add an address or cidrs to both ends so the firewall rules can be checked.")
-                continue
             port = "any" if f.ports is None else ",".join(f"{a}-{b}" for a, b in f.ports)
+            if not srcs or not dsts:
+                wide = [{"src": s, "dst": d, "proto": f.proto, "port": port} for s in srcs or self._could_be(f.src)
+                        for d in dsts or self._could_be(f.dst) if "any" in (s, d) or (":" in s) == (":" in d)]
+                unsure += wide
+                unsure_of += ["" if local else f.id] * len(wide)
+                if local:
+                    unasked += [(f.id, x) for x in wide]
+                else:
+                    self.need(None, "POL-07", f.id, _ENDS)
+                continue
             pairs = [(s, d) for s in srcs for d in dsts if "any" in (s, d) or (":" in s) == (":" in d)]
             if not pairs:
                 self.need(None, "POL-07", f.id, "One end has only IPv4 addresses and the other only IPv6, so no rule can match.")
             for s, d in pairs:
                 register.append({"src": s, "dst": d, "proto": f.proto, "port": port})
                 origin.append("" if local else f.id)
-        if len(register) > fw_verify.MAX_FLOWS:
+        if len(register) + len(unsure) > fw_verify.MAX_FLOWS:
             raise DesignError("too many address pairs for one firewall check; split the design by segment")
         try:
             res = fw_verify.verify_firewall_rules(numbered, authorized_flows=register)
+            wider = fw_verify.verify_firewall_rules(numbered, authorized_flows=register + unsure) if unsure else res
         except ValueError:  # FirewallVerifyError is one
             raise DesignError("firewall_rules could not be read; check action, src, dst, proto and port") from None
-        exposed = [str(x) for x in res["unauthorized_exposure_rule_ids"]]  # complete, unlike the findings list, which is cut
-        if not res["proof_exact"]:  # keep what is certain; the rest becomes one question below
-            exposed = [str(x["rule_id"]) for x in res["findings"] if x["kind"] == "unauthorized_exposure"]
+        exposed = [str(x) for x in wider["unauthorized_exposure_rule_ids"]]  # complete, unlike the findings list, which is cut
+        if not wider["proof_exact"]:  # keep what is certain; the rest becomes one question below
+            exposed = [str(x["rule_id"]) for x in wider["findings"] if x["kind"] == "unauthorized_exposure"]
         for rid in exposed:
             self.add("POL-01", "high", rid, "wider than the listed flows")
         if res["proof_exact"] and not res["has_explicit_default_deny"]:
             self.add("POL-04", "medium", "design")
-        self._rule_shape(numbered, res["findings"], {*exposed, *res["unauthorized_exposure_rule_ids"]})
+        self._rule_shape(numbered, res["findings"], {*exposed, *wider["unauthorized_exposure_rule_ids"]})
         if res["findings_truncated"]:
             self.need(None, "POL-07", "design", "The firewall check found more than it can list. Remove duplicate rules or split them by zone.")
-        exact = self._internet_flows(numbered, register, origin, exposed) and res["proof_exact"]
+        doubted = {str(x) for x in res["unauthorized_exposure_rule_ids"]} - {str(x) for x in wider["unauthorized_exposure_rule_ids"]}
+        exact = self._internet_flows(numbered, register, origin, exposed, unsure, doubted) and res["proof_exact"] and wider["proof_exact"]
+        if doubted and unasked:
+            boxes = [b for x in fw_verify.parse_rule_list(numbered) if x.rule_id in doubted for b in x.boxes]
+            budget = fw_verify._Budget(fw_verify.DEFAULT_MAX_BOX_OPS)
+            for fid in {fid: 0 for fid, x in unasked for _, y, _ in fw_verify._parse_flow(x, 1) if fw_verify._any_intersect(boxes, y, budget)}:
+                self.need(None, "POL-07", fid, _ENDS)
         if not exact:
             self.need(None, "POL-07", "design", "The rule set was too large for an exact answer. Split it by zone.")
         for chk in res["flow_register_checks"]:
             entry, fid = register[chk["flow_index"] - 1], origin[chk["flow_index"] - 1]
             if fid and not chk["compliant"] and chk["verdict"] != "undetermined" and "any" not in (entry["src"], entry["dst"]):
                 self.add("POL-02", "medium", fid, str(chk["verdict"]).replace("_", " "))
+        verdicts: dict[str, set[str]] = {}
+        for chk in wider["flow_register_checks"]:
+            if chk["flow_index"] > len(register):
+                verdicts.setdefault(unsure_of[chk["flow_index"] - 1 - len(register)], set()).add(chk["verdict"])
+        for fid, says in verdicts.items():
+            if fid and says <= {"deny", "implicit_deny"}:
+                self.add("POL-02", "medium", fid, "blocked, whatever address the unstated end has")
         return {"rules": res["rules_checked"], "proof_exact": exact, "address_pairs": len(register),
                 "flows_inside_a_segment_not_checked": inside}
 
@@ -1591,13 +1615,14 @@ class _Review:
         return [str(n) for n in (*v4, *v6)]
 
     def _internet_flows(self, rules: list[dict[str, Any]], register: list[dict[str, Any]], origin: list[str],
-                        reported: list[str]) -> bool:
+                        reported: list[str], unsure: list[dict[str, Any]], doubted: set[str]) -> bool:
         """Judge flows to or from anywhere on public addresses only, and find rules that also open declared ones.
 
         A flow to the internet does not make "allow to any" safe: that rule reaches every internal address too. And a
         rule set that blocks private ranges first still allows the flow. Returns False when the work limit was hit.
+        Rules that only a flow in ``unsure`` could explain are added to ``doubted``.
         """
-        if not any("any" in (e["src"], e["dst"]) for e in register):
+        if not any("any" in (e["src"], e["dst"]) for e in register + unsure):
             return True
         budget = fw_verify._Budget(fw_verify.DEFAULT_MAX_BOX_OPS)
         parsed = fw_verify.parse_rule_list(rules)
@@ -1622,21 +1647,47 @@ class _Review:
                 exact = exact and ok
                 if ok and verdict:
                     self.add("POL-02", "medium", fid, verdict)
+        maybe = [b for e in unsure if e["dst"] != "any" for _, boxes, _ in fw_verify._parse_flow(e, 1) for b in boxes]
+        unplaced: list[str] = []
+        for s in self.d.segments.values():
+            gaps = [m for m in self.d.members[s.id] if self.d.workloads[m].address is None]
+            if s.tier != "untrusted" and not s.cidrs and (gaps or not self.d.members[s.id]):
+                unplaced += gaps or [s.id]
+                maybe += [_side("dst", a) for a in self._inside(s)]  # the source may be in the same segment
         # Traffic inside one segment never crosses the firewall.
         for s in self.d.segments.values():
             inside = self._inside(s)
             listed.extend(y for a in inside for b in inside if (y := _clip(_side("src", a), "dst", b)) is not None)
         seen: list[fw_verify.Box] = []
+        hidden: dict[str, None] = {}
         for rule in parsed:
             if rule.action == "allow" and rule.rule_id not in reported:
                 into = [y for b in rule.boxes for n in declared if (y := _clip(b, "dst", n)) is not None]
+                if unplaced:  # an end without an address may be anywhere the rule reaches
+                    rest, ok = fw_verify._subtract_boxes(list(rule.boxes), seen, budget)
+                    rest, ok2 = fw_verify._subtract_boxes(rest, listed + maybe, budget)
+                    exact = exact and ok and ok2
+                    if rest and ok and ok2:
+                        hidden.update(dict.fromkeys(unplaced))
                 left, ok = fw_verify._subtract_boxes(into, seen, budget)
                 left, ok2 = fw_verify._subtract_boxes(left, listed, budget)
                 exact = exact and ok and ok2
-                if left and ok and ok2:
+                sure, ok3 = fw_verify._subtract_boxes(left, maybe, budget) if maybe else (left, True)
+                exact = exact and ok3
+                if left and ok and ok2 and ok3 and not sure:
+                    doubted.add(rule.rule_id)
+                    hidden.update(dict.fromkeys(unplaced))
+                if sure and ok and ok2 and ok3:
                     self.add("POL-01", "high", rule.rule_id, "meant for the internet, but also opens declared internal addresses")
             seen.extend(rule.boxes)
+        for end in hidden:
+            self.need(None, "POL-07", end, "What is its address? A rule meant for the internet may also open it.")
         return exact
+
+    def _could_be(self, end: str) -> list[str]:
+        """Every address an end without a stated one could have. A workload is inside the cidrs of its segment."""
+        inside = self.d.segments[self.d.workloads[end].segment].cidrs if end in self.d.workloads else ()
+        return list(inside) or ["0.0.0.0/0", "::/0"]
 
     def _addresses(self, end: str) -> list[str]:
         if end in self.d.workloads:
@@ -1668,6 +1719,7 @@ class _Review:
                         h.status = "accepted"
 
 
+_ENDS = "Add an address or cidrs to both ends so the firewall rules can be checked."
 _PORTS = "A policy uses a named port. Which named ports does it have (k8s.ports)?"
 _WHERE = "Is it in this cluster? Add its k8s block, or k8s: no (and an address if it has one)."
 

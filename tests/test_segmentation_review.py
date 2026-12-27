@@ -597,6 +597,7 @@ def _egress(rules: list[dict]) -> dict[str, Any]:
     d = _firewall(rules)
     d["segments"].append({"id": "outside", "tier": "untrusted"})
     d["flows"].append({**d["flows"][0], "id": "out", "src": "app", "dst": "outside", "port": 443})
+    d["workloads"][2]["address"], d["workloads"][3]["address"] = "10.0.0.2", "10.0.0.3"
     return d
 
 
@@ -604,6 +605,10 @@ def test_a_flow_to_the_internet_does_not_open_internal_addresses() -> None:
     out = {**_ALLOW, "dst": "any", "port": 443}
     assert "internal addresses" in hits(review(_egress([_ALLOW, out, _DENY])), "POL-01")["rule-2"][1]
     guard = [{**_DENY, "dst": n} for n in ("198.51.100.10", "192.0.2.10", "10.0.0.0/8")]
+    unplaced = _egress([_ALLOW, *guard, out, _DENY])
+    for w in unplaced["workloads"][2:]:
+        del w["address"]
+    assert set(hits(review(unplaced), "POL-07", "unknown")) == {"pdp-1", "pdp-2"} and not hits(review(unplaced), "POL-01")
     assert review(_egress([_ALLOW, *guard, out, _DENY]))["verdict"] == "no_open_findings"
     assert "out" in hits(review(_egress([_ALLOW, {**_DENY, "dst": "8.0.0.0/7"}, *guard, out, _DENY])), "POL-02")
     assert not hits(review(_egress([_ALLOW, {**_DENY, "dst": "8.8.8.8"}, {**_DENY, "dst": "198.18.0.0/15"}, *guard, out, _DENY])), "POL-02")
@@ -1406,3 +1411,41 @@ def test_weak_leg_after_decryption_counts_even_when_it_ranks_like_the_first() ->
     d["flows"][0].update(kex="sntrup761x25519-sha512", decrypted_on_path="yes", onward_kex="MLKEM512")
     res = review(d)
     assert not hits(res, "PQC-01") and hits(res, "PQC-03")["read"][0] == "medium"
+
+
+def test_missing_address_is_not_proof_of_a_wide_rule() -> None:
+    """A rule that a flow without a stated address could explain is a question. One that none could explain is not."""
+    assert review(_firewall([_ALLOW, _DENY]))["verdict"] == "no_open_findings"
+    for i in (0, 1):
+        d = _firewall([_ALLOW, {**_ALLOW, "port": 23}, _DENY])
+        del d["workloads"][i]["address"]
+        res = review(d)
+        assert list(hits(res, "POL-01")) == ["rule-2"] and "read" in hits(res, "POL-07", "unknown")
+    d["segments"][1]["cidrs"] = ["203.0.113.0/24"]  # the missing address is in here, so rule 1 cannot be for it
+    assert set(hits(review(d), "POL-01")) == {"rule-1", "rule-2"}
+    assert "read" in hits(review(d), "POL-02")  # and nothing lets the flow through
+
+
+def test_missing_address_inside_one_segment_is_asked_when_a_rule_depends_on_it() -> None:
+    d = _firewall([_ALLOW, {**_ALLOW, "src": "192.0.2.10", "dst": "192.0.2.11", "port": 9000}, _DENY])
+    d["workloads"].append({**d["workloads"][0], "id": "peer"})
+    del d["workloads"][-1]["address"]
+    d["flows"].append({**d["flows"][0], "id": "near", "src": d["workloads"][0]["id"], "dst": "peer", "port": 9000})
+    res = review(d)
+    assert not hits(res, "POL-01") and "near" in hits(res, "POL-07", "unknown")
+    d["workloads"][-1]["address"] = "192.0.2.12"
+    assert "rule-2" in hits(review(d), "POL-01")
+
+
+@pytest.mark.parametrize("name", ["design", "policy-1", "rule-12"])
+def test_names_the_report_uses_itself_are_refused(name: str) -> None:
+    d = good()
+    d["workloads"].append({**d["workloads"][0], "id": name})
+    with pytest.raises(seg.DesignError, match="the report uses itself"):
+        review(d)
+
+
+def test_an_exception_for_the_design_itself_works_with_aliases() -> None:
+    d = with_("operations.rollback_plan", "no")
+    d["exceptions"] = [{"id": "x", "rule": "OPS-02", "targets": ["design"], "owner": "team", "control": "manual steps", "expires": "2027-06-30"}]
+    assert review(d)["verdict"] == review(d, alias_ids=True)["verdict"] == "no_open_findings"
