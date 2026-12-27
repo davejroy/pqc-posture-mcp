@@ -21,7 +21,9 @@ Reference: https://kubernetes.io/docs/concepts/services-networking/network-polic
 
 from __future__ import annotations
 
+import bisect
 import ipaddress
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from typing import Any
 
@@ -279,30 +281,78 @@ def _block(peer: dict[str, Any], what: str) -> tuple[Net, list[Net]]:
     if peer.get("podSelector") is not None or peer.get("namespaceSelector") is not None:
         raise NetworkPolicyError(f"{what}: ipBlock cannot be combined with selectors")
     block = _known(_dict(peer["ipBlock"], f"{what} ipBlock"), {"cidr", "except"}, f"{what} ipBlock")
-    return _net(block.get("cidr"), f"{what} ipBlock.cidr"), [
-        _net(x, f"{what} ipBlock.except") for x in _list(block.get("except"), f"{what} ipBlock.except")]
+    holes = [_net(x, f"{what} ipBlock.except") for x in _list(block.get("except"), f"{what} ipBlock.except")]
+    if len(holes) > 1:  # joined, so two halves of a network leave out the whole of it
+        v4 = ipaddress.collapse_addresses(h for h in holes if isinstance(h, ipaddress.IPv4Network))
+        v6 = ipaddress.collapse_addresses(h for h in holes if isinstance(h, ipaddress.IPv6Network))
+        holes = [*v4, *v6]
+    return _net(block.get("cidr"), f"{what} ipBlock.cidr"), holes
 
 
-def _covers(peer: dict[str, Any], what: str, nets: tuple[Net, ...]) -> str:
-    """all, some or none of ``nets`` fall inside the ipBlock.
+Span = tuple[int, int, int]  # IP version, first address, last address
+
+
+def span(net: Net) -> Span:
+    return net.version, int(net.network_address), int(net.broadcast_address)
+
+
+def _left(cidr: Net, holes: list[Net]) -> tuple[Span, ...]:
+    """What an ipBlock still allows once its ``except`` entries are taken out, in order."""
+    version, at, end = span(cidr)
+    out: list[Span] = []
+    for _, lo, hi in sorted(span(h) for h in holes if h.version == version):
+        if lo > at:
+            out.append((version, at, min(lo - 1, end)))
+        at = max(at, hi + 1)
+        if at > end:
+            return tuple(out)
+    return (*out, (version, at, end))
+
+
+def _size_of(spans: tuple[Span, ...]) -> int:
+    return sum(hi - lo + 1 for _, lo, hi in spans)
+
+
+def _anyone(cidr: Net, left: tuple[Span, ...]) -> bool:
+    """A block over every address, unless its ``except`` entries leave half of them or less."""
+    return cidr.prefixlen == 0 and 2 * _size_of(left) > cidr.num_addresses
+
+
+def touches(spans: tuple[Span, ...], net: Net) -> bool:
+    """Does any address of ``net`` fall inside the ordered spans of one IP version?"""
+    version, lo, hi = span(net)
+    i = bisect.bisect_right(spans, (version, hi, 1 << 128)) - 1
+    return i >= 0 and spans[i][0] == version and spans[i][2] >= lo
+
+
+def inside(spans: tuple[Span, ...], nets: Iterable[Net]) -> bool:
+    """Is every address of the spans covered by ``nets`` taken together?"""
+    cover: list[Span] = []
+    for version, lo, hi in sorted(map(span, nets)):
+        if cover and cover[-1][0] == version and lo <= cover[-1][2] + 1:
+            cover[-1] = (version, cover[-1][1], max(hi, cover[-1][2]))
+        else:
+            cover.append((version, lo, hi))
+    for version, lo, hi in spans:
+        i = bisect.bisect_right(cover, (version, lo, 1 << 128)) - 1
+        if i < 0 or cover[i][0] != version or cover[i][2] < hi:
+            return False
+    return True
+
+
+def _covers(cidr: Net, holes: list[Net], left: tuple[Span, ...], net: Net) -> str:
+    """all, some or none of ``net`` falls inside an ipBlock that still allows ``left``.
 
     For INTERNET, ``except`` may name private ranges and small public ones, such as a list of bad addresses.
     """
-    cidr, holes = _block(peer, what)
-    if nets == INTERNET:
-        if cidr.prefixlen or cidr.version == 6:  # an IPv6-only block leaves the IPv4 internet out
-            return "none" if is_private(cidr) else "some"
-        return "some" if any(h.prefixlen <= 8 and not is_private(h) for h in holes) else "all"
-    seen = set()
-    for net in nets:
-        if net.version != cidr.version or not net.overlaps(cidr) or any(
-                h.version == net.version and net.subnet_of(h) for h in holes):  # type: ignore[arg-type]
-            seen.add("none")
-        elif net.subnet_of(cidr) and not any(h.version == net.version and h.overlaps(net) for h in holes):  # type: ignore[arg-type]
-            seen.add("all")
-        else:
-            seen.add("some")
-    return seen.pop() if len(seen) == 1 else "some"
+    if (net,) == INTERNET:
+        if cidr.version == 6 or all(inside((x,), NOT_PUBLIC) for x in left):
+            return "some" if cidr.version == 6 and left else "none"  # an IPv6-only block leaves the IPv4 internet out
+        return "some" if cidr.prefixlen or any(h.prefixlen <= 8 and not is_private(h) for h in holes) else "all"
+    if not touches(left, net):
+        return "none"
+    version, lo, hi = span(net)
+    return "all" if any(v == version and a <= lo and hi <= b for v, a, b in left) else "some"
 
 
 def _peer(raw: Any, policy: Policy) -> dict[str, Any]:
@@ -314,20 +364,15 @@ def _peer(raw: Any, policy: Policy) -> dict[str, Any]:
     return peer
 
 
-def _peer_matches(peer: dict[str, Any], policy: Policy, other: Pod) -> str:
-    """yes, no, or maybe for an ipBlock that covers the pod's address."""
+def _peer_matches(peer: dict[str, Any], policy: Policy, other: Pod) -> bool:
+    """Do the selectors of a peer pick this pod?"""
     what = f"policy {policy.index} peer"
-    if peer.get("ipBlock") is not None:
-        if not other.address:
-            _block(peer, what)  # still refuse a malformed block
-            return "no"
-        return "no" if _covers(peer, what, (_net(other.address, "address"),)) == "none" else "maybe"
     if peer.get("namespaceSelector") is not None:
         if not selector_matches(peer["namespaceSelector"], other.namespace_labels, f"{what} namespaceSelector"):
-            return "no"
+            return False
     elif other.namespace != policy.namespace:
-        return "no"
-    return "yes" if selector_matches(peer.get("podSelector"), other.labels, f"{what} podSelector") else "no"
+        return False
+    return selector_matches(peer.get("podSelector"), other.labels, f"{what} podSelector")
 
 
 def rule_ports(rule: dict[str, Any], policy: Policy, dst: Pod | None) -> tuple[PortSpace, bool]:
@@ -383,17 +428,24 @@ class _Rule:
     matches: dict[int, tuple[bool, bool]] = field(default_factory=dict)  # pod -> (match, match with ipBlock counted)
     spaces: dict[int, tuple[PortSpace, bool]] = field(default_factory=dict)  # destination pod -> ports
     covers: dict[Net, str] = field(default_factory=dict)  # outside network -> all, some or none
+    blocks: list[tuple[Net, list[Net], tuple[Span, ...]]] | None = None  # each ipBlock and what it still allows
+
+    def ip_blocks(self) -> list[tuple[Net, list[Net], tuple[Span, ...]]]:
+        if self.blocks is None:  # read once, because an except list can be long
+            found = [_block(x, f"policy {self.policy.index} peer") for x in self.peers if x.get("ipBlock") is not None]
+            self.blocks = [(cidr, holes, _left(cidr, holes)) for cidr, holes in found]
+        return self.blocks
 
     def reach(self, net: Net) -> str:
         """How much of an outside network this rule's ipBlocks cover."""
         hit = self.covers.get(net)
         if hit is None:
-            seen = {_covers(x, f"policy {self.policy.index} peer", (net,)) for x in self.peers if x.get("ipBlock") is not None}
+            seen = {_covers(cidr, holes, left, net) for cidr, holes, left in self.ip_blocks()}
             hit = self.covers[net] = "all" if "all" in seen else "some" if "some" in seen else "none"
         return hit
 
     def everyone(self) -> bool:
-        return not self.peers or any(_block(x, "peer")[0].prefixlen == 0 for x in self.peers if x.get("ipBlock") is not None)
+        return not self.peers or any(_anyone(cidr, left) for cidr, _, left in self.ip_blocks())
 
 
 class Evaluator:
@@ -446,8 +498,10 @@ class Evaluator:
             for r in chosen:
                 match = r.matches.get(id(other))
                 if match is None:
-                    each = [_peer_matches(x, r.policy, other) for x in r.peers]
-                    match = r.matches[id(other)] = (not each or any(m == "yes" for m in each), not each or any(m != "no" for m in each))
+                    here = _net(other.address, "address") if other.address else None
+                    by_address = any(here is not None and touches(left, here) for _, _, left in r.ip_blocks())
+                    sure = not r.peers or any(_peer_matches(x, r.policy, other) for x in r.peers if x.get("ipBlock") is None)
+                    match = r.matches[id(other)] = (sure, sure or by_address)
                 if not match[1]:
                     continue
                 ports, unk = self._ports(r, dst)
@@ -523,28 +577,33 @@ def namespace_label_keys(policies: list[Policy]) -> set[str]:
 
 @dataclass(frozen=True)
 class Opening:
-    """One rule that opens more than named peers. ``blocks`` is empty for a rule open to everyone or to every pod."""
+    """One rule that opens more than named peers. ``blocks`` is empty for a rule open to everyone or to every pod.
+
+    It holds what one ipBlock allows after its ``except`` entries, in order and without overlaps.
+    """
     policy: Policy
     direction: str
     rule: dict[str, Any]
     kind: str  # everyone, pods, wide or block
-    blocks: tuple[Net, ...] = ()
+    blocks: tuple[Span, ...] = ()
 
 
 def openings(policies: list[Policy], v4_prefix: int = 15, v6_prefix: int = 47) -> list[Opening]:
-    """Rules open to everyone, to every pod of the cluster, or to an ipBlock. ``wide`` marks a block at least that wide."""
+    """Rules open to everyone, to every pod of the cluster, or to an ipBlock. ``wide`` marks a block with at least that many addresses."""
     out: list[Opening] = []
     for pol in policies:
         for direction in sorted(pol.types, reverse=True):
             for rule, peers in _way(pol, direction):
-                blocks = [_block(x, f"policy {pol.index} peer")[0] for x in peers if x.get("ipBlock") is not None]
-                if not peers or any(b.prefixlen == 0 for b in blocks):
+                found = [_block(x, f"policy {pol.index} peer") for x in peers if x.get("ipBlock") is not None]
+                blocks = [(cidr, _left(cidr, holes)) for cidr, holes in found]
+                if not peers or any(_anyone(*b) for b in blocks):
                     out.append(Opening(pol, direction, rule, "everyone"))
                     continue
                 if any(x.get("namespaceSelector") is not None and not any(_dict(x["namespaceSelector"], "namespaceSelector").values())
                        and not any(_dict(x.get("podSelector"), "podSelector").values()) for x in peers):
                     out.append(Opening(pol, direction, rule, "pods"))
-                for b in blocks:
-                    wide = b.prefixlen <= (v4_prefix if b.version == 4 else v6_prefix)
-                    out.append(Opening(pol, direction, rule, "wide" if wide else "block", (b,)))
+                for cidr, left in blocks:
+                    wide = _size_of(left) >= 1 << (32 - v4_prefix if cidr.version == 4 else 128 - v6_prefix)
+                    if left:
+                        out.append(Opening(pol, direction, rule, "wide" if wide else "block", left))
     return out

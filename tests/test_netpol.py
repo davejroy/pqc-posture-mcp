@@ -4,6 +4,7 @@
 
 from __future__ import annotations
 
+import ipaddress
 import random
 from typing import Any
 
@@ -300,3 +301,27 @@ def test_matches_a_brute_force_reading() -> None:
                 got = ev.allowed(a, b)[0].get("TCP", [])
                 for port in range(0, 16):
                     assert any(lo <= port <= hi for lo, hi in got) == _oracle(docs, a, b, port)
+
+
+def test_address_block_math_matches_brute_force() -> None:
+    rnd = random.Random(7)  # noqa: S311 - repeatable test data, not a secret
+    base = int(ipaddress.ip_address("10.3.4.0"))
+
+    def net() -> Any:
+        size = rnd.randint(26, 32)
+        return ipaddress.ip_network((base + (rnd.randrange(64) >> (32 - size) << (32 - size)), size))
+
+    def hosts(*nets: Any) -> set[int]:
+        return {a for x in nets for a in range(int(x.network_address), int(x.broadcast_address) + 1)}
+
+    for _ in range(1500):
+        cidr, far, holes = net(), net(), [net() for _ in range(rnd.randint(0, 6))]
+        nets = [net() for _ in range(rnd.randint(0, 4))]
+        want = hosts(cidr) - hosts(*holes)
+        got, joined = n._block({"ipBlock": {"cidr": str(cidr), "except": [str(h) for h in holes]}}, "x")
+        left = n._left(got, joined)
+        assert {a for _, lo, hi in left for a in range(lo, hi + 1)} == want
+        assert n.touches(left, far) == bool(want & hosts(far))
+        assert n.inside(left, nets) == (want <= hosts(*nets))
+        expected = "all" if hosts(far) <= want else "some" if hosts(far) & want else "none"
+        assert n._covers(got, joined, left, far) == expected

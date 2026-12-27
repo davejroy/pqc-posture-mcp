@@ -1290,6 +1290,9 @@ class _Review:
         expanded = 0
         for f in self.d.flows.values():
             ins, outs = [a for a in self.members(f.src) if a in pods], [b for b in self.members(f.dst) if b in pods]
+            if (ins or outs) and not _space(f):
+                self.need(None, "POL-07", f.id, f"NetworkPolicy only covers TCP, UDP and SCTP, so this check says nothing about {f.proto}. "
+                          "Does the network plugin allow it, and only here?")
             expanded += len(ins) * len(outs)
             if expanded > MAX_EXPANDED_FLOWS:
                 raise DesignError("whole-segment flows expand to too many workload pairs; name the workloads or split the design")
@@ -1343,11 +1346,12 @@ class _Review:
         """Rules that open more than named peers, unless a listed flow needs exactly that."""
         declared = [ipaddress.ip_network(c) for s in self.d.segments.values() for c in self._inside(s)]
         chosen: dict[tuple[int, str], list[str]] = {}
-        needed: dict[tuple[str, str, str, tuple[netpol.Net, ...]], netpol.PortSpace] = {}
-        known: dict[tuple[str, str, tuple[netpol.Net, ...]], bool] = {}
+        needed: dict[tuple[str, str, str, int], netpol.PortSpace] = {}
+        known: dict[tuple[str, str, int], bool] = {}
+        numbers: dict[tuple[netpol.Span, ...], int] = {}  # a short name for each set of addresses
 
-        def uses(far: str, x: netpol.Opening) -> bool:
-            key = (far, x.kind, x.blocks)
+        def uses(far: str, x: netpol.Opening, block: int) -> bool:
+            key = (far, x.kind, block)
             if key not in known:
                 known[key] = self._uses(far, x)
             return known[key]
@@ -1356,11 +1360,12 @@ class _Review:
             if key not in chosen:
                 chosen[key] = [w for w, p in pods.items() if netpol.selecting([x.policy], p, x.direction)]
             left = []
+            block = numbers.setdefault(x.blocks, len(numbers))
             for w in chosen[key]:
-                want = (w, x.direction, x.kind, x.blocks)  # the kind too: "everyone" and "pods" both have no blocks
+                want = (w, x.direction, x.kind, block)  # the kind too: "everyone" and "pods" both have no blocks
                 if want not in needed:
                     needed[want] = netpol.union([
-                        space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x)])
+                        space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x, block)])
                 ports, _ = netpol.rule_ports(x.rule, x.policy, pods[w] if x.direction == "Ingress" else None)
                 if netpol.subtract(ports, needed[want]):
                     left.append(w)
@@ -1369,7 +1374,7 @@ class _Review:
             way = f"{x.direction.lower()} {'to' if x.direction == 'Egress' else 'from'}"
             if x.kind == "block":
                 # A block over declared addresses is compared with those one by one. This one covers none of them.
-                if not any(d.version == b.version and d.overlaps(b) for b in x.blocks for d in declared):
+                if not any(netpol.touches(x.blocks, d) for d in declared):
                     self.add("POL-01", "high", f"policy-{x.policy.index}", f"{way} an ipBlock that no listed flow uses")
                 continue
             guarded = x.direction == "Ingress" and any(self.is_control(w) or self.segment_of(w).tier == "sensitive" for w in left)
@@ -1379,11 +1384,11 @@ class _Review:
     def _uses(self, far: str, x: netpol.Opening) -> bool:
         """Does a flow with this far end need the opening? A wide block has to be needed in full."""
         if self._anywhere(far):
-            return x.kind == "everyone" or (x.kind == "block" and not any(netpol.is_private(b) for b in x.blocks))
+            return x.kind == "everyone" or (x.kind == "block" and not any(netpol.inside((b,), netpol.NOT_PUBLIC) for b in x.blocks))
         nets = [ipaddress.ip_network(a) for a in self._addresses(far)]
         if x.kind == "block":
-            return any(n.version == b.version and n.overlaps(b) for n in nets for b in x.blocks)
-        return bool(x.blocks) and all(any(n.version == b.version and b.subnet_of(n) for n in nets) for b in x.blocks)  # type: ignore[arg-type]
+            return any(netpol.touches(x.blocks, n) for n in nets)
+        return bool(x.blocks) and netpol.inside(x.blocks, nets)
 
     def _outside_the_cluster(self, ev: netpol.Evaluator, pods: dict[str, netpol.Pod]) -> None:
         """Flows and openings with one end in Kubernetes and the other end somewhere else."""

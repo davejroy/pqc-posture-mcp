@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import ast
 import copy
+import ipaddress
 import json
 import os
 import random
@@ -745,6 +746,44 @@ def test_wide_block_is_fine_when_a_flow_lists_all_of_it() -> None:
     assert review(d)["verdict"] == "no_open_findings"
     d["segments"][-1]["cidrs"] = ["172.16.5.0/24"]
     assert "policy-1" in hits(review(d), "POL-06")
+
+
+def test_ip_block_exceptions_count_before_the_block_is_judged() -> None:
+    def judged(block: dict[str, Any], far: list[str] | None) -> Any:
+        d = _k8s()
+        for i, ip in enumerate(("10.200.0.1", "10.200.0.2", "10.200.0.3", "10.200.0.4")):
+            d["workloads"][i]["address"] = ip
+        if far is not None:
+            d["segments"].append({"id": "branch", "tier": "untrusted", "cidrs": far})
+            d["flows"].append({**d["flows"][0], "id": "in", "src": "branch", "dst": "data", "port": 443})
+        d["network_policies"][1]["spec"]["ingress"].append({"from": [{"ipBlock": block}], "ports": [{"port": 443}]})
+        res = review(d)
+        return res["verdict"], res["findings"]
+
+    for big, small in (("10.0.0.0/8", "10.3.4.0/24"), ("0.0.0.0/0", "10.3.4.0/24"), ("8.0.0.0/5", "10.0.0.0/8"), ("192.0.0.0/16", "192.0.2.0/25")):
+        keep = ipaddress.ip_network(small)
+        holes = [str(x) for x in ipaddress.ip_network(big).address_exclude(keep)]  # type: ignore[arg-type]
+        halves = [str(x) for x in keep.subnets()]
+        for far in ([small], halves, ["172.16.0.0/24"], None):
+            assert judged({"cidr": big, "except": holes}, far) == judged({"cidr": small}, far)
+        if small == "10.3.4.0/24":  # it touches no other declared address
+            assert not [f for f in judged({"cidr": big, "except": holes}, halves)[1] if f["rule"].startswith("POL")]
+    # Nothing left over opens nothing.
+    assert judged({"cidr": "10.3.4.0/24", "except": ["10.3.4.0/25", "10.3.4.128/25"]}, None)[0] == "no_open_findings"
+
+
+@pytest.mark.parametrize("proto", ["icmp", "icmpv6", "esp", "ah"])
+def test_a_protocol_network_policy_does_not_cover_is_a_question(proto: str) -> None:
+    d = _k8s()
+    d["flows"][0].update(proto=proto)
+    del d["flows"][0]["port"]
+    for pol in d["network_policies"]:
+        pol["spec"].update(ingress=[], egress=[])
+    res = review(d)
+    assert res["verdict"] == "incomplete" and proto in hits(res, "POL-07", "unknown")["read"][1]
+    d["workloads"][0]["k8s"] = d["workloads"][1]["k8s"] = "no"  # outside Kubernetes the question makes no sense
+    del d["network_policies"]
+    assert "read" not in hits(review(d), "POL-07", "unknown")
 
 
 def test_namespace_labels_belong_to_the_namespace() -> None:

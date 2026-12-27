@@ -147,8 +147,10 @@ Addresses that appear in two segments, or outside their own, are a question in b
 **Kubernetes.** Every pair of declared pods is compared in both directions. A flow with one end outside the cluster is checked on the pod's side.
 
 - A rule without `from` or `to` matches everyone, and `namespaceSelector: {}` matches every pod. Both are reported (POL-06). An open rule is not reported when listed flows to or from the internet need all of its ports.
+- `except` entries are taken out of an `ipBlock` before anything else is judged.
 - An `ipBlock` wider than /16 (IPv6: /48) is reported (POL-06), unless a listed flow covers all of it. A narrower one that covers nothing declared and no listed flow is reported as POL-01.
 - An `ipBlock` that is a little wider than the listed address, and touches nothing else you declared, is not reported.
+- NetworkPolicy covers TCP, UDP and SCTP only. A flow with another protocol, such as `icmp` or `esp`, is a question.
 - An `ipBlock` that covers a declared pod's address is a question, not a pass. Whether it matches a pod depends on the network plugin. Leave the pod range out with `except`, or use a selector.
 - Unknown keys, unquoted label values and two policies with the same name are refused.
 
