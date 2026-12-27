@@ -57,18 +57,31 @@ def main() -> int:
         data["tokens"] = [t for t in data["tokens"] if t.get("client_id") != a.client_id]
     data["tokens"].append({"client_id": a.client_id, "sha512": digest, "scopes": scopes, "expires": expires})
     path.parent.mkdir(parents=True, exist_ok=True)
+    out = Path(a.out) if a.out else None
+    if out and out.resolve() == path.resolve():
+        ap.error("--out and --tokens-file must be distinct")
+    # Stage the hash registry privately. Deployment assigns the service group.
     fd, tmp = tempfile.mkstemp(dir=path.parent, prefix=".tokens-")
-    with os.fdopen(fd, "w") as fh:
-        json.dump(data, fh, indent=2)
-    os.chmod(tmp, 0o640)
-    os.replace(tmp, path)
-
-    if a.out:
-        out = Path(a.out)
-        fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    created = False
+    try:
         with os.fdopen(fd, "w") as fh:
-            fh.write(token + "\n")
-        print(f"token written to {out} (0600). Store it in your secrets manager, then: shred -u {out}")
+            json.dump(data, fh, indent=2)
+        if out:
+            # Never follow a link or reuse another file's permissions.
+            token_fd = os.open(out, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            created = True
+            with os.fdopen(token_fd, "w") as fh:
+                fh.write(token + "\n")
+        os.replace(tmp, path)
+    except OSError as exc:
+        if created and out:
+            out.unlink(missing_ok=True)
+        ap.error(f"could not issue token: {exc}")
+    finally:
+        Path(tmp).unlink(missing_ok=True)
+
+    if out:
+        print(f"token written to {out} (0600 on POSIX). Store it in your secrets manager, then: shred -u {out}")
     else:
         print(token)
     print(f"hash recorded for {a.client_id} in {path}: sha512 {digest[:16]}... scopes {scopes} expires {expires}",

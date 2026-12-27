@@ -33,6 +33,8 @@ python3 scripts/gen_token.py --client-id ai-gateway --scopes skills:read --days 
 sudo chown root:10001 secrets/*.json && sudo chmod 0640 secrets/*.json
 ```
 
+Use a private directory and a new, unused output filename for each rotation. The generator refuses existing output files and symlinks. On POSIX the replacement hash registry starts owner-only. Repeat the service group and mode step above after every rotation before reloading the service. On Windows restrict the directory ACL before use.
+
 Store both token values in your secrets manager, test that they come back, then `shred -u ~/pqc-gateway.token ~/skills-gateway.token`. The JSON files hold only SHA-512 hashes.
 
 ## 4. Reverse proxy

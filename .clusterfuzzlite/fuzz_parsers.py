@@ -8,11 +8,11 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import atheris  # type: ignore[import-not-found]
+
 ROOT_SRC = Path(__file__).resolve().parent.parent / "src"
 if str(ROOT_SRC) not in sys.path:
     sys.path.insert(0, str(ROOT_SRC))
-
-import atheris  # type: ignore[import-not-found]
 
 with atheris.instrument_imports():
     from pqc_posture_mcp import codescan, fw_verify, scope, untrusted, zt_graph

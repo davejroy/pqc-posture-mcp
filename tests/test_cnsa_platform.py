@@ -19,6 +19,28 @@ from pqc_remote_mcp.server import create_server as create_remote
 ROOT = Path(__file__).resolve().parents[1]
 
 
+def test_cli_reports_secret_metadata_only(tmp_path, capsys):
+    source = tmp_path / "input"
+    source.mkdir()
+    marker = "abcd1234fedc9876" * 3
+    (source / "config.js").write_text(f'const signing_key = "{marker}";', encoding="utf-8")
+    argv = [str(source), "--format", "json", "--fail-on", "high"]
+    for fmt in scan_cli._EMIT_FORMATS:
+        argv.extend(["--emit", f"{fmt}={tmp_path / fmt}"])
+    assert scan_cli.main(argv) == 1
+    streams = capsys.readouterr()
+    hits = json.loads(streams.out)["secrets_found"]
+    assert len(hits) == 1 and set(hits[0]) == {"file", "line", "kind"}
+    assert marker not in streams.out + streams.err
+    for fmt in scan_cli._EMIT_FORMATS:
+        report = (tmp_path / fmt).read_text(encoding="utf-8")
+        assert report and marker not in report
+    saved = tmp_path / "saved"
+    assert scan_cli.main([*argv, "--output", str(saved)]) == 1
+    assert json.loads(saved.read_text(encoding="utf-8"))["secrets_found"] == hits
+    assert marker not in saved.read_text(encoding="utf-8")
+
+
 def test_cnsa_score_and_exporters_with_xss_and_secret_protection():
     findings = [
         {
