@@ -345,7 +345,7 @@ class AuditMiddleware(Middleware):
                 self._open_chain(state, at_start=False, previous=(state.seq, state.prev))
             self._append(state, record, level)
 
-    async def on_call_tool(self, context: MiddlewareContext, call_next):  # type: ignore[override]
+    async def on_call_tool(self, context: MiddlewareContext, call_next):
         args = getattr(context.message, "arguments", None) or {}
         record: dict[str, Any] = {
             "ts": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),

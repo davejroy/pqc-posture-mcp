@@ -738,11 +738,11 @@ def test_msvcrt_lock_retry_timeout_and_unlock(st: sm.Store, tmp_path: Path, monk
         os.close(fd)
 
 
-def test_no_lock_backend_is_a_no_op(st: sm.Store, monkeypatch):
+def test_no_lock_backend_fails_closed(st: sm.Store, monkeypatch):
     monkeypatch.setattr(sm, "fcntl", None)
     monkeypatch.setattr(sm, "msvcrt", None)
-    assert st._flock(7, exclusive=True) is None
-    assert st._funlock(7) is None
+    with pytest.raises(sm.StoreError, match="locking is unsupported"):
+        st._flock(7, exclusive=True)
 
 
 # ---------------------------------------------------------------------------

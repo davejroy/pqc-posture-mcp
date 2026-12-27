@@ -816,6 +816,8 @@ class Store:
                     if time.monotonic() >= deadline:
                         raise StoreError(f"store lock timed out after {LOCK_TIMEOUT_S:.0f}s") from exc
                     time.sleep(0.02)
+        else:
+            raise StoreError("store locking is unsupported on this platform")
 
     def _funlock(self, fd: int) -> None:
         if fcntl is not None:
