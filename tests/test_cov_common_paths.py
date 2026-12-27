@@ -715,6 +715,12 @@ def test_windows_fips_policy_is_unknown_when_the_key_is_missing_or_not_windows(m
     assert fips._windows_fips_policy() is None
 
 
+def test_windows_fips_policy_is_unknown_when_registry_value_is_malformed(monkeypatch):
+    monkeypatch.setattr(fips, "os", SimpleNamespace(name="nt", environ=os.environ))
+    monkeypatch.setitem(sys.modules, "winreg", _fake_winreg(value="not-an-integer"))
+    assert fips._windows_fips_policy() is None
+
+
 def _patch_backend(monkeypatch, **attrs):
     from cryptography.hazmat.backends.openssl import backend
 

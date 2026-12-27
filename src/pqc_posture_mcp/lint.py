@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import re
 from dataclasses import asdict, dataclass
+from typing import Any
 
 import yaml
 
@@ -290,7 +291,7 @@ def lint_config(kind: str, text: str, profile: str = "S", role: str = "m2m") -> 
         findings.insert(0, Finding("SECRET-00", "high", "Secret material was present in the input (values not echoed)",
                                    "Redact keys before linting. If this text passed through a cloud model, rotate those secrets"))
     failed = any(x.severity == "high" for x in findings)
-    result = {
+    result: dict[str, Any] = {
         "kind": kind, "profile": profile, "role": role, "grade": grade,
         "verdict": "fail" if failed else "pass",
         "secrets_detected": secrets,

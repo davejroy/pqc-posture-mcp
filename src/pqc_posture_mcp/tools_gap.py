@@ -47,7 +47,7 @@ RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "o
 RO_NET = {**RO, "openWorldHint": True}
 HOST = Annotated[str, Field(description="Hostname or IP you own or are authorized to test", max_length=253)]
 TIMEOUT = Annotated[float, Field(ge=0.5, le=15, description="Per-connection timeout in seconds")]
-AUTHORIZED = Annotated[bool, Field(
+AUTHORIZED = Annotated[bool, Field(strict=True,
     description="Set true only if you own or are authorized in writing to probe this target. Refused otherwise."
 )]
 MAX_PEM = 200_000
@@ -99,6 +99,8 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
         try:
             if pem:
                 return attach_integrity(certs.inspect_pem(pem))
+            if not host:
+                raise ToolError("give exactly one of host or pem")
             _require_authorized(authorized_to_scan)
             addr, addrs = _target(host, port)
             out = certs.inspect_endpoint(addr, port, sni or (None if _is_ip(host) else host), timeout)
@@ -169,6 +171,8 @@ def register(mcp: FastMCP, db: Store, write_auth=None) -> None:  # noqa: C901 - 
             raise ToolError("give exactly one of files or directory")
         try:
             batch = codescan.collect_dir(directory) if directory else files
+            if batch is None:
+                raise ToolError("give exactly one of files or directory")
             res = codescan.scan_files(
                 batch,
                 include_info=include_pqc_ready,

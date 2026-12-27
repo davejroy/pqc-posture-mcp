@@ -19,6 +19,7 @@ import os
 import re
 import urllib.parse
 import urllib.request
+from typing import TypedDict
 
 from pqc_posture_mcp.untrusted import sanitize_text
 
@@ -46,6 +47,17 @@ class CmvpError(ValueError):
     pass
 
 
+class _ParsedCertificate(TypedDict):
+    module: str | None
+    standard: str | None
+    status: str | None
+    sunset: str | None
+    validated: str | None
+    lab: str | None
+    pqc: list[str]
+    parsed_fields: list[str]
+
+
 def lookup_enabled() -> bool:
     return os.environ.get("PQC_ENABLE_CMVP_LOOKUP", "").strip() in ("1", "true", "yes")
 
@@ -61,19 +73,21 @@ def _field(text: str, label: str, stop: str) -> str | None:
     return sanitize_text(m.group(1).strip(), max_len=200) if m else None
 
 
-def parse_certificate_page(page: str) -> dict:
+def parse_certificate_page(page: str) -> _ParsedCertificate:
     """Best effort parse of a CMVP certificate page. Unknown fields are None."""
     text = _text(page)
     stops = r"Validation Dates|Sunset Date|Standard|Status|Overall Level|Caveat|Security Level|Module Name|Module Type|Embodiment|Description|Tested Configuration|Approved Algorithms|Vendor|Lab|$"
-    out = {
+    out: _ParsedCertificate = {
         "module": _field(text, r"Module Name", stops),
         "standard": _field(text, r"(?<!Sunset )Standard", stops),
         "status": _field(text, r"(?<!Overall )Status", stops),
         "sunset": _field(text, r"Sunset Date", stops),
         "validated": _field(text, r"Validation Dates", stops),
         "lab": _field(text, r"\bLab", stops),
+        "pqc": [],
+        "parsed_fields": [],
     }
-    found = []
+    found: list[str] = []
     for name in PQC_NAMES:
         if re.search(rf"(?<![A-Za-z]){re.escape(name)}(?![A-Za-z])", text):
             found.append(name)

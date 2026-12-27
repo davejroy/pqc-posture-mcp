@@ -99,7 +99,10 @@ def _placeholders(body: str, given: dict[str, str]) -> tuple[str, dict[str, str]
         pat = re.compile(r"<\s*" + re.escape(key) + r"\s*>", re.I)
         if pat.search(body):
             value = str(rest.pop(key)).replace("\n", " ")
-            body = pat.sub(lambda _m, v=value: v, body)  # literal value: re.sub would read \1, \g<0>, \n in a plain string
+            def literal_replacement(_match: re.Match[str], replacement: str = value) -> str:
+                return replacement
+
+            body = pat.sub(literal_replacement, body)  # literal value: re.sub would read backreferences in a plain string
     if "date" in rest and "(date, owner)" in body:
         body = body.replace("(date, owner)", f"({rest.pop('date')}, {rest.pop('owner', '')})".replace(", )", ")"))
     return body, rest
@@ -116,8 +119,8 @@ def render(tpl: Template, given: dict[str, str]) -> str:
         extra = [k for k in given if k not in FIREWALL_FIELDS]
         if extra:
             raise TemplateError(f"unknown field(s) {extra}; fields: {FIREWALL_FIELDS}")
-        out = FIREWALL_DESC.format(**{k: str(v).replace("|", "/") for k, v in given.items()})
-        return out
+        rendered = FIREWALL_DESC.format(**{k: str(v).replace("|", "/") for k, v in given.items()})
+        return rendered
     body, given = _placeholders(tpl.body, given)
     tpl = Template(tpl.name, tpl.skill, tpl.style, tpl.description, body)
     fields = tpl.fields()
@@ -131,18 +134,18 @@ def render(tpl: Template, given: dict[str, str]) -> str:
         return "\n".join([header, sep, row])
     if tpl.style == "table-form":
         lines = tpl.body.splitlines()
-        out = lines[:3]
+        table_lines = lines[:3]
         for line in lines[3:]:
             cells = [c.strip() for c in line.strip().strip("|").split("|")]
             label = cells[0] if cells else ""
-            out.append(f"| {label} | {cell(vals.get(label, ''))} |" if label else line)
-        return "\n".join(out)
-    out = []
+            table_lines.append(f"| {label} | {cell(vals.get(label, ''))} |" if label else line)
+        return "\n".join(table_lines)
+    output_lines: list[str] = []
     for line in tpl.body.splitlines():
         if ":" in line and not line.startswith("|"):
-            label, rest = line.split(":", 1)
-            v = vals.get(label.strip())
-            out.append(f"{label}: {v}" if v is not None else line)
+            label, _ = line.split(":", 1)
+            value = vals.get(label.strip())
+            output_lines.append(f"{label}: {value}" if value is not None else line)
         else:
-            out.append(line)
-    return "\n".join(out)
+            output_lines.append(line)
+    return "\n".join(output_lines)

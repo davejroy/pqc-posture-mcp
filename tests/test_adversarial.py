@@ -1816,6 +1816,37 @@ async def test_cbom_record_probe_requires_a_json_boolean(store, authorization):
     assert "authorized_to_scan" in message and "JSON boolean" in message
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization", [1, "true"])
+@pytest.mark.parametrize(
+    ("surface", "tool_name", "arguments"),
+    [
+        ("v2", "pqc_probe_network", {"protocol": "tls", "host": "not a hostname"}),
+        ("v2", "pqc_inspect_certificates", {"host": "not a hostname"}),
+        ("v2", "pqc_write_cbom", {"action": "record_probe", "host": "not a hostname"}),
+        ("v1", "pqc_probe_tls", {"host": "not a hostname"}),
+        ("v1", "pqc_probe_ssh", {"host": "not a hostname"}),
+        ("v1", "pqc_probe_many", {"targets": []}),
+        ("v1", "pqc_cbom_record_probe", {"host": "not a hostname", "port": 443, "protocol": "tls"}),
+        ("v1", "pqc_inspect_certs", {}),
+        ("v1", "pqc_probe_tls_versions", {"host": "not a hostname"}),
+        ("v1", "pqc_probe_ike", {"host": "not a hostname"}),
+    ],
+)
+async def test_every_public_probe_surface_rejects_coerced_authorization(
+    store, authorization, surface, tool_name, arguments
+):
+    async with Client(create_server(store=store, surface=surface)) as client:
+        result = await client.call_tool(
+            tool_name,
+            {**arguments, "authorized_to_scan": authorization},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    message = " ".join(item.text for item in result.content if hasattr(item, "text"))
+    assert "authorized_to_scan" in message
+
+
 @pytest.mark.parametrize("max_len,marker", [
     (20, "(trunc)"),
     (10, "(trunc)"),

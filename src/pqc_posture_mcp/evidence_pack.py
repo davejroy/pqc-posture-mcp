@@ -15,6 +15,7 @@ import hashlib
 import hmac
 import json
 import os
+from collections.abc import Mapping
 
 from pqc_mcp_common import governance
 from pqc_mcp_common.brand import brand, brand_metadata, markdown_footer, markdown_intro_callout
@@ -97,7 +98,7 @@ def _row(req: dict, assets: list[dict], extra: list[dict], zt: dict | None) -> d
 
 
 def build(assets: list[dict], *, system_name: str, extra_findings: list[dict] | None = None,
-          zt_statuses: dict[str, str] | None = None, today: dt.date | None = None) -> dict:
+          zt_statuses: Mapping[str, str] | None = None, today: dt.date | None = None) -> dict:
     today = today or standards._today()
     extra = [f for f in (extra_findings or []) if isinstance(f, dict)][:200]
     zt = zt_score(zt_statuses) if zt_statuses else None

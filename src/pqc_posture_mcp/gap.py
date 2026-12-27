@@ -140,10 +140,13 @@ def _gap_to(profile: str, service: str, grade: str) -> str:
             return f"none (meets via the documented exception; strict target is {tg})"
         return "none"
     eg, eid = (row or {}).get("exception_grade"), (row or {}).get("exception_id")
-    if eg in RANK and RANK[grade] <= RANK[eg]:
-        return (f"needs {row['min_grade']}; now {grade}. Allowed only under exception {eid or 'n/a'}, "
+    min_grade = row.get("min_grade") if row is not None else None
+    if min_grade is None:
+        return "unknown (profile row has no min_grade)"
+    if row is not None and eg in RANK and RANK[grade] <= RANK[eg]:
+        return (f"needs {min_grade}; now {grade}. Allowed only under exception {eid or 'n/a'}, "
                 "which is not compliance")
-    return f"needs {row['min_grade']} or better; now {grade}"
+    return f"needs {min_grade} or better; now {grade}"
 
 
 def sources_for(fact_ids) -> list[dict]:
@@ -205,7 +208,7 @@ def build_gap(r: dict) -> dict:
                 steps = [{"step": "Ask the vendor or check its documentation for a higher ML-KEM SSH key exchange.", "fact": None}]
     block["next_grade"] = nxt
     block["blocked"] = blocked
-    if blocked:
+    if blocked and row is not None:
         block["blocker_fact_id"] = row.get("blocker_fact_id")
     block.update(extra)
     block["fix_steps"] = [

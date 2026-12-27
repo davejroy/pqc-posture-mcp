@@ -51,9 +51,9 @@ jobs:
         run: |
           uv run ruff check src/ tests/ scripts/
           uv run mypy
-      - name: Type-check SSH probe on Windows and macOS
+      - name: Type-check full production module set on Windows and macOS
         if: matrix.os != 'ubuntu-latest' && matrix.python == '3.14'
-        run: uv run mypy src/pqc_posture_mcp/ssh_probe.py
+        run: uv run mypy
       - name: Run pytest
         shell: bash  # same quoting on Windows as on Linux and macOS
         env:
