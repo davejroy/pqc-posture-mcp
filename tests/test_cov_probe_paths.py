@@ -1506,3 +1506,9 @@ def test_probe_ssh_offered_only_is_explained_and_not_graded(monkeypatch):
     assert any("offered_only" in n and "NEWKEYS" in n for n in res.notes)
     assert res.errors and "would grade H768" in res.errors[0]
 
+
+
+def test_negotiate_one_fails_closed_without_unix_socket(monkeypatch):
+    monkeypatch.delattr(socket, "AF_UNIX", raising=False)
+    monkeypatch.setattr(ssh_probe.tempfile, "mkdtemp", lambda **kwargs: pytest.fail("must not create a relay"))
+    assert ssh_probe._negotiate_one("ssh", "127.0.0.1", 22, KEX, 1.0) == (None, "unsupported_platform")

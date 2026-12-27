@@ -492,8 +492,18 @@ def test_capability_checks_are_cached_and_deadline_bound(monkeypatch):
     assert n <= 6  # one `openssl version` + at most one probe per candidate python
     tls_handshake.clear_capability_cache()
     calls.clear()
-    tls_handshake._openssl35_python(Deadline.after(0.4))
-    assert all(t is not None and t <= 0.4 for _c, t in calls), calls
+    from pqc_posture_mcp.deadline import DeadlineExceeded
+
+    def timeout_within_test_thread(cmd, *a, **kw):
+        if threading.get_ident() == me:
+            calls.append((cmd[0], kw.get("timeout")))
+            raise subprocess.TimeoutExpired(cmd, kw.get("timeout"))
+        return real(cmd, *a, **kw)
+
+    monkeypatch.setattr(tls_handshake.subprocess, "run", timeout_within_test_thread)
+    with pytest.raises(DeadlineExceeded, match="probe deadline exceeded"):
+        tls_handshake._openssl35_python(Deadline.after(0.4))
+    assert len(calls) == 1 and calls[0][1] is not None and 0 < calls[0][1] <= 0.4, calls
 
 
 # --------------------------------------------------------------------------- 9/10. honest TLS grading

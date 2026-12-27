@@ -497,7 +497,8 @@ def _peer_pidfd(sock: socket.socket) -> int | None:
 
 def _peer_is_ssh_child(sock: socket.socket, ssh_pid: int) -> bool:
     pid, uid = _peer_cred(sock)
-    if uid is None or uid != os.getuid():
+    get_uid = getattr(os, "getuid", None)
+    if uid is None or not callable(get_uid) or uid != get_uid():
         return False
     pidfd = _peer_pidfd(sock)
     if pidfd is not None:
@@ -585,9 +586,12 @@ def _relay_until(client: socket.socket, backend: socket.socket, proof: WireProof
 def _negotiate_one(ssh: str, host: str, port: int, kex_name: str,
                    timeout: float) -> tuple[str | None, str]:
     """Relay ssh over a unix socket; accept only the ssh child's pid (SO_PEERCRED)."""
+    unix_family = getattr(socket, "AF_UNIX", None)
+    if not isinstance(unix_family, int):
+        return None, "unsupported_platform"
     tmp = tempfile.mkdtemp(prefix="pqc-ssh-relay-")
     path = os.path.join(tmp, "s")
-    listen = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+    listen = socket.socket(unix_family, socket.SOCK_STREAM)
     proof = WireProof([kex_name])
     proc: subprocess.Popen[bytes] | None = None
     accepted = backend = None

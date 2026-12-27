@@ -1255,6 +1255,11 @@ def test_ssh_negotiate_skipped_off_linux(fake_ssh, monkeypatch):
     assert r.kex_verification == "advertised_unverified"
 
 
+def test_peer_is_ssh_child_fails_closed_without_uid_api(monkeypatch):
+    monkeypatch.delattr(os, "getuid", raising=False)
+    monkeypatch.setattr("pqc_posture_mcp.ssh_probe._peer_cred", lambda sock: (1, 1))
+    assert not _peer_is_ssh_child(object(), 1)  # type: ignore[arg-type]
+
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX os.getuid only")
 def test_peer_is_ssh_child_requires_matching_uid(monkeypatch):
     monkeypatch.setattr(
@@ -1269,7 +1274,6 @@ def test_so_peerpidfd_constant_is_not_passpidfd():
     assert _SO_PEERPIDFD == getattr(socket, "SO_PEERPIDFD", 77)
     assert _SO_PEERPIDFD == 77
     assert _SO_PEERPIDFD != 76
-
 
 @pytest.mark.skipif(not hasattr(os, "getuid"), reason="POSIX os.getuid only")
 @pytest.mark.parametrize("stdio_fd", [0, 1, 2])

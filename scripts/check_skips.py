@@ -1,76 +1,105 @@
 #!/usr/bin/env python3
 # Copyright 2026 The pqc-posture-mcp Authors
 # SPDX-License-Identifier: Apache-2.0
-"""Fail if any test is skipped in every CI job that collected it.
-
-    python3 -I scripts/check_skips.py --expect 9 outcomes/*/outcomes.json
-
-Each CI test job runs `pytest --outcome-log=outcomes.json` (see tests/conftest.py),
-which writes {nodeid: {"ran": bool, "reason": str}}. A test may skip on one
-platform (for example a POSIX-only check on Windows) as long as it runs somewhere
-else. A test that is skipped in every log never runs at all, so this script lists
-it with its skip reasons and exits 1. Exit 2 means the logs can't be trusted: none were
-given, one is missing or unreadable, or there are not exactly --expect of them (a job that
-died before writing its log would otherwise shrink the audit without anyone noticing).
-"""
+"""Fail closed unless every expected CI job supplies a valid test outcome log."""
 
 from __future__ import annotations
 
+import argparse
 import json
 import sys
 from collections import defaultdict
 from pathlib import Path
+from typing import Any
 
 
-def collect(paths: list[Path]) -> tuple[dict[str, list[bool]], dict[str, set[str]]]:
-    """Return per-test run flags (True = ran) and the skip reasons seen."""
+def _unique_object(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def _read_log(path: Path) -> tuple[str, dict[str, dict[str, Any]]]:
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=_unique_object)
+    except (OSError, UnicodeError, json.JSONDecodeError, ValueError) as exc:
+        raise ValueError(f"{path}: unreadable outcome log: {exc}") from exc
+    if not isinstance(data, dict) or set(data) != {"schema_version", "job_id", "outcomes"}:
+        raise ValueError(f"{path}: expected schema_version, job_id and outcomes")
+    if type(data["schema_version"]) is not int or data["schema_version"] != 1:
+        raise ValueError(f"{path}: unsupported outcome schema version")
+    job_id = data["job_id"]
+    if not isinstance(job_id, str) or not job_id.strip():
+        raise ValueError(f"{path}: job_id must be a non-empty string")
+    outcomes = data["outcomes"]
+    if not isinstance(outcomes, dict) or not outcomes:
+        raise ValueError(f"{path}: outcomes must be a non-empty object")
+    for nodeid, entry in outcomes.items():
+        if not isinstance(nodeid, str) or not nodeid.strip():
+            raise ValueError(f"{path}: outcome IDs must be non-empty strings")
+        if not isinstance(entry, dict) or set(entry) != {"ran", "reason"}:
+            raise ValueError(f"{path}: {nodeid}: expected ran and reason fields")
+        if type(entry["ran"]) is not bool:
+            raise ValueError(f"{path}: {nodeid}: ran must be a JSON boolean")
+        if not isinstance(entry["reason"], str):
+            raise ValueError(f"{path}: {nodeid}: reason must be a string")
+        if entry["ran"] and entry["reason"]:
+            raise ValueError(f"{path}: {nodeid}: a ran outcome cannot have a skip reason")
+    return job_id, outcomes
+
+
+def collect(paths: list[Path], expected_jobs: list[str]) -> tuple[dict[str, list[bool]], dict[str, set[str]]]:
+    """Validate the complete job set and return per-node execution flags and skip reasons."""
+    if not expected_jobs or any(not job.strip() for job in expected_jobs):
+        raise ValueError("expected job identities must be non-empty")
+    if len(set(expected_jobs)) != len(expected_jobs):
+        raise ValueError("expected job identities contain duplicates")
+    if len(paths) != len(set(path.resolve() for path in paths)):
+        raise ValueError("duplicate outcome log paths")
+    logs: dict[str, dict[str, dict[str, Any]]] = {}
+    for path in paths:
+        job_id, outcomes = _read_log(path)
+        if job_id in logs:
+            raise ValueError(f"duplicate outcome job identity: {job_id}")
+        logs[job_id] = outcomes
+    missing = sorted(set(expected_jobs) - set(logs))
+    unexpected = sorted(set(logs) - set(expected_jobs))
+    if missing or unexpected:
+        raise ValueError(f"job identity mismatch: missing={missing}, unexpected={unexpected}")
     ran: dict[str, list[bool]] = defaultdict(list)
     reasons: dict[str, set[str]] = defaultdict(set)
-    for path in paths:
-        data = json.loads(path.read_text(encoding="utf-8"))
-        if not isinstance(data, dict) or not data:
-            raise ValueError(f"{path}: expected a non-empty JSON object")
-        for tid, entry in data.items():
-            did_run = bool(entry.get("ran")) if isinstance(entry, dict) else False
-            ran[str(tid)].append(did_run)
-            if not did_run and isinstance(entry, dict):
-                reasons[str(tid)].add(str(entry.get("reason") or "").strip())
+    for outcomes in logs.values():
+        for nodeid, entry in outcomes.items():
+            did_run = entry["ran"]
+            ran[nodeid].append(did_run)
+            if not did_run:
+                reasons[nodeid].add(entry["reason"].strip())
     return ran, reasons
 
 
 def never_ran(ran: dict[str, list[bool]]) -> list[str]:
-    return sorted(tid for tid, flags in ran.items() if not any(flags))
+    return sorted(nodeid for nodeid, flags in ran.items() if not any(flags))
 
 
 def main(argv: list[str]) -> int:
-    expect: int | None = None
-    args = list(argv)
-    if args[:1] == ["--expect"]:
-        if len(args) < 2 or not args[1].isdigit():
-            print("check_skips: --expect needs a whole number", file=sys.stderr)
-            return 2
-        expect, args = int(args[1]), args[2:]
-    paths = [Path(a) for a in args]
-    missing_files = [p for p in paths if not p.is_file()]
-    if missing_files:
-        print(f"check_skips: missing outcome logs: {', '.join(map(str, missing_files))}", file=sys.stderr)
-        return 2
-    if not paths:
-        print("check_skips: no outcome logs found", file=sys.stderr)
-        return 2
-    if expect is not None and len(paths) != expect:
-        print(f"check_skips: expected {expect} outcome logs, got {len(paths)}", file=sys.stderr)
-        return 2
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--expect-job", action="append", required=True, dest="expected_jobs")
+    parser.add_argument("paths", nargs="*")
+    args = parser.parse_args(argv)
+    paths = [Path(path) for path in args.paths]
     try:
-        ran, reasons = collect(paths)
-    except (OSError, ValueError) as exc:  # json.JSONDecodeError is a ValueError
-        print(f"check_skips: unreadable outcome log: {exc}", file=sys.stderr)
+        ran, reasons = collect(paths, args.expected_jobs)
+    except (OSError, ValueError) as exc:
+        print(f"check_skips: invalid evidence: {exc}", file=sys.stderr)
         return 2
     missing = never_ran(ran)
-    print(f"check_skips: {len(paths)} logs, {len(ran)} tests, {len(missing)} never ran")
-    for tid in missing:
-        why = "; ".join(sorted(r for r in reasons[tid] if r)) or "no reason given"
-        print(f"  never ran: {tid} ({why})")
+    print(f"check_skips: {len(paths)} jobs, {len(ran)} test IDs, {len(missing)} never ran")
+    for nodeid in missing:
+        why = "; ".join(sorted(reason for reason in reasons[nodeid] if reason)) or "no reason given"
+        print(f"  never ran: {nodeid} ({why})")
     return 1 if missing else 0
 
 

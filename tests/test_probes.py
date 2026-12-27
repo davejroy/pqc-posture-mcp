@@ -4,6 +4,7 @@
 
 import pytest
 
+import pqc_posture_mcp.tls_probe as tls_probe
 from pqc_posture_mcp.ssh_probe import SshProbeError, grade_kex, probe_ssh
 from pqc_posture_mcp.tls_probe import (
     GROUPS,
@@ -69,8 +70,27 @@ def test_tls_go_crypto_tls_is_h1024(go_server):
 
 def test_tls_unreachable_is_fail():
     from conftest import free_port
-    r = probe_tls("127.0.0.1", free_port(), timeout=1)
+    r = probe_tls("127.0.0.1", free_port(), timeout=5)
     assert r.grade == "FAIL" and r.errors and "cannot connect" in r.errors[0]
+
+
+def test_tls_one_second_deadline_is_enforced_without_network(monkeypatch):
+    requested_timeouts = []
+
+    def report_timeout(host, port, group, *, timeout, **kwargs):
+        requested_timeouts.append(timeout)
+        return tls_probe.GroupResult(
+            group=group, accepted=False, detail="timeout", verification="timeout"
+        )
+
+    monkeypatch.setattr(tls_probe, "probe_group", report_timeout)
+    r = probe_tls("127.0.0.1", 443, timeout=1, groups=["MLKEM1024"])
+
+    assert requested_timeouts
+    assert all(value is not None and 0 < value <= 1 for value in requested_timeouts)
+    assert r.grade not in {"S", "H1024", "H768", "P768", "P512"}
+    assert not r.accepted_groups
+    assert r.results and r.results[0].verification == "timeout"
 
 
 @pytest.mark.parametrize("kex,grade,adv_grade", [

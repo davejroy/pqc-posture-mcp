@@ -297,15 +297,16 @@ def store(tmp_path):
 
 
 # --- Outcome log for CI's skip audit (scripts/check_skips.py) -----------------
-# `pytest --outcome-log=PATH` writes one JSON object: {nodeid: {"ran": bool, "reason": str}}.
-# A test "ran" unless it was skipped at setup or in its body.
+# Schema v1 records each collected node as not executed until a call-phase report arrives.
 
 _OUTCOMES: dict[str, dict[str, object]] = {}
 
 
 def pytest_addoption(parser):
     parser.addoption("--outcome-log", default=None,
-                     help="write which tests ran or were skipped, as JSON, for scripts/check_skips.py")
+                     help="write test execution outcomes as JSON for scripts/check_skips.py")
+    parser.addoption("--outcome-job-id", default="local",
+                     help="stable CI job identity included in the outcome log")
 
 
 def _skip_reason(report) -> str:
@@ -314,19 +315,27 @@ def _skip_reason(report) -> str:
     return ""
 
 
+def pytest_collection_finish(session):
+    # Collection alone does not mean the test body ran. Missing call reports stay false.
+    for item in session.items:
+        _OUTCOMES.setdefault(item.nodeid, {"ran": False, "reason": "no call-phase execution"})
+
+
 def pytest_runtest_logreport(report):
-    if report.when == "call" or (report.when == "setup" and report.skipped):
-        # An expected failure (xfail) is reported as skipped, but its body did run.
+    if report.when == "setup" and (report.skipped or report.failed):
+        # Includes xfail(run=False), which carries wasxfail but never reaches the call phase.
+        reason = _skip_reason(report) if report.skipped else "setup failed before call phase"
+        _OUTCOMES[report.nodeid] = {"ran": False, "reason": reason}
+    elif report.when == "call":
+        # A call-phase xfail ran its body. A runtime skip did not complete the test.
         skipped = report.skipped and not hasattr(report, "wasxfail")
         _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": _skip_reason(report) if skipped else ""}
         if not skipped:
-            # The module ran here, so a module-level skip in another job is not "never ran".
             _OUTCOMES[report.nodeid.split("::", 1)[0]] = {"ran": True, "reason": ""}
 
 
 def pytest_collectreport(report):
-    # pytest.importorskip() or pytest.skip(allow_module_level=True) skips a whole module at
-    # collection, and pytest_runtest_logreport never sees its tests. Record the module itself.
+    # Module-level skips have no item reports, so retain the module ID as the audit unit.
     if report.skipped and report.nodeid and "::" not in report.nodeid:
         _OUTCOMES.setdefault(report.nodeid, {"ran": False, "reason": _skip_reason(report)})
 
@@ -335,4 +344,9 @@ def pytest_sessionfinish(session):
     path = session.config.getoption("--outcome-log")
     if path:
         import json
-        Path(path).write_text(json.dumps(_OUTCOMES, indent=0, sort_keys=True), encoding="utf-8")
+        payload = {
+            "schema_version": 1,
+            "job_id": session.config.getoption("--outcome-job-id"),
+            "outcomes": _OUTCOMES,
+        }
+        Path(path).write_text(json.dumps(payload, indent=0, sort_keys=True), encoding="utf-8")
