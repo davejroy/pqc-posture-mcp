@@ -1171,8 +1171,25 @@ class _Review:
         return f.shelf_life_years is not None and self.today.year + f.shelf_life_years >= self.horizon
 
     def _judge(self, f: Flow, grade: str, guarded: bool) -> tuple[str, str] | None:
-        """Severity and note when ``grade`` is below the floor for this flow; None when it meets it."""
-        floor, name, exc_id, exc_level = self.floor(f.transport)
+        """Severity and note when ``grade`` is below the floor for this flow; None when it meets it.
+
+        Each protocol has its own floor. When the protocol is not stated, the mildest answer counts.
+        """
+        found = [self._against(t, f, grade, guarded) for t in self._protocols(f)]
+        if None in found:
+            return None
+        return max((x for x in found if x), key=lambda x: SEVERITY_RANK[x[0]])
+
+    @staticmethod
+    def _protocols(f: Flow) -> tuple[str, ...]:
+        return TRANSPORTS[:4] if f.transport == UNKNOWN else (f.transport,)
+
+    def at_floor(self, f: Flow) -> bool:
+        """Does the flow meet the floor for sure?"""
+        return f.grade != UNKNOWN and not any(self._against(t, f, f.grade, False) for t in self._protocols(f))
+
+    def _against(self, transport: str, f: Flow, grade: str, guarded: bool) -> tuple[str, str] | None:
+        floor, name, exc_id, exc_level = self.floor(transport)
         level = zt_graph.PQC_LEVEL[grade]
         if grade == "P512":  # below target for every profile and protocol, whatever its rank against other grades
             return "medium", f"ML-KEM-512, floor {name}"
@@ -1207,8 +1224,8 @@ class _Review:
             keys = self._carries_keys(f)
             if judged(keys, "PQC-07", "Does a private key or shared secret cross this flow, or only a signing request?") and keys == "yes":
                 self.add("PQC-07", "high", f.id, f"{f.onward if after < level else f.grade} here, up to {zt_graph.PQC_FROM_LEVEL[strongest]} elsewhere")
+        bad = self._judge(f, f.grade, guarded) if f.grade != UNKNOWN else None
         if f.grade != UNKNOWN:
-            bad = self._judge(f, f.grade, guarded)
             if bad:
                 self.add("PQC-01", bad[0], f.id, bad[1])
                 if level <= 1 and bad[0] != "critical":  # the answer can turn this into a critical finding
@@ -1218,13 +1235,14 @@ class _Review:
         if "CPSK" in (f.grade, f.onward) and judged(f.psk_delivery, "PQC-04", "How was the pre-shared key delivered?"):
             if f.psk_delivery == "classical":
                 self.add("PQC-04", "high", f.id)
-        if level >= 3 and judged(f.fallback, "PQC-02", "Will it accept a classical exchange if the peer does not offer post-quantum?"):
+        # A pre-shared key has no weaker offer to fall back to, so it is not asked about. A stated fallback still counts.
+        if (level >= 3 or (level == 2 and f.fallback != UNKNOWN)) and judged(f.fallback, "PQC-02", "Will it accept a classical exchange if the peer does not offer post-quantum?"):
             if f.fallback != "none":
                 self.add("PQC-02", "critical" if f.fallback == "plaintext" and guarded else "high", f.id, f"{f.fallback} accepted")
         judged(f.decrypted, "PQC-03", "Is it decrypted anywhere between the two ends, such as at a proxy or load balancer?")
         if f.onward is not None and self.need(f.onward, "PQC-03", f.id, "What protects the leg after decryption?"):
             onward = self._judge(f, f.onward, guarded)
-            if onward and after < level:
+            if onward and (after < level or not bad):  # not repeated when the first leg has the same weakness
                 self.add("PQC-03", onward[0], f.id, onward[1])
         if self.profile == "S" and f.grade != "PLAINTEXT" and judged(f.cipher, "PQC-09", "Which bulk cipher is used?"):
             if f.cipher != "aes256":
@@ -1770,8 +1788,7 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
     verdict, meaning = _verdict(findings)
     cuts = r.chokepoints()
     asked = [{"target": h.target, "rule": h.rule, "question": h.note} for h in r.hits if h.status == UNKNOWN]
-    graded = [f for f in d.flows.values() if f.grade != UNKNOWN]
-    ok = [f for f in graded if r._judge(f, f.grade, False) is None]
+    ok = [f for f in d.flows.values() if r.at_floor(f)]
     inner = [s for s in d.segments.values() if s.tier != "untrusted"]
     total = r.facts["decided"] + r.facts["unknown"]
     known = {f["id"] for f in standards.FACTS}

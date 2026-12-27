@@ -1239,13 +1239,14 @@ def test_flow_with_nothing_stated_still_gets_one_encryption_question() -> None:
 def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
     """Try each possible answer. What all of them give is reported, at the mildest severity that any of them gives."""
     rng = random.Random(7)  # noqa: S311 - repeatable test data, not a secret
-    kex = ["X25519", "X25519MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "MLKEM512"]
+    kex = ["X25519", "X25519MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "MLKEM512", "CPSK", "HX"]
     answers: dict[str, dict[str, list[Any]]] = {
         "segments": {"ingress_default": ["deny", "allow"], "egress_default": ["deny", "allow"], "intra_segment": ["deny", "allow"]},
         "enforcement": {"mode": ["enforce", "monitor"], "on_failure": ["closed", "open"], "logs": ["yes", "no"]},
         "workloads": {"credential_ttl_hours": [1, 200, 5000]},
         "trust_anchors": {"alg": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"], "expires": ["2026-01-01", "2028-01-01", "2033-01-01", "2040-01-01"]},
-        "flows": {"kex": kex, "fallback": ["none", "classical", "plaintext"], "cipher": ["aes-256-gcm", "aes-128-gcm"],
+        "flows": {"transport": ["tls", "ssh", "ipsec", "wireguard"], "psk_delivery": ["out-of-band", "classical"],
+                  "kex": kex, "fallback": ["none", "classical", "plaintext"], "cipher": ["aes-256-gcm", "aes-128-gcm"],
                   "auth": ["mutual", "server", "none"], "auth_sig": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"],
                   "authorize_on": ["identity", "network", "none"], "shelf_life_years": [0, 1, 30], "onward_kex": kex}}
 
@@ -1257,7 +1258,7 @@ def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
                 out[key] = min(out.get(key, 9), seg.SEVERITY_RANK[f["severity"]])
         return out
 
-    for _ in range(700):
+    for _ in range(900):
         d = good()
         d["profile"] = rng.choice("TS")
         d["flows"].append({**d["flows"][0], "id": "more", "src": "data", "dst": rng.choice(["app", "pdp-1"])})
@@ -1376,3 +1377,32 @@ def test_names_in_our_own_profile_tables_are_understood() -> None:
     d["flows"][0].update(kex=kex, auth_sig=sig, cipher="aes256-gcm@openssh.com")
     d["trust_anchors"][0]["expires"] = "2029-01-01"
     assert [f["rule"] for f in review(d)["findings"] if f["status"] == "open"] == []
+
+
+def test_unknown_protocol_is_judged_by_the_mildest_floor() -> None:
+    d = with_("flows.0.transport", ...)
+    d["flows"][0].update(kex="CPSK", psk_delivery="out-of-band")
+    res = review(d)
+    assert not hits(res, "PQC-01") and "read" in hits(res, "PQC-01", "unknown")
+    assert res["coverage"]["flows_at_profile_floor"] == "0/1"  # not proven either
+    d["flows"][0]["transport"] = "wireguard"
+    assert review(d)["coverage"]["flows_at_profile_floor"] == "1/1"
+    d["flows"][0]["transport"] = "tls"
+    assert hits(review(d), "PQC-01")["read"][0] == "high"
+    d["flows"][0].update(transport="unknown", kex="X25519")
+    assert "read" in hits(review(d), "PQC-01")  # below the floor of every protocol
+
+
+def test_stated_fallback_of_a_pre_shared_key_tunnel_counts() -> None:
+    d = with_("flows.0.transport", "wireguard")
+    d["flows"][0].update(kex="CPSK", psk_delivery="out-of-band", fallback="classical")
+    assert "read" in hits(review(d), "PQC-02")
+    d["flows"][0].pop("fallback")
+    assert "read" not in hits(review(d), "PQC-02", "unknown")
+
+
+def test_weak_leg_after_decryption_counts_even_when_it_ranks_like_the_first() -> None:
+    d = with_("flows.0.transport", "ssh")
+    d["flows"][0].update(kex="sntrup761x25519-sha512", decrypted_on_path="yes", onward_kex="MLKEM512")
+    res = review(d)
+    assert not hits(res, "PQC-01") and hits(res, "PQC-03")["read"][0] == "medium"
