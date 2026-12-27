@@ -1187,3 +1187,95 @@ def test_file_swapped_after_the_check_is_refused(tmp_path: Path, monkeypatch: py
     monkeypatch.setattr(os, "open", swap)
     with pytest.raises(seg.DesignError, match="changed|could not"):
         seg.load_design_file(f)
+
+
+# -- one unknown answer must not hide, or invent, another result
+def _host(mode: str | None) -> dict[str, Any]:
+    pep = {"id": "node", "kind": "host", "segments": ["brain"], "on_failure": "closed", "logs": "yes"}
+    return pep if mode is None else {**pep, "mode": mode}
+
+
+@pytest.mark.parametrize(("inside", "status"), [("enforce", None), (None, "unknown"), ("monitor", "open")])
+def test_unknown_mode_is_a_question_for_traffic_inside(inside: str | None, status: str | None) -> None:
+    d = with_("enforcement.0.kind", "gateway")  # enforcing, but it cannot see traffic inside a segment
+    d["enforcement"].append(_host(inside))
+    res = review(d)
+    found = {s for s in ("open", "unknown") if hits(res, "SEG-05", s)}
+    assert found == ({status} if status else set())
+
+
+@pytest.mark.parametrize(("other", "status"), [("monitor", "unknown"), ("enforce", None)])
+def test_a_second_pep_with_unknown_mode_may_be_the_enforcing_one(other: str, status: str | None) -> None:
+    d = with_("enforcement.0.mode", ...)
+    d["enforcement"].append(_host(other))
+    res = review(d)
+    assert "brain" not in hits(res, "SEG-02")
+    assert ("brain" in hits(res, "SEG-02", "unknown")) is (status == "unknown")
+
+
+@pytest.mark.parametrize(("field", "value", "rule"), [
+    ("cipher", "aes-128-gcm", "PQC-09"), ("fallback", "classical", "PQC-02"), ("auth_sig", "ecdsa-p256", "PQC-05")])
+@pytest.mark.parametrize("blank", [("kex",), ("kex", "transport"), ("auth",)])
+def test_stated_weakness_is_judged_when_another_answer_is_unknown(field: str, value: str, rule: str, blank: tuple[str, ...]) -> None:
+    d = with_("flows.0.cipher", "aes-256-gcm")
+    d["profile"] = "S"
+    d["flows"][0][field] = value
+    for name in blank:
+        d["flows"][0].pop(name)
+    assert "read" in hits(review(d), rule)
+
+
+def test_flow_with_nothing_stated_still_gets_one_encryption_question() -> None:
+    d = good()
+    d["profile"] = "S"
+    for name in ("transport", "kex", "kex_evidence", "fallback", "decrypted_on_path"):
+        d["flows"][0].pop(name)
+    res = review(d)
+    assert "read" in hits(res, "PQC-01", "unknown")
+    assert not hits(res, "PQC-03", "unknown")
+    assert not hits(res, "PQC-09", "unknown") and not hits(res, "PQC-02", "unknown")
+
+
+def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
+    """Try each possible answer. What all of them give is never missed, and what is reported is never cleared by one."""
+    rng = random.Random(7)  # noqa: S311 - repeatable test data, not a secret
+    kex = ["X25519", "X25519MLKEM768", "SecP384r1MLKEM1024", "MLKEM1024", "MLKEM512"]
+    answers: dict[str, dict[str, list[Any]]] = {
+        "segments": {"ingress_default": ["deny", "allow"], "egress_default": ["deny", "allow"], "intra_segment": ["deny", "allow"]},
+        "enforcement": {"mode": ["enforce", "monitor"], "on_failure": ["closed", "open"], "logs": ["yes", "no"]},
+        "trust_anchors": {"alg": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"]},
+        "flows": {"kex": kex, "fallback": ["none", "classical", "plaintext"], "cipher": ["aes-256-gcm", "aes-128-gcm"],
+                  "auth": ["mutual", "server", "none"], "auth_sig": ["ecdsa-p256", "ml-dsa-65", "ml-dsa-87"],
+                  "authorize_on": ["identity", "network", "none"], "shelf_life_years": [0, 1, 30], "onward_kex": kex}}
+
+    def open_and_asked(d: dict[str, Any]) -> tuple[set[tuple[str, str]], set[tuple[str, str]]]:
+        got: dict[str, set[tuple[str, str]]] = {"open": set(), "unknown": set()}
+        for f in review(copy.deepcopy(d))["findings"]:
+            got.setdefault(f["status"], set()).update((f["rule"], t["id"]) for t in f["targets"])
+        return got["open"], got["unknown"]
+
+    for _ in range(600):
+        d = good()
+        d["profile"] = rng.choice("TS")
+        d["flows"][0]["decrypted_on_path"] = "yes"
+        d["enforcement"].append({"id": "p2", "kind": rng.choice(seg.PEP_KINDS), "segments": rng.sample(["front", "vault", "brain"], 2)})
+        d["enforcement"][0]["kind"] = rng.choice(seg.PEP_KINDS)
+        for part, fields in answers.items():
+            for row in d[part]:
+                for name, values in fields.items():
+                    if rng.random() < 0.5:
+                        row[name] = rng.choice(values)
+        part = rng.choice([*answers, "flows"])
+        name = rng.choice(list(answers[part]))
+        i = rng.randrange(len(d[part]))
+        d[part][i].pop(name, None)
+        shown, asked = open_and_asked(d)
+        each = []
+        for value in answers[part][name]:
+            full = copy.deepcopy(d)
+            full[part][i][name] = value
+            each.append(open_and_asked(full)[0])
+        assert set.intersection(*each) <= shown | asked, (part, name, d[part][i])
+        for rule, target in shown:
+            for one in each:  # another rule may name the same weakness once the answer is known
+                assert (rule, target) in one or target in {t for _, t in one}, (rule, name, d[part][i])

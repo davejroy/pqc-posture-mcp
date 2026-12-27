@@ -266,6 +266,10 @@ NOT_PUBLIC: tuple[ipaddress.IPv4Network, ...] = tuple(ipaddress.IPv4Network(x) f
     "224.0.0.0/3"))
 
 
+# Global unicast, and the well-known prefix that IPv6-only hosts use to reach IPv4 addresses.
+PUBLIC_V6: tuple[ipaddress.IPv6Network, ...] = (ipaddress.IPv6Network("2000::/3"), ipaddress.IPv6Network("64:ff9b::/96"))
+
+
 def is_private(net: Net) -> bool:
     return isinstance(net, ipaddress.IPv4Network) and any(net.subnet_of(x) for x in NOT_PUBLIC)
 
@@ -325,6 +329,11 @@ def touches(spans: tuple[Span, ...], net: Net) -> bool:
     return i >= 0 and spans[i][0] == version and spans[i][2] >= lo
 
 
+def is_public(one: Span) -> bool:
+    """Does the span hold any address of the public internet?"""
+    return any(touches((one,), x) for x in PUBLIC_V6) if one[0] == 6 else not inside((one,), NOT_PUBLIC)
+
+
 def inside(spans: tuple[Span, ...], nets: Iterable[Net]) -> bool:
     """Is every address of the spans covered by ``nets`` taken together?"""
     cover: list[Span] = []
@@ -346,9 +355,10 @@ def _covers(cidr: Net, holes: list[Net], left: tuple[Span, ...], net: Net) -> st
     For INTERNET, ``except`` may name private ranges and small public ones, such as a list of bad addresses.
     """
     if (net,) == INTERNET:
-        if cidr.version == 6 or all(inside((x,), NOT_PUBLIC) for x in left):
-            return "some" if cidr.version == 6 and left else "none"  # an IPv6-only block leaves the IPv4 internet out
-        return "some" if cidr.prefixlen or any(h.prefixlen <= 8 and not is_private(h) for h in holes) else "all"
+        if not any(is_public(x) for x in left):
+            return "none"
+        # An IPv6-only block leaves the IPv4 internet out.
+        return "some" if cidr.version == 6 or cidr.prefixlen or any(h.prefixlen <= 8 and not is_private(h) for h in holes) else "all"
     if not touches(left, net):
         return "none"
     version, lo, hi = span(net)

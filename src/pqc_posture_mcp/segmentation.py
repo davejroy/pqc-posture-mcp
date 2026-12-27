@@ -915,8 +915,8 @@ class _Review:
         exc = row.get("exception_grade")
         return zt_graph.PQC_LEVEL[grade], grade, row.get("exception_id"), zt_graph.PQC_LEVEL[exc] if exc else 99
 
-    def enforcing(self, segment: str, *, inside: bool = False) -> list[Pep]:
-        return [p for p in self.d.peps.values() if segment in p.segments and p.mode == "enforce"
+    def enforcing(self, segment: str, mode: str = "enforce", *, inside: bool = False) -> list[Pep]:
+        return [p for p in self.d.peps.values() if segment in p.segments and p.mode == mode
                 and (not inside or p.kind in EAST_WEST_KINDS)]
 
     # -- segments and enforcement
@@ -930,7 +930,7 @@ class _Review:
                     self.add("SEG-01", "high" if high or way == "ingress" else "medium", s.id, f"{way} default is allow")
             peps = [p for p in self.d.peps.values() if s.id in p.segments]
             if not self.enforcing(s.id):
-                if peps and all(p.mode == UNKNOWN for p in peps):
+                if self.enforcing(s.id, UNKNOWN):  # one of them may be enforcing
                     self.need(UNKNOWN, "SEG-02", s.id, "Is the enforcement point enforcing or only monitoring?")
                 else:
                     self.facts["decided"] += 1
@@ -941,7 +941,11 @@ class _Review:
             if self.crowded(s.id) and self.need(s.intra, "SEG-05", s.id, "Is traffic inside the segment denied by default?"):
                 if s.intra == "allow":
                     self.add("SEG-05", "high" if high else "medium", s.id, "workloads can reach each other freely")
-                elif not self.enforcing(s.id, inside=True):
+                elif self.enforcing(s.id, inside=True):
+                    pass
+                elif self.enforcing(s.id, UNKNOWN, inside=True):
+                    self.need(UNKNOWN, "SEG-05", s.id, "Does an enforcement point that sees traffic inside the segment enforce, or only monitor?")
+                else:
                     self.add("SEG-05", "high" if high else "medium", s.id, "deny is stated, but nothing listed can enforce it inside the segment")
             roles = [self.role(m) for m in self.d.members[s.id]]
             others = {"workload"} if s.tier == "control" else set(ROLES) - CONTROL_ROLES
@@ -1153,7 +1157,7 @@ class _Review:
             if f.authorize_on != "identity":
                 self.add("SEG-09", "high" if guarded or f.authorize_on == "none" else "medium", f.id,
                          "no authorization" if f.authorize_on == "none" else "")
-        if f.auth in ("mutual", "server") and f.transport != "none":
+        if f.auth != "none" and f.transport != "none" and (f.auth != UNKNOWN or f.auth_sig != UNKNOWN):
             if self.need(f.auth_sig, "PQC-05", f.id, "Which signature algorithm proves identity?"):
                 if f.auth_sig == "classical":
                     self.add("PQC-05", "medium" if self.profile == "S" else "low", f.id)
@@ -1184,38 +1188,42 @@ class _Review:
         return sev, "; ".join(bits)
 
     def _crypto(self, f: Flow, guarded: bool, strongest: int) -> None:
-        if f.transport == UNKNOWN and f.grade == UNKNOWN:
+        blank = f.transport == UNKNOWN and f.grade == UNKNOWN
+        if blank:
             self.need(UNKNOWN, "PQC-01", f.id, "How is it protected (tls, ssh, ipsec, wireguard, none) and with which key exchange?")
-            return
-        if not self.need(f.grade, "PQC-01", f.id, "Which key exchange group is negotiated?"):
-            return
-        if f.transport == UNKNOWN:
+        elif self.need(f.grade, "PQC-01", f.id, "Which key exchange group is negotiated?") and f.transport == UNKNOWN:
             self.need(UNKNOWN, "PQC-01", f.id, "Which protocol carries it (tls, ssh, ipsec, wireguard, none)?")
-        level = zt_graph.PQC_LEVEL[f.grade]
-        bad = self._judge(f, f.grade, guarded)
-        weakest = f.grade if f.onward in (None, UNKNOWN) or zt_graph.PQC_LEVEL[str(f.onward)] >= level else str(f.onward)
-        if zt_graph.PQC_LEVEL[weakest] < strongest:
+
+        def judged(value: Any, rule: str, question: str) -> bool:
+            """A flow with nothing stated gets one question. What it does state is judged all the same."""
+            return value not in (None, UNKNOWN) if blank else self.need(value, rule, f.id, question)
+        # An unknown key exchange can only be as good as the best one. What is bad even then is certain.
+        level = zt_graph.PQC_LEVEL[f.grade] if f.grade != UNKNOWN else max(zt_graph.PQC_LEVEL.values())
+        after = zt_graph.PQC_LEVEL[f.onward] if f.onward not in (None, UNKNOWN) else level
+        if min(level, after) < strongest:
             keys = self._carries_keys(f)
-            if self.need(keys, "PQC-07", f.id, "Does a private key or shared secret cross this flow, or only a signing request?") and keys == "yes":
-                self.add("PQC-07", "high", f.id, f"{weakest} here, up to {zt_graph.PQC_FROM_LEVEL[strongest]} elsewhere")
-        if bad:
-            self.add("PQC-01", bad[0], f.id, bad[1])
-            if level <= 1 and bad[0] != "critical":  # the answer can turn this into a critical finding
-                self.need(f.shelf_life_years, "PQC-01", f.id, "For how many years must this data stay secret?")
-        elif f.evidence != "probed":
-            self.add("PQC-08", "info", f.id, "", "unproven")
-        if "CPSK" in (f.grade, f.onward) and self.need(f.psk_delivery, "PQC-04", f.id, "How was the pre-shared key delivered?"):
+            if judged(keys, "PQC-07", "Does a private key or shared secret cross this flow, or only a signing request?") and keys == "yes":
+                self.add("PQC-07", "high", f.id, f"{f.onward if after < level else f.grade} here, up to {zt_graph.PQC_FROM_LEVEL[strongest]} elsewhere")
+        if f.grade != UNKNOWN:
+            bad = self._judge(f, f.grade, guarded)
+            if bad:
+                self.add("PQC-01", bad[0], f.id, bad[1])
+                if level <= 1 and bad[0] != "critical":  # the answer can turn this into a critical finding
+                    self.need(f.shelf_life_years, "PQC-01", f.id, "For how many years must this data stay secret?")
+            elif f.evidence != "probed":
+                self.add("PQC-08", "info", f.id, "", "unproven")
+        if "CPSK" in (f.grade, f.onward) and judged(f.psk_delivery, "PQC-04", "How was the pre-shared key delivered?"):
             if f.psk_delivery == "classical":
                 self.add("PQC-04", "high", f.id)
-        if level >= 3 and self.need(f.fallback, "PQC-02", f.id, "Will it accept a classical exchange if the peer does not offer post-quantum?"):
+        if level >= 3 and judged(f.fallback, "PQC-02", "Will it accept a classical exchange if the peer does not offer post-quantum?"):
             if f.fallback != "none":
                 self.add("PQC-02", "critical" if f.fallback == "plaintext" and guarded else "high", f.id, f"{f.fallback} accepted")
-        self.need(f.decrypted, "PQC-03", f.id, "Is it decrypted anywhere between the two ends, such as at a proxy or load balancer?")
+        judged(f.decrypted, "PQC-03", "Is it decrypted anywhere between the two ends, such as at a proxy or load balancer?")
         if f.onward is not None and self.need(f.onward, "PQC-03", f.id, "What protects the leg after decryption?"):
             onward = self._judge(f, f.onward, guarded)
-            if onward and zt_graph.PQC_LEVEL[f.onward] < level:
+            if onward and after < level:
                 self.add("PQC-03", onward[0], f.id, onward[1])
-        if self.profile == "S" and f.grade != "PLAINTEXT" and self.need(f.cipher, "PQC-09", f.id, "Which bulk cipher is used?"):
+        if self.profile == "S" and f.grade != "PLAINTEXT" and judged(f.cipher, "PQC-09", "Which bulk cipher is used?"):
             if f.cipher != "aes256":
                 self.add("PQC-09", "medium", f.id)
 
@@ -1384,7 +1392,7 @@ class _Review:
     def _uses(self, far: str, x: netpol.Opening) -> bool:
         """Does a flow with this far end need the opening? A wide block has to be needed in full."""
         if self._anywhere(far):
-            return x.kind == "everyone" or (x.kind == "block" and not any(netpol.inside((b,), netpol.NOT_PUBLIC) for b in x.blocks))
+            return x.kind == "everyone" or (x.kind == "block" and all(netpol.is_public(b) for b in x.blocks))
         nets = [ipaddress.ip_network(a) for a in self._addresses(far)]
         if x.kind == "block":
             return any(netpol.touches(x.blocks, n) for n in nets)
