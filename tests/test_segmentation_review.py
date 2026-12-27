@@ -1279,3 +1279,69 @@ def test_blank_answer_agrees_with_every_answer_it_could_have() -> None:
         for rule, target in shown:
             for one in each:  # another rule may name the same weakness once the answer is known
                 assert (rule, target) in one or target in {t for _, t in one}, (rule, name, d[part][i])
+
+
+def test_named_port_of_another_protocol_leaves_the_denial_standing() -> None:
+    d = _k8s()
+    d["flows"][0].update(proto="udp", port=53)
+    front, vault = (p["spec"] for p in d["network_policies"])
+    front["egress"][0]["ports"] = [{"port": 53, "protocol": "UDP"}]
+    vault["ingress"][0]["ports"] = [{"port": "http"}]
+    assert "read" in hits(review(d), "POL-02")  # no number for http lets UDP in
+    vault["ingress"][0]["ports"] = [{"port": "dns", "protocol": "UDP"}]
+    res = review(d)
+    assert "read" not in hits(res, "POL-02") and "data" in hits(res, "POL-07", "unknown")
+    d["flows"][0]["port"] = "53-54"
+    front["egress"][0]["ports"] = [{"port": 53, "endPort": 54, "protocol": "UDP"}]
+    assert "read" in hits(review(d), "POL-02")  # one name is one port
+
+
+def test_labels_nobody_stated_are_a_question_and_not_a_finding() -> None:
+    d = _k8s()
+    d["network_policies"][1]["spec"]["podSelector"] = {"matchLabels": {"app": "data"}}
+    d["workloads"][1]["k8s"].pop("labels")
+    res = review(d)
+    assert "data" in hits(res, "POL-07", "unknown") and not [f for f in res["findings"] if f["status"] == "open"]
+    d["workloads"][1]["k8s"]["labels"] = {"app": "other"}
+    assert "data" in hits(review(d), "POL-03")
+
+
+def test_denial_that_holds_wherever_the_other_end_is() -> None:
+    d = _k8s()
+    d["workloads"][1].pop("k8s")
+    assert "data" in hits(review(d), "POL-07", "unknown") and not hits(review(d), "POL-02")
+    d["network_policies"][0]["spec"]["egress"] = []
+    assert "read" in hits(review(d), "POL-02")
+
+
+def test_block_that_a_flow_may_use_waits_for_the_address() -> None:
+    d = _k8s()
+    d["network_policies"][0]["spec"]["egress"].append({"to": [{"ipBlock": {"cidr": "8.8.8.0/24"}}], "ports": [{"port": 8443}]})
+    assert hits(review(d), "POL-01")  # no listed flow leaves the cluster
+    d["flows"].append({**d["flows"][0], "id": "ask", "dst": "pdp-1", "port": 8443})
+    res = review(d)
+    assert not hits(res, "POL-01") and "pdp-1" in hits(res, "POL-07", "unknown")
+
+
+@pytest.mark.parametrize(("way", "target"), [("ingress", "data"), ("egress", "policy-2")])
+def test_named_port_open_to_everyone_is_not_silent(way: str, target: str) -> None:
+    d = _k8s()
+    d["network_policies"][1]["spec"].setdefault(way, []).append({"ports": [{"port": "metrics"}]})
+    assert target in hits(review(d), "POL-07", "unknown")
+
+
+@pytest.mark.parametrize("name", ["ssh-mldsa87", "ml-dsa-87", "ML-DSA-87", "mldsa87"])
+def test_every_spelling_of_the_strict_signature(name: str) -> None:
+    d = with_("flows.0.auth_sig", name)
+    d["profile"] = "S"
+    assert "read" not in hits(review(d), "PQC-05")
+
+
+def test_names_in_our_own_profile_tables_are_understood() -> None:
+    ssh = next(r for r in standards.PROFILE_STANDARD["S"] if r["function"] == "ssh")["required"]
+    kex, sig = ssh.split()[0], ssh.split()[2]
+    d = with_("flows.0.transport", "ssh")
+    d["profile"] = "S"
+    d["flows"][0].update(kex=kex, auth_sig=sig, cipher="aes256-gcm@openssh.com")
+    d["trust_anchors"][0]["expires"] = "2029-01-01"
+    assert [f["rule"] for f in review(d)["findings"] if f["status"] == "open"] == []

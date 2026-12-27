@@ -152,10 +152,12 @@ Addresses that appear in two segments, or outside their own, are a question in b
 - An `ipBlock` that is a little wider than the listed address, and touches nothing else you declared, is not reported.
 - NetworkPolicy covers TCP, UDP and SCTP only. A flow with another protocol, such as `icmp` or `esp`, is a question.
 - An `ipBlock` that covers a declared pod's address is a question, not a pass. Whether it matches a pod depends on the network plugin. Leave the pod range out with `except`, or use a selector.
+- Leave out a workload's `labels`, `ports` or `address`, and the review asks for them when a policy needs them. It reports only what holds whatever the answer is. A named port is one port of its own protocol, so TCP `http` never excuses a UDP flow.
 - Unknown keys, unquoted label values and two policies with the same name are refused.
 
 **Firewall rules.** First match wins, and every address, protocol and port is covered. When a rule set is too large for an exact answer, the review says so and reports only what is certain.
 
+- Another segment without `cidrs` stands for the addresses of its workloads.
 - An untrusted segment without `cidrs` stands for the public internet. Rules that block private ranges, or a few bad addresses, do not break a flow to it.
 - A rule such as "allow web to any, port 443" is reported when it also opens an address you declared inside.
 - A rule open to every source is not reported when a listed internet flow uses it, although your own workloads can use it too.

@@ -329,3 +329,64 @@ def test_address_block_math_matches_brute_force() -> None:
         assert n.inside(left, nets) == (want <= hosts(*nets))
         expected = "all" if hosts(far) <= want else "some" if hosts(far) & want else "none"
         assert n._covers(got, joined, left, far) == expected
+
+
+@pytest.mark.parametrize(("selector", "want"), [
+    ({}, True), ({"matchLabels": {"app": "web"}}, True), ({"matchLabels": {"app": "db"}}, False),
+    ({"matchLabels": {"tier": "1"}}, None), ({"matchLabels": {"app": "db", "tier": "1"}}, False),
+    ({"matchExpressions": [{"key": "tier", "operator": "DoesNotExist"}]}, None),
+    ({"matchExpressions": [{"key": "app", "operator": "NotIn", "values": ["web"]}]}, False)])
+def test_selector_on_labels_that_are_not_all_stated(selector: dict, want: bool | None) -> None:
+    assert n.selector_matches(selector, {"app": "web"}, "x", stated=False) is want
+
+
+def test_a_name_is_one_port_of_its_own_protocol() -> None:
+    names = {"TCP": frozenset({"http"})}
+    assert n.fits({"TCP": [(80, 80)]}, {}, names) and n.fits({"TCP": [(80, 81)]}, {"TCP": [(81, 81)]}, names)
+    assert not n.fits({"TCP": [(80, 81)]}, {}, names)
+    assert not n.fits({"UDP": [(53, 53)]}, {}, names) and not n.fits({"TCP": [(80, 80)], "UDP": [(53, 53)]}, {}, names)
+
+
+def test_bounds_hold_for_every_answer_to_what_is_not_stated() -> None:
+    """Leave out labels, port numbers or an address, then try the answers: each result lies between the two bounds."""
+    rng = random.Random(11)  # noqa: S311 - repeatable test data, not a secret
+    apps, teams, places = ("a", "b", "z"), ("x", "y"), ("10.0.0.5", "10.0.0.99", "192.0.2.9")
+    outside = (ipaddress.ip_network("192.0.2.0/25"),)
+
+    def peer() -> dict[str, Any]:
+        pods = {"podSelector": rng.choice([{}, {"matchLabels": {"app": rng.choice(apps)}}])}
+        return rng.choice([
+            pods, {"namespaceSelector": {}, **pods}, {"namespaceSelector": {"matchLabels": {"team": rng.choice(teams)}}},
+            {"ipBlock": {"cidr": rng.choice(["10.0.0.0/27", "192.0.2.0/24", "0.0.0.0/0"])}}])
+
+    def rule(key: str) -> dict[str, Any]:
+        ports = rng.sample([{"port": 80}, {"port": "http"}, {"port": "admin"}, {"port": "dns", "protocol": "UDP"},
+                            {"port": 53, "protocol": "UDP"}, {"port": 81, "endPort": 90}], rng.randint(0, 2))
+        return {key: [peer() for _ in range(rng.randint(0, 2))], "ports": ports}
+
+    gaps = 0
+    for _ in range(400):
+        docs = [policy("shop", rng.choice([{}, {"matchLabels": {"app": rng.choice(apps)}}]), ["Ingress", "Egress"],
+                       ingress=[rule("from") for _ in range(rng.randint(0, 2))], egress=[rule("to") for _ in range(rng.randint(0, 2))])
+                for _ in range(rng.randint(1, 3))]
+        parsed = n.parse_policies(docs)[0]
+        other = n.Pod("shop", {"app": rng.choice(apps)}, {NS: "shop", "team": "x"}, {"http": 80, "dns": 53}, "10.0.0.6")
+        blank = n.Pod("shop", {}, {NS: "shop"}, None, None, labels_stated=False, namespace_labels_stated=False)
+        ev = n.Evaluator(parsed, [blank, other])
+        for _ in range(12):
+            ports = {k: v for k, v in (("http", rng.choice([80, 85])), ("admin", rng.choice([80, 443])), ("dns", 53)) if rng.random() < 0.7}
+            team = {NS: "shop", "team": rng.choice(teams)}
+            full = n.Pod("shop", {"app": rng.choice(apps)}, team, ports, rng.choice(places))
+            now = n.Evaluator(parsed, [full, other])
+            for pair, real in (((blank, other), (full, other)), ((other, blank), (other, full))):
+                low, high, _ = ev.allowed(*pair)
+                least, most, _ = now.allowed(*real)
+                assert not n.subtract(low, least) and ev.could_allow(*pair, most)
+                gaps += bool(n.subtract(high, low))
+            for way in ("Ingress", "Egress"):
+                sure, maybe, names = ev.outside(blank, way, outside)
+                least, most, _ = now.outside(full, way, outside)
+                assert not n.subtract(sure, least) and n.fits(least, maybe, names)
+                assert n.fits(now.anyone(full, way)[0], *ev.anyone(blank, way))
+                assert ev.isolated(blank, way) in (None, now.isolated(full, way))
+    assert gaps > 100

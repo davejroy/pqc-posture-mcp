@@ -441,8 +441,6 @@ class Design:
     policies: list[Any] | None
     firewall_rules: list[Any] | None
     members: dict[str, list[str]] = field(default_factory=dict)
-    namespaces_stated: set[str] = field(default_factory=set)  # namespaces whose labels the design gives
-    unlabelled: set[str] = field(default_factory=set)  # k8s workloads without a labels answer
 
 
 # --------------------------------------------------------------------------- parsing
@@ -553,7 +551,7 @@ def _weakest(value: Any, where: str, classify: Callable[[str], str | None], orde
 def _sig(value: Any, where: str) -> str:
     """Classify a signature algorithm: mldsa87, pq, classical or unknown."""
     def kind(text: str) -> str | None:
-        if text == "mldsa87":
+        if text in ("mldsa87", "sshmldsa87"):
             return "mldsa87"
         if text.startswith(("mldsa", "slhdsa", "sshmldsa", "lms", "hsslms", "xmss")):
             return "pq"
@@ -663,7 +661,9 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
 
     for wid, wl in workloads.items():  # a namespace has one set of labels, whichever workload states them
         if wl.pod is not None:
-            workloads[wid] = replace(wl, pod=replace(wl.pod, namespace_labels=ns_labels[wl.pod.namespace]))
+            workloads[wid] = replace(wl, pod=replace(
+                wl.pod, namespace_labels=ns_labels[wl.pod.namespace], labels_stated=wid not in unlabelled,
+                namespace_labels_stated=wl.pod.namespace in ns_stated))
 
     peps: dict[str, Pep] = {}
     for i, r in enumerate(_rows(top, "enforcement", MAX_PEPS)):
@@ -757,7 +757,7 @@ def parse_design(raw: Any) -> Design:  # noqa: C901 - one block per section keep
     for wl in workloads.values():
         members[wl.segment].append(wl.id)
     return Design(segments, workloads, peps, flows, anchors, exemptions, operations,
-                  top.get("network_policies"), top.get("firewall_rules"), members, ns_stated, unlabelled)
+                  top.get("network_policies"), top.get("firewall_rules"), members)
 
 
 def _net(value: Any, where: str, *, host: bool = False) -> str:
@@ -1263,32 +1263,36 @@ class _Review:
         pods = {w.id: w.pod for w in self.d.workloads.values() if w.pod is not None}
         if skipped:
             self.need(None, "POL-07", "design", f"{skipped} policy object(s) are not networking.k8s.io/v1 NetworkPolicy and were not read.")
-        for w in self.d.workloads.values():
-            tier = self.segment_of(w.id).tier
-            if w.in_cluster is None and (tier not in ("untrusted", "user") or w.role in CONTROL_ROLES):
-                self.need(None, "POL-07", w.id, _WHERE)
+        unplaced = [w.id for w in self.d.workloads.values() if w.in_cluster is None
+                    and (self.segment_of(w.id).tier not in ("untrusted", "user") or w.role in CONTROL_ROLES)]
+        for wid in unplaced:
+            self.need(None, "POL-07", wid, _WHERE)
         if not pods:
             self.need(None, "POL-07", "design", "No workload has a k8s block, so the policies could not be matched to the design.")
         if len(pods) ** 2 > MAX_POLICY_PAIRS:
             raise DesignError("too many Kubernetes workloads to compare in one review; split the design by namespace")
         ev = netpol.Evaluator(pols, list(pods.values()), len(self.d.workloads) - len(pods))
         self._addresses_agree()
-        self._openings(pols, pods)
+        self._openings(pols, pods, unplaced)
+        vague: set[str] = set()  # pods with an open question that can change what the policies mean for them
         if netpol.has_ip_blocks(pols):
-            if any(p.address is None for p in pods.values()):
+            vague = {w for w, p in pods.items() if p.address is None}
+            if vague:
                 self.need(None, "POL-07", "design", "A policy uses ipBlock, but not every k8s workload has an address to compare it with.")
             for w in self.d.workloads.values():
                 if w.in_cluster is False and w.address is None:
                     self.need(None, "POL-07", w.id, "What is its address? A policy uses ipBlock, and it may cover this workload.")
         keys = netpol.namespace_label_keys(pols)
         for wid, pod in pods.items():
-            if wid in self.d.unlabelled:
+            if not pod.labels_stated:
+                vague.add(wid)
                 self.need(None, "POL-07", wid, "Which labels does it have (k8s.labels)?")
-            if keys - set(pod.namespace_labels) and pod.namespace not in self.d.namespaces_stated:
+            if keys - set(pod.namespace_labels) and not pod.namespace_labels_stated:
+                vague.add(wid)
                 self.need(None, "POL-07", wid, "Which labels does its namespace have (k8s.namespace_labels)? A policy picks namespaces by label.")
         open_in: set[str] = set()
         for wid, pod in pods.items():
-            missing = [d.lower() for d in ("Ingress", "Egress") if not ev.isolated(pod, d)]
+            missing = [d.lower() for d in ("Ingress", "Egress") if ev.isolated(pod, d) is False]
             if missing:
                 self.add("POL-03", "high" if "ingress" in missing else "medium", wid, f"no {' or '.join(missing)} policy selects it")
             if "ingress" in missing:
@@ -1319,16 +1323,19 @@ class _Review:
                 pairs += 1
                 got, loose, undetermined = ev.allowed(pa, pb)
                 if undetermined:
-                    self.need(None, "POL-07", b, "A policy uses a named port. Which named ports does it have (k8s.ports)?")
+                    self.need(None, "POL-07", b, _PORTS)
                 listed_ports = wanted.get((a, b), {})
                 extra = netpol.subtract(got, listed_ports)
                 if extra and b not in open_in:  # an unisolated destination is already POL-03
                     self.add("POL-01", "high", b, f"from {a}: {netpol.describe(extra)}")
-                if netpol.subtract(netpol.subtract(loose, got), listed_ports) and b not in open_in:
+                asked = a in vague or b in vague
+                if not asked and netpol.subtract(netpol.subtract(loose, got), listed_ports) and b not in open_in:
                     self.need(None, "POL-07", b, f"An ipBlock may also let {a} in, depending on the network plugin. Leave these addresses out with except.")
                 for fid, space in flow_ids.get((a, b), []):
-                    if undetermined or not netpol.subtract(space, got):
+                    if not netpol.subtract(space, got):
                         continue
+                    if (asked or undetermined) and ev.could_allow(pa, pb, space):
+                        continue  # the answer to a question above decides this
                     if netpol.subtract(space, loose):
                         self.add("POL-02", "medium", fid)
                     else:
@@ -1350,15 +1357,15 @@ class _Review:
         s = self.d.segments.get(end)
         return s is not None and s.tier == "untrusted" and not s.cidrs
 
-    def _openings(self, pols: list[netpol.Policy], pods: dict[str, netpol.Pod]) -> None:
+    def _openings(self, pols: list[netpol.Policy], pods: dict[str, netpol.Pod], unplaced: list[str]) -> None:
         """Rules that open more than named peers, unless a listed flow needs exactly that."""
         declared = [ipaddress.ip_network(c) for s in self.d.segments.values() for c in self._inside(s)]
-        chosen: dict[tuple[int, str], list[str]] = {}
-        needed: dict[tuple[str, str, str, int], netpol.PortSpace] = {}
-        known: dict[tuple[str, str, int], bool] = {}
+        chosen: dict[tuple[int, str], dict[str, bool | None]] = {}
+        needed: dict[tuple[str, str, str, int], netpol.PortSpace] = {}  # by flows whose far end uses it, or may
+        known: dict[tuple[str, str, int], bool | None] = {}
         numbers: dict[tuple[netpol.Span, ...], int] = {}  # a short name for each set of addresses
 
-        def uses(far: str, x: netpol.Opening, block: int) -> bool:
+        def uses(far: str, x: netpol.Opening, block: int) -> bool | None:
             key = (far, x.kind, block)
             if key not in known:
                 known[key] = self._uses(far, x)
@@ -1366,18 +1373,24 @@ class _Review:
         for x in netpol.openings(pols):
             key = (x.policy.index, x.direction)
             if key not in chosen:
-                chosen[key] = [w for w, p in pods.items() if netpol.selecting([x.policy], p, x.direction)]
+                chosen[key] = {w: says for w, p in pods.items() if (says := netpol.selects(x.policy, p, x.direction)) is not False}
+                chosen[key].update(dict.fromkeys(unplaced))  # None: an open question decides whether it is selected
             left = []
             block = numbers.setdefault(x.blocks, len(numbers))
-            for w in chosen[key]:
+            excused = False  # some answer leaves every selected workload with a flow that needs this
+            for w, says in chosen[key].items():
                 want = (w, x.direction, x.kind, block)  # the kind too: "everyone" and "pods" both have no blocks
                 if want not in needed:
                     needed[want] = netpol.union([
-                        space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x, block)])
-                ports, _ = netpol.rule_ports(x.rule, x.policy, pods[w] if x.direction == "Ingress" else None)
-                if netpol.subtract(ports, needed[want]):
+                        space for far, space in self._flows_of(w, x.direction) if x.kind != "pods" and uses(far, x, block) is not False])
+                ports, names = netpol.rule_ports(x.rule, x.policy, pods.get(w) if x.direction == "Ingress" else None)
+                if names and says:
+                    self.need(None, "POL-07", w if x.direction == "Ingress" else f"policy-{x.policy.index}", _PORTS)
+                if not netpol.subtract(ports, needed[want]):
+                    excused = True
+                elif says:
                     left.append(w)
-            if chosen[key] and not left:
+            if excused and not left:
                 continue
             way = f"{x.direction.lower()} {'to' if x.direction == 'Egress' else 'from'}"
             if x.kind == "block":
@@ -1389,13 +1402,13 @@ class _Review:
             what = {"everyone": "every address", "pods": "every pod in the cluster", "wide": "a very wide range"}[x.kind]
             self.add("POL-06", "high" if guarded else "medium", f"policy-{x.policy.index}", f"{way} {what}")
 
-    def _uses(self, far: str, x: netpol.Opening) -> bool:
-        """Does a flow with this far end need the opening? A wide block has to be needed in full."""
+    def _uses(self, far: str, x: netpol.Opening) -> bool | None:
+        """Does a flow with this far end need the opening? A wide block has to be needed in full. None = no address stated."""
         if self._anywhere(far):
             return x.kind == "everyone" or (x.kind == "block" and all(netpol.is_public(b) for b in x.blocks))
         nets = [ipaddress.ip_network(a) for a in self._addresses(far)]
         if x.kind == "block":
-            return any(netpol.touches(x.blocks, n) for n in nets)
+            return any(netpol.touches(x.blocks, n) for n in nets) if nets else None
         return bool(x.blocks) and netpol.inside(x.blocks, nets)
 
     def _outside_the_cluster(self, ev: netpol.Evaluator, pods: dict[str, netpol.Pod]) -> None:
@@ -1410,25 +1423,32 @@ class _Review:
                 if expanded > MAX_EXPANDED_FLOWS:
                     raise DesignError("whole-segment flows expand to too many workload pairs; name the workloads or split the design")
                 for o in there:
-                    if o in self.d.workloads and self.d.workloads[o].in_cluster is None:
-                        self.need(None, "POL-07", o, _WHERE)
-                        continue
                     nets = self._outside_nets(o)
-                    if nets is None and o in self.d.segments:
+                    unplaced = o in self.d.workloads and self.d.workloads[o].in_cluster is None
+                    if unplaced:
+                        self.need(None, "POL-07", o, _WHERE)
+                    elif nets is None and o in self.d.segments:
                         self.need(None, "POL-07", f.id, "Add cidrs or workloads to the segment at the other end so the policy can be checked.")
+                    if unplaced or (nets is None and o in self.d.segments):
+                        for w in here:
+                            if not netpol.fits(space, *ev.anyone(pods[w], way)):  # wherever the other end is
+                                self.add("POL-02", "medium", f.id, f"no {way.lower()} rule for {w} allows this to anyone")
                         continue
                     for w in here:
-                        sure, maybe, undetermined = ev.outside(pods[w], way, nets)
+                        sure, maybe, names = ev.outside(pods[w], way, nets)
                         if not netpol.subtract(space, sure):
                             continue
-                        if undetermined or not netpol.subtract(space, maybe):
+                        if netpol.fits(space, maybe, names):
+                            if not pods[w].labels_stated:
+                                continue  # already asked, and the answer decides this
                             self.need(None, "POL-07", f.id, "A policy may allow only part of this. List the other end's cidrs the way the "
                                       "policy splits them, and use port numbers instead of names.")
                         else:
                             self.add("POL-02", "medium", f.id, f"no {way.lower()} rule for {w} matches the other end; list any proxy or "
                                      "ingress controller in between as a workload")
         # Openings to declared peers outside the cluster that no flow lists.
-        far_ends = [o.id for o in self.d.workloads.values() if o.id not in pods]
+        far_ends = [o.id for o in self.d.workloads.values() if o.id not in pods and (
+            o.in_cluster is False or self.segment_of(o.id).tier in ("untrusted", "user"))]
         far_ends += [s.id for s in self.d.segments.values() if s.cidrs and not any(m in pods for m in self.d.members[s.id])]
         for o in far_ends:
             nets = self._outside_nets(o)
@@ -1437,7 +1457,9 @@ class _Review:
             same = {o, *self.d.members[o]} if o in self.d.segments else {o, self.d.workloads[o].segment}
             for w, pod in pods.items():
                 for way in ("Egress", "Ingress"):
-                    _, maybe, _ = ev.outside(pod, way, nets, openings=True)
+                    _, maybe, names = ev.outside(pod, way, nets, openings=True)
+                    if names and way == "Ingress":
+                        self.need(None, "POL-07", w, _PORTS)
                     extra = netpol.subtract(maybe, netpol.union([x for far, x in self._flows_of(w, way) if far in same])) if maybe else {}
                     if extra:
                         self.add("POL-01", "high", w, f"{'to' if way == 'Egress' else 'from'} {o}: {netpol.describe(extra)}")
@@ -1623,6 +1645,7 @@ class _Review:
                         h.status = "accepted"
 
 
+_PORTS = "A policy uses a named port. Which named ports does it have (k8s.ports)?"
 _WHERE = "Is it in this cluster? Add its k8s block, or k8s: no (and an address if it has one)."
 
 
@@ -1690,7 +1713,7 @@ def _group(hits: list[_Hit]) -> list[dict[str, Any]]:
         grouped.setdefault((h.rule, h.severity, h.status), []).append(h)
     for (rule, sev, status), rows in grouped.items():
         title, why, fix, src = RULES[rule]
-        uniq = list({(r.target, r.note): r for r in rows}.values())
+        uniq = sorted({(r.target, r.note): r for r in rows}.values(), key=lambda r: (r.target, r.note))
         out.append({
             "rule": rule, "title": title, "severity": sev, "status": status, "count": len(uniq),
             "targets": [{"id": r.target, **({"note": r.note} if r.note else {})} for r in uniq[:MAX_TARGETS_SHOWN]],

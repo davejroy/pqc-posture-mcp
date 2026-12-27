@@ -12,7 +12,8 @@ without such a block and with it counted as a match, so the caller can ask when 
 
 What it does not model: hostNetwork pods, node traffic, protocols other than TCP/UDP/SCTP, and vendor policy
 types. A named port opens nothing on a pod that has no port of that name. When a pod's ports are not stated, the
-answer is undetermined, never allowed or denied.
+answer is undetermined, never allowed or denied. The same goes for labels: a selector that needs a label nobody
+stated matches "maybe", and ``Evaluator`` then gives a lower and an upper bound.
 
 Pure Python. No network access and no cluster access: it reads policy text only.
 
@@ -35,6 +36,7 @@ NS_NAME_LABEL = "kubernetes.io/metadata.name"
 
 Intervals = list[tuple[int, int]]
 PortSpace = dict[str, Intervals]
+Names = dict[str, frozenset[str]]  # protocol -> port names whose number is not stated
 
 
 class NetworkPolicyError(ValueError):
@@ -49,6 +51,19 @@ class Pod:
     namespace_labels: dict[str, str]
     ports: dict[str, int] | None = field(default_factory=dict)  # container port name -> number; None = not stated
     address: str | None = None
+    labels_stated: bool = True
+    namespace_labels_stated: bool = True
+
+
+def all_of(answers: Iterable[bool | None]) -> bool | None:
+    """True, False, or None when an unknown answer decides it."""
+    seen = set(answers)
+    return False if False in seen else None if None in seen else True
+
+
+def any_of(answers: Iterable[bool | None]) -> bool | None:
+    seen = set(answers)
+    return True if True in seen else None if None in seen else False
 
 
 def full_space() -> PortSpace:
@@ -114,6 +129,19 @@ def union(spaces: list[PortSpace]) -> PortSpace:
     return {p: _merge(iv) for p, iv in out.items()}
 
 
+def _join(parts: Iterable[Names]) -> Names:
+    out: Names = {}
+    for part in parts:
+        for proto, names in part.items():
+            out[proto] = out.get(proto, frozenset()) | names
+    return out
+
+
+def fits(space: PortSpace, known: PortSpace, names: Names) -> bool:
+    """Could ``known`` cover ``space`` once the names are resolved? Each name is one port of its own protocol."""
+    return all(sum(hi - lo + 1 for lo, hi in rest) <= len(names.get(p, ())) for p, rest in subtract(space, known).items())
+
+
 def describe(space: PortSpace, limit: int = 4) -> str:
     """'TCP 443, TCP 8000-8100, UDP all ports' (bounded)."""
     parts = []
@@ -154,15 +182,21 @@ def label_text(value: Any, what: str) -> str:
     return str(value)
 
 
-def selector_matches(selector: Any, labels: dict[str, str], what: str) -> bool:
-    """Kubernetes LabelSelector semantics. An empty selector matches everything."""
+def selector_matches(selector: Any, labels: dict[str, str], what: str, stated: bool = True) -> bool | None:
+    """Kubernetes LabelSelector semantics. An empty selector matches everything.
+
+    With ``stated`` false, ``labels`` may be incomplete, and None means that a missing label decides the answer.
+    """
     sel = _dict(selector, what)
     unknown = set(sel) - {"matchLabels", "matchExpressions"}
     if unknown:
         raise NetworkPolicyError(f"{what} has {len(unknown)} unsupported key(s); use matchLabels or matchExpressions")
+    found: list[bool | None] = []
+
+    def decide(key: str, answer: bool) -> None:
+        found.append(answer if stated or key in labels else None)
     for k, v in _dict(sel.get("matchLabels"), f"{what}.matchLabels").items():
-        if labels.get(str(k)) != label_text(v, what):
-            return False
+        decide(str(k), labels.get(str(k)) == label_text(v, what))
     for expr in _list(sel.get("matchExpressions"), f"{what}.matchExpressions"):
         e = _known(_dict(expr, f"{what}.matchExpressions entry"), {"key", "operator", "values"}, f"{what}.matchExpressions entry")
         key, op = str(e.get("key") or ""), e.get("operator")
@@ -170,18 +204,16 @@ def selector_matches(selector: Any, labels: dict[str, str], what: str) -> bool:
         if bool(vals) != (op in ("In", "NotIn")) and op in ("In", "NotIn", "Exists", "DoesNotExist"):
             raise NetworkPolicyError(f"{what}: In and NotIn need values, Exists and DoesNotExist take none")
         if op == "In":
-            ok = key in labels and labels[key] in vals
+            decide(key, key in labels and labels[key] in vals)
         elif op == "NotIn":
-            ok = key not in labels or labels[key] not in vals
+            decide(key, key not in labels or labels[key] not in vals)
         elif op == "Exists":
-            ok = key in labels
+            decide(key, key in labels)
         elif op == "DoesNotExist":
-            ok = key not in labels
+            decide(key, key not in labels)
         else:
             raise NetworkPolicyError(f"{what} uses an unknown operator")
-        if not ok:
-            return False
-    return True
+    return all_of(found)
 
 
 @dataclass(frozen=True)
@@ -240,9 +272,11 @@ def parse_policies(docs: list[Any]) -> tuple[list[Policy], int]:
     return out, skipped
 
 
-def selecting(policies: list[Policy], pod: Pod, direction: str) -> list[Policy]:
-    return [p for p in policies if direction in p.types and p.namespace == pod.namespace
-            and selector_matches(p.pod_selector, pod.labels, f"policy {p.index} podSelector")]
+def selects(policy: Policy, pod: Pod, direction: str) -> bool | None:
+    """Does the policy apply to this pod in this direction? None when its labels are not stated and decide it."""
+    if direction not in policy.types or policy.namespace != pod.namespace:
+        return False
+    return selector_matches(policy.pod_selector, pod.labels, f"policy {policy.index} podSelector", pod.labels_stated)
 
 
 def _size(value: Any) -> int:
@@ -374,24 +408,23 @@ def _peer(raw: Any, policy: Policy) -> dict[str, Any]:
     return peer
 
 
-def _peer_matches(peer: dict[str, Any], policy: Policy, other: Pod) -> bool:
-    """Do the selectors of a peer pick this pod?"""
+def _peer_matches(peer: dict[str, Any], policy: Policy, other: Pod) -> bool | None:
+    """Do the selectors of a peer pick this pod? None when a label that nobody stated decides it."""
     what = f"policy {policy.index} peer"
     if peer.get("namespaceSelector") is not None:
-        if not selector_matches(peer["namespaceSelector"], other.namespace_labels, f"{what} namespaceSelector"):
-            return False
-    elif other.namespace != policy.namespace:
-        return False
-    return selector_matches(peer.get("podSelector"), other.labels, f"{what} podSelector")
+        home = selector_matches(peer["namespaceSelector"], other.namespace_labels, f"{what} namespaceSelector", other.namespace_labels_stated)
+    else:
+        home = other.namespace == policy.namespace
+    return all_of((home, selector_matches(peer.get("podSelector"), other.labels, f"{what} podSelector", other.labels_stated)))
 
 
-def rule_ports(rule: dict[str, Any], policy: Policy, dst: Pod | None) -> tuple[PortSpace, bool]:
-    """(port space of the rule, undetermined). Named ports resolve against the destination pod, if it is one."""
+def rule_ports(rule: dict[str, Any], policy: Policy, dst: Pod | None) -> tuple[PortSpace, Names]:
+    """(port space of the rule, port names without a known number). Named ports resolve against the destination pod, if it is one."""
     ports = _list(rule.get("ports"), f"policy {policy.index} ports")
     if not ports:
-        return full_space(), False
+        return full_space(), {}
     out: PortSpace = {}
-    undetermined = False
+    names: Names = {}
     for raw in ports:
         p = _known(_dict(raw, f"policy {policy.index} port"), {"protocol", "port", "endPort"}, f"policy {policy.index} port")
         proto = str(p.get("protocol") or "TCP").upper()
@@ -415,11 +448,11 @@ def rule_ports(rule: dict[str, Any], policy: Policy, dst: Pod | None) -> tuple[P
                 continue  # the pod has no port of that name, so the rule does not open one
             number = known[str(port)] if known is not None else None
             if number is None:
-                undetermined = True
+                names[proto] = names.get(proto, frozenset()) | {str(port)}
                 continue
             span = (number, number)
         out.setdefault(proto, []).append(span)
-    return {k: _merge(v) for k, v in out.items()}, undetermined
+    return {k: _merge(v) for k, v in out.items()}, names
 
 
 def _way(pol: Policy, direction: str) -> list[tuple[dict[str, Any], list[dict[str, Any]]]]:
@@ -435,8 +468,8 @@ class _Rule:
     rule: dict[str, Any]
     peers: list[dict[str, Any]]
     weight: int
-    matches: dict[int, tuple[bool, bool]] = field(default_factory=dict)  # pod -> (match, match with ipBlock counted)
-    spaces: dict[int, tuple[PortSpace, bool]] = field(default_factory=dict)  # destination pod -> ports
+    matches: dict[int, tuple[bool, bool]] = field(default_factory=dict)  # pod -> (surely matches, possibly matches)
+    spaces: dict[int, tuple[PortSpace, Names]] = field(default_factory=dict)  # destination pod -> ports
     covers: dict[Net, str] = field(default_factory=dict)  # outside network -> all, some or none
     blocks: list[tuple[Net, list[Net], tuple[Span, ...]]] | None = None  # each ipBlock and what it still allows
 
@@ -471,64 +504,84 @@ class Evaluator:
             raise NetworkPolicyError(_TOO_MUCH)
         rules = {(p.index, d): [_Rule(p, r, peers, 1 + _size(r.get("ports"))) for r, peers in _way(p, d)]
                  for p in policies for d in p.types}
-        self._outside: dict[tuple[int, str, tuple[Net, ...] | None, bool], tuple[PortSpace, PortSpace, bool]] = {}
-        self._chosen: dict[tuple[int, str], list[_Rule] | None] = {}
+        self._outside: dict[tuple[int, str, tuple[Net, ...] | None, bool], tuple[PortSpace, PortSpace, Names]] = {}
+        # For each pod and direction, the policies that select it: (surely or perhaps, its rules).
+        self._chosen: dict[tuple[int, str], list[tuple[bool, list[_Rule]]]] = {}
         work = 0
         for pod in pods:
             for d in ("Ingress", "Egress"):
-                sel = selecting(policies, pod, d)
-                found = [r for p in sel for r in rules[(p.index, d)]] if sel else None
+                found = [(says is True, rules[(p.index, d)]) for p in policies if (says := selects(p, pod, d)) is not False]
                 self._chosen[(id(pod), d)] = found
-                work += n * sum(r.weight for r in found or [])
+                work += n * sum(r.weight for _, group in found for r in group)
                 if work > MAX_WORK:
                     raise NetworkPolicyError(_TOO_MUCH)
 
-    def isolated(self, pod: Pod, direction: str) -> bool:
-        return self._chosen[(id(pod), direction)] is not None
+    def isolated(self, pod: Pod, direction: str) -> bool | None:
+        """None when only policies that perhaps select the pod could isolate it."""
+        return any_of(True if sure else None for sure, _ in self._chosen[(id(pod), direction)])
 
-    def _ports(self, r: _Rule, dst: Pod | None) -> tuple[PortSpace, bool]:
+    def _ports(self, r: _Rule, dst: Pod | None) -> tuple[PortSpace, Names]:
         hit = r.spaces.get(id(dst))
         if hit is None:
             hit = r.spaces[id(dst)] = rule_ports(r.rule, r.policy, dst)
         return hit
 
-    def allowed(self, src: Pod, dst: Pod) -> tuple[PortSpace, PortSpace, bool]:
-        """(allowed ports src -> dst, the same with ipBlock counted as a match, undetermined)."""
-        sides: list[tuple[PortSpace, PortSpace]] = []
-        gaps: list[bool] = []
+    def _match(self, r: _Rule, other: Pod) -> tuple[bool, bool]:
+        """(surely matches, possibly matches). An ipBlock never matches a pod for sure."""
+        hit = r.matches.get(id(other))
+        if hit is None:
+            here = _net(other.address, "address") if other.address else None
+            by_address = any(here is None or touches(left, here) for _, _, left in r.ip_blocks())
+            says = True if not r.peers else any_of(_peer_matches(x, r.policy, other) for x in r.peers if x.get("ipBlock") is None)
+            hit = r.matches[id(other)] = (says is True, says is not False or by_address)
+        return hit
+
+    def _sides(self, src: Pod, dst: Pod) -> list[tuple[PortSpace, PortSpace, Names]]:
+        """For the source's egress and the destination's ingress: ports surely open, ports perhaps open, unresolved names."""
+        sides: list[tuple[PortSpace, PortSpace, Names]] = []
         for direction, pod, other in (("Egress", src, dst), ("Ingress", dst, src)):
-            chosen = self._chosen[(id(pod), direction)]
-            if chosen is None:
-                sides.append((full_space(), full_space()))
-                gaps.append(False)
-                continue
-            gap = False
-            strict: list[PortSpace] = []
-            loose: list[PortSpace] = []
-            for r in chosen:
-                match = r.matches.get(id(other))
-                if match is None:
-                    here = _net(other.address, "address") if other.address else None
-                    by_address = any(here is not None and touches(left, here) for _, _, left in r.ip_blocks())
-                    sure = not r.peers or any(_peer_matches(x, r.policy, other) for x in r.peers if x.get("ipBlock") is None)
-                    match = r.matches[id(other)] = (sure, sure or by_address)
-                if not match[1]:
-                    continue
-                ports, unk = self._ports(r, dst)
-                gap = gap or unk
-                loose.append(ports)
-                if match[0]:
-                    strict.append(ports)
-            low = union(strict)
-            sides.append((low, low if len(strict) == len(loose) else union(loose)))
-            gaps.append(gap)
-        # A named port nobody can resolve does not matter when the other side blocks the pair anyway.
-        undetermined = any(gaps[i] and (gaps[1 - i] or sides[1 - i][1]) for i in (0, 1))
-        return intersect(sides[0][0], sides[1][0]), intersect(sides[0][1], sides[1][1]), undetermined
+            low: list[tuple[bool, PortSpace]] = []
+            high: list[PortSpace] = []
+            names: list[Names] = []
+            for sure, rules in self._chosen[(id(pod), direction)]:
+                strict: list[PortSpace] = []
+                for r in rules:
+                    surely, perhaps = self._match(r, other)
+                    if not perhaps:
+                        continue
+                    ports, unknown = self._ports(r, dst)
+                    names.append(unknown)
+                    high.append(ports)
+                    if surely:
+                        strict.append(ports)
+                low.append((sure, union(strict)))
+            sides.append(_bounds(low, high, names))
+        return sides
+
+    def anyone(self, pod: Pod, direction: str) -> tuple[PortSpace, Names]:
+        """The most this pod may use with any peer at all: (ports, unresolved port names)."""
+        groups = self._chosen[(id(pod), direction)]
+        found = [self._ports(r, pod if direction == "Ingress" else None) for _, rules in groups for r in rules]
+        _, high, names = _bounds([(sure, {}) for sure, _ in groups], [x for x, _ in found], [x for _, x in found])
+        return high, names
+
+    def allowed(self, src: Pod, dst: Pod) -> tuple[PortSpace, PortSpace, bool]:
+        """(ports surely open src -> dst, ports perhaps open, undetermined port names).
+
+        The first two differ when an ipBlock covers a pod, or when a label or address that decides it is not stated.
+        """
+        a, b = self._sides(src, dst)
+        # A named port nobody can resolve does not matter when the other side blocks that protocol anyway.
+        undetermined = any(p in y[1] or p in y[2] for x, y in ((a, b), (b, a)) for p in x[2])
+        return intersect(a[0], b[0]), intersect(a[1], b[1]), undetermined
+
+    def could_allow(self, src: Pod, dst: Pod, space: PortSpace) -> bool:
+        """Is there any answer to what is not stated under which src may use all of ``space`` on dst?"""
+        return all(fits(space, high, names) for _, high, names in self._sides(src, dst))
 
     def outside(self, pod: Pod, direction: str, nets: tuple[Net, ...] | None,
-                *, openings: bool = False) -> tuple[PortSpace, PortSpace, bool]:
-        """Ports ``pod`` may use with a peer outside the cluster: (certainly, possibly, undetermined).
+                *, openings: bool = False) -> tuple[PortSpace, PortSpace, Names]:
+        """Ports ``pod`` may use with a peer outside the cluster: (certainly, possibly, unresolved port names).
 
         ``nets`` holds the peer's addresses, INTERNET for anywhere, or None when they are not known. ``openings``
         asks what the rules open on purpose: a pod no policy selects gives nothing (it is reported as not isolated),
@@ -539,30 +592,50 @@ class Evaluator:
             self._outside[key] = self._find_outside(pod, direction, nets, openings)
         return self._outside[key]
 
-    def _find_outside(self, pod: Pod, direction: str, nets: tuple[Net, ...] | None, openings: bool) -> tuple[PortSpace, PortSpace, bool]:
-        chosen = self._chosen[(id(pod), direction)]
-        if chosen is None:
-            return ({}, {}, False) if openings else (full_space(), full_space(), False)
-        sure: list[list[PortSpace]] = [[] for _ in nets or (None,)]
-        maybe: list[PortSpace] = []
-        undetermined = False
-        for r in chosen:
-            if openings and direction == "Ingress" and r.everyone():
+    def _find_outside(self, pod: Pod, direction: str, nets: tuple[Net, ...] | None, openings: bool) -> tuple[PortSpace, PortSpace, Names]:
+        low: list[tuple[bool, list[list[PortSpace]]]] = []
+        high: list[PortSpace] = []
+        names: list[Names] = []
+        for sure, rules in self._chosen[(id(pod), direction)]:
+            if openings and not sure:
                 continue
-            blocks = any(x.get("ipBlock") is not None for x in r.peers)
-            found = ["all"] * len(sure) if not r.peers else [r.reach(n) for n in nets] if nets else ["some" if blocks else "none"]
-            if set(found) == {"none"}:
-                continue
-            ports, unk = self._ports(r, pod if direction == "Ingress" else None)
-            undetermined = undetermined or unk
-            maybe.append(ports)
-            for i, f in enumerate(found):
-                if f == "all":
-                    sure[i].append(ports)
-        certain = union(sure[0])
-        for part in sure[1:]:  # every address of the peer has to be covered, by one rule or by several
-            certain = intersect(certain, union(part))
-        return certain, union(maybe), undetermined
+            covered: list[list[PortSpace]] = [[] for _ in nets or (None,)]
+            for r in rules:
+                if openings and direction == "Ingress" and r.everyone():
+                    continue
+                blocks = any(x.get("ipBlock") is not None for x in r.peers)
+                found = ["all"] * len(covered) if not r.peers else [r.reach(n) for n in nets] if nets else ["some" if blocks else "none"]
+                if set(found) == {"none"}:
+                    continue
+                ports, unknown = self._ports(r, pod if direction == "Ingress" else None)
+                names.append(unknown)
+                high.append(ports)
+                for i, f in enumerate(found):
+                    if f == "all":
+                        covered[i].append(ports)
+            low.append((sure, covered))
+        if openings:
+            return {}, union(high), _join(names)
+        # Every address of the peer has to be covered, by one rule or by several, and by policies that surely apply.
+        parts = [_bounds([(sure, union(c[i])) for sure, c in low], high, names) for i in range(len(nets or (None,)))]
+        certain = parts[0][0]
+        for part in parts[1:]:
+            certain = intersect(certain, part[0])
+        return certain, parts[0][1], parts[0][2]
+
+
+def _bounds(low: list[tuple[bool, PortSpace]], high: list[PortSpace], names: list[Names]) -> tuple[PortSpace, PortSpace, Names]:
+    """(least, most, unresolved names) one side allows. ``low`` holds (surely selects, ports) for each policy.
+
+    A pod that no policy surely selects may not be isolated at all, so the most is everything. The least is what
+    remains if the worst of the policies that perhaps select it does.
+    """
+    if any(sure for sure, _ in low):
+        return union([x for sure, x in low if sure]), union(high), _join(names)
+    least = full_space()
+    for _, ports in low:
+        least = intersect(least, ports)
+    return least, full_space(), {}
 
 
 _TOO_MUCH = "too many rules for this many workloads in one review; split the design by namespace"
