@@ -12,6 +12,7 @@ from fastmcp.exceptions import ToolError
 from pqc_posture_mcp import cbom
 from pqc_posture_mcp.scope import ScopeError, load_scope, resolve_target
 from pqc_posture_mcp.server import create_server
+from pqc_mcp_common.governance import tool_surface
 
 
 @pytest.fixture
@@ -29,6 +30,12 @@ async def test_tool_inventory_and_annotations(client):
     assert tools["pqc_probe_network"].annotations.open_world_hint is True
     assert tools["pqc_write_cbom"].annotations.read_only_hint is False
     assert "pqc_local_checks" not in tools
+
+
+async def test_posture_tool_surface_hash_is_unchanged(store):
+    surface = await tool_surface(create_server(store=store))
+    assert surface["tool_count"] == 15
+    assert surface["sha512"] == "4718463899fbfe3c42dd66a034db373df7b07f8bdc746376a4f9c173ce9c83b65bb63f0f81330dd1b697d3a5b544cb557b2bfd9f210daf6fe40287733860c3ee"
 
 
 async def test_probe_tls_tool_and_history(client, tls_servers):

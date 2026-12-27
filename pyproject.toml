@@ -126,6 +126,7 @@ files = [
   "src/pqc_posture_mcp/__init__.py",
   "src/pqc_posture_mcp/cbom.py",
   "src/pqc_posture_mcp/cert_strength.py",
+  "src/pqc_posture_mcp/kms_agility.py",
   "src/pqc_posture_mcp/certs.py",
   "src/pqc_posture_mcp/cnsa_score.py",
   "src/pqc_posture_mcp/codescan.py",
@@ -144,6 +145,8 @@ files = [
   "src/pqc_posture_mcp/sbom_bridge.py",
   "src/pqc_posture_mcp/scan_cli.py",
   "src/pqc_posture_mcp/scheduler.py",
+  "src/pqc_posture_mcp/scope.py",
+  "src/pqc_posture_mcp/server.py",
   "src/pqc_posture_mcp/ssh_probe.py",
   "src/pqc_posture_mcp/standards.py",
   "src/pqc_posture_mcp/store.py",
@@ -159,6 +162,7 @@ files = [
   "src/pqc_setup/cli.py",
   "src/pqc_skills_mcp/__init__.py",
   "src/pqc_skills_mcp/content.py",
+  "src/pqc_skills_mcp/server.py",
 ]
 ignore_missing_imports = true
 warn_unused_ignores = true

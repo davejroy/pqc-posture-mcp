@@ -132,9 +132,18 @@ class ArgumentLimitMiddleware(Middleware):
         self.max_bytes = max_bytes or _env_int("MCP_MAX_ARGS", 65536)
 
     async def on_call_tool(self, context, call_next):
-        size = len(pydantic_core.to_json(context.message.arguments or {}, fallback=str))
+        arguments = context.message.arguments or {}
+        size = len(pydantic_core.to_json(arguments, fallback=str))
         if size > self.max_bytes:
             raise ToolError(f"arguments are {size} bytes; the limit is {self.max_bytes} (MCP_MAX_ARGS)")
+        tool_name = context.message.name
+        needs_probe_authorization = (
+            tool_name == "pqc_probe_network"
+            or tool_name == "pqc_write_cbom" and arguments.get("action") == "record_probe"
+        )
+        if needs_probe_authorization and "authorized_to_scan" in arguments:
+            if type(arguments["authorized_to_scan"]) is not bool:
+                raise ToolError("authorized_to_scan must be a JSON boolean")
         return await call_next(context)
 
 

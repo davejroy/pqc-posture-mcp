@@ -461,6 +461,11 @@ def test_kms_agility_meets_with_classical_note():
     assert "dual key" in r["wording_note"]
 
 
+def test_kms_agility_rejects_non_object_key_rows():
+    with pytest.raises(kms_agility.KmsAgilityError, match="key 0 is not an object"):
+        kms_agility.check([None])
+
+
 def test_kms_agility_classical_only_fails():
     r = kms_agility.check([{"id": "a", "key_spec": "RSA_2048"}, {"id": "b", "key_spec": "ECC_NIST_P256"}])
     assert r["verdict"] == "DOES_NOT_MEET"

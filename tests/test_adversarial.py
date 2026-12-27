@@ -1788,6 +1788,34 @@ def test_truncation_marker_always_visible():
     assert len(out) <= 80
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization", [1, "true"])
+async def test_authorized_to_scan_requires_a_json_boolean(store, authorization):
+    async with Client(create_server(store=store)) as c:
+        result = await c.call_tool(
+            "pqc_probe_network",
+            {"protocol": "tls", "host": "not a hostname", "authorized_to_scan": authorization},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    message = " ".join(item.text for item in result.content if hasattr(item, "text"))
+    assert "authorized_to_scan" in message and "JSON boolean" in message
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("authorization", [1, "true"])
+async def test_cbom_record_probe_requires_a_json_boolean(store, authorization):
+    async with Client(create_server(store=store)) as c:
+        result = await c.call_tool(
+            "pqc_write_cbom",
+            {"action": "record_probe", "host": "not a hostname", "authorized_to_scan": authorization},
+            raise_on_error=False,
+        )
+    assert result.is_error
+    message = " ".join(item.text for item in result.content if hasattr(item, "text"))
+    assert "authorized_to_scan" in message and "JSON boolean" in message
+
+
 @pytest.mark.parametrize("max_len,marker", [
     (20, "(trunc)"),
     (10, "(trunc)"),

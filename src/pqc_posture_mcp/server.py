@@ -80,7 +80,7 @@ live systems are proposed, never applied, by this server.
 PROFILE = Annotated[Literal["S", "T"], Field(description="S = strict 2036 profile (default), T = transition profile")]
 HOST = Annotated[str, Field(description="Hostname or IP you own or are authorized to test, e.g. 192.0.2.10 or proxy.example.internal", max_length=253)]
 TIMEOUT = Annotated[float, Field(ge=0.5, le=15, description="Per-group handshake budget in seconds. A TLS call probes several groups, so the overall wall clock is about timeout_s × (groups + 1). SSH uses timeout_s as the whole-call deadline.")]
-AUTHORIZED = Annotated[bool, Field(description="Must be true: you own this target or have written authorization to scan it")]
+AUTHORIZED = Annotated[bool, Field(strict=True, description="Must be true: you own this target or have written authorization to scan it")]
 
 RO = {"readOnlyHint": True, "destructiveHint": False, "idempotentHint": True, "openWorldHint": False}
 RO_NET = {**RO, "openWorldHint": True}
@@ -210,7 +210,7 @@ def _ssh(host: str, port: int, timeout: float) -> dict:
             if name not in ids and not _is_kex_ext(name):
                 ids.append(name)
     raw = asdict(res)
-    out = {
+    out: dict[str, Any] = {
         "grade": res.grade,
         "advertised_grade": res.advertised_grade,
         "kex_verification": res.kex_verification,
@@ -780,6 +780,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         """
         try:
             _require_authorized(authorized_to_scan)
+            version: str | None
             if protocol == "ssh":
                 r = _ssh(host, port, timeout_s)
                 algs = list(r.get("algorithm_ids") or [])
@@ -797,7 +798,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
         addr = str(r.get("address") or host)
         addrs = list(r.get("all_addresses") or [addr])
         pinned_loc, all_locs = locations_from_probe(addr, addrs, port)
-        extra = {"source": "probe", "resolved_locations": all_locs}
+        extra: dict[str, Any] = {"source": "probe", "resolved_locations": all_locs}
         hn = normalize_hostname(host)
         if hn:
             extra["probe_host"] = hn
@@ -917,7 +918,7 @@ def create_server(auth: AuthProvider | None = None, store: Store | None = None,
             known, unknown = cbom.canonical_algorithms(algorithms)
             changes["algorithms"] = known
             changes["unknown_algorithms"] = unknown
-        to_clear = list(dict.fromkeys(clear or []))
+        to_clear: list[str] = list(dict.fromkeys(clear or []))
         if "algorithms" in to_clear:
             to_clear.append("unknown_algorithms")
         overlap = sorted(set(changes) & set(to_clear))

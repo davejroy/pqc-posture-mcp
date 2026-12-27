@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from typing import TypedDict
 
 from pqc_mcp_common.secrets import contains_secret
 
@@ -38,6 +39,18 @@ _B64_BLOB = re.compile(r"^[A-Za-z0-9+/=_-]{120,}$")
 
 class KmsAgilityError(ValueError):
     pass
+
+
+class _KeyRow(TypedDict):
+    id: str
+    spec: str
+    family: str
+    size: int | None
+    enabled: bool
+    usage: str
+    backing: str
+    age_days: int | None
+    rotation: object
 
 
 def _spec(rec: dict) -> str:
@@ -102,7 +115,8 @@ def check(keys: list[dict], *, today: dt.date | None = None, max_age_days: int =
     if len(keys) > MAX_KEYS:
         raise KmsAgilityError(f"at most {MAX_KEYS} keys per call")
     today = today or dt.date.today()
-    rows, fam_count = [], {}
+    rows: list[_KeyRow] = []
+    fam_count: dict[str, int] = {}
     for i, rec in enumerate(keys):
         if not isinstance(rec, dict):
             raise KmsAgilityError(f"key {i} is not an object")

@@ -69,6 +69,16 @@ def test_ipv4_is_denied_when_only_its_mapped_form_is_on_the_deny_list():
     assert scope.is_denied(ipaddress.IPv4Address("192.0.2.2"), denied) is False
 
 
+def test_resolve_target_rejects_malformed_resolver_address(monkeypatch):
+    monkeypatch.setattr(
+        scope.socket,
+        "getaddrinfo",
+        lambda name, port, type=0: [(socket.AF_INET, socket.SOCK_STREAM, 6, "", (123, 0))],
+    )
+    with pytest.raises(scope.ScopeError, match="resolver returned an invalid address"):
+        scope.resolve_target("edge.example.com", scope.load_scope("edge.example.com"))
+
+
 def test_resolve_target_lists_a_mapped_and_plain_answer_once(monkeypatch):
     def fake_getaddrinfo(name, port, type=0):  # noqa: A002 - mirrors socket.getaddrinfo
         assert name == "edge.example.com"

@@ -10,6 +10,7 @@ from fastmcp.exceptions import ToolError
 
 from pqc_skills_mcp.content import PACKAGE_CONTENT, Library, verify_manifest
 from pqc_skills_mcp.server import create_server
+from pqc_mcp_common.governance import tool_surface
 
 SKILLS = {"zt-network-architect", "zt-network-assessor", "pqc-readiness", "quantum-safe-builder"}
 
@@ -46,6 +47,12 @@ def test_tampered_content_detected(tmp_path, monkeypatch):
     monkeypatch.setenv("SKILLS_REQUIRE_MANIFEST", "1")
     with pytest.raises(RuntimeError, match="MANIFEST"):
         Library(root)
+
+
+async def test_skills_tool_surface_hash_is_unchanged():
+    surface = await tool_surface(create_server())
+    assert surface["tool_count"] == 8
+    assert surface["sha512"] == "60144fe0d442a6654889470e70a04a234e32b55340c1fa5970be685f5373721b2be992805e700801666b6f99488204c1562337b6ac51026d134dae2c90f4fecb"
 
 
 async def test_tools_and_transforms(client):

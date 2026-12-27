@@ -22,6 +22,7 @@ import re
 from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TypedDict
 
 import yaml
 
@@ -307,8 +308,15 @@ def verify_manifest(root: Path) -> tuple[bool | None, list[str]]:
     return (not problems), problems
 
 
+class ManifestStatus(TypedDict):
+    verified: bool | None
+    problems: list[str]
+
+
 class Library:
     """All skills and docs, with sections, checks, exceptions and a search index."""
+
+    manifest_status: ManifestStatus
 
     def __init__(self, root: Path | None = None) -> None:
         self.root = root or content_dir()

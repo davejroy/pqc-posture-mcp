@@ -13,6 +13,8 @@ can walk from a policy line to a measurement.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 PILLARS = ("Identity", "Devices", "Networks", "Applications and Workloads", "Data")
 STATUSES = ("met", "partial", "not_met", "not_applicable", "unknown")
 
@@ -79,7 +81,7 @@ def touchpoints(pillar: str | None = None) -> list[dict]:
     return [dict(t) for t in TOUCHPOINTS if not pillar or t["pillar"] == pillar]
 
 
-def score(statuses: dict[str, str]) -> dict:
+def score(statuses: Mapping[str, str]) -> dict:
     """statuses: touchpoint id -> met | partial | not_met | not_applicable | unknown."""
     ids = {t["id"] for t in TOUCHPOINTS}
     bad_ids = sorted(set(statuses) - ids)

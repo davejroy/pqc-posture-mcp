@@ -161,10 +161,12 @@ def parse_ipv4_literal(host: str) -> ipaddress.IPv4Address | None:
     parts = text.split(".")
     if not 1 <= len(parts) <= 4:
         return None
-    nums = [_parse_part(p) for p in parts]
-    if any(n is None or n < 0 for n in nums):
-        return None
-    vals = [int(n) for n in nums]
+    nums = [_parse_part(part) for part in parts]
+    vals: list[int] = []
+    for number in nums:
+        if number is None or number < 0:
+            return None
+        vals.append(number)
     try:
         if len(vals) == 1:
             n = vals[0]
@@ -317,7 +319,13 @@ def resolve_target(host: str, scope: Scope | None = None) -> tuple[str, list[str
         infos = socket.getaddrinfo(name, None, type=socket.SOCK_STREAM)
     except socket.gaierror as exc:
         raise ScopeError(f"cannot resolve '{host}': {exc.strerror}") from exc
-    addrs = sorted({info[4][0] for info in infos}, key=lambda a: (":" in a, a))
+    resolved_addresses: set[str] = set()
+    for info in infos:
+        sockaddr = info[4]
+        if not sockaddr or not isinstance(sockaddr[0], str):
+            raise ScopeError(f"'{host}' resolver returned an invalid address")
+        resolved_addresses.add(sockaddr[0])
+    addrs = sorted(resolved_addresses, key=lambda address: (":" in address, address))
     if not addrs:
         raise ScopeError(f"'{host}' resolved to no addresses")
     candidates: list[IP] = []
