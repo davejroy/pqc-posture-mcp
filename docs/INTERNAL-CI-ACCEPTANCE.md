@@ -73,3 +73,7 @@ Enroll the reviewed per-platform inventory and run-bound manifests in hosted CI 
 ### Stage 4: configure external enforcement after human review
 
 The aggregate check is useful only when repository rules require it. Human review count, review age, contributor diversity, and provider-owned rescoring cannot be created by local tests. Confirm branch rules and human review requirements separately before external assessment. This change does not modify repository rules or submit scores.
+
+## Fact register review
+
+The 60-day freshness check measures review age. It cannot verify a claim. Before updating a review date, check each cited record and retain only supported claims. On 2026-12-27 the cmvp-pqc review used the approved algorithm lists on NIST certificates [5314](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5314), [5247](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5247), [5523](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5523) and [5586](https://csrc.nist.gov/projects/cryptographic-module-validation-program/certificate/5586). The offline certificate register retains its own review dates for the additional fields it reports.

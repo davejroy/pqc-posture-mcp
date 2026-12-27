@@ -163,8 +163,11 @@ FACTS: list[dict] = [
     {"id": "auth-gaps", "topic": "product", "status": "UV",
      "statement": "No shipping ML-DSA FIDO authenticator; cosign, Notation and OpenSSF model_signing have no ML-DSA; Telegram MTProto is classical; Tailscale data plane is not PQ (no PSKs).",
      "source": "unverified: cite each vendor source before quoting"},
-    {"id": "cmvp-pqc", "topic": "product", "status": "VP", "checked": "2026-10-23",
-     "statement": "FIPS 140-3 modules with PQC: AWS-LC 3 (#5314, ML-KEM), Go module v1.0.0 (#5247, ML-KEM), Chainguard FIPS Provider for OpenSSL (#5523, ML-KEM, ML-DSA and SLH-DSA, Sep 15, 2026) (these three checked Oct 23, 2026); OpenSSL FIPS Provider for the 3.5 line (#5586, Active, validated Nov 13, 2026, ML-KEM, ML-DSA and SLH-DSA, no LMS or XMSS; checked Dec 7, 2026). Many modules in use still lack ML-DSA on their certificate. Look up the exact certificate for the module you run.",
+    {"id": "cmvp-pqc", "topic": "product", "status": "VP", "checked": "2026-12-27",
+     "statement": "NIST FIPS 140-3 certificates for AWS-LC 3 (static, #5314) and the Go Cryptographic Module (#5247) "
+                  "list ML-KEM. Chainguard FIPS Provider for OpenSSL (#5523) and OpenSSL FIPS Provider (#5586) "
+                  "list ML-KEM, ML-DSA and SLH-DSA. Check the exact module version, operating environment and "
+                  "approved mode before applying a certificate to a deployment.",
      "source": "https://csrc.nist.gov/projects/cryptographic-module-validation-program"},
     {"id": "nist-sp800-227", "topic": "nist", "status": "VP", "checked": "2026-12-11",
      "statement": "NIST SP 800-227 (final Sep 2025): Recommendations for Key-Encapsulation Mechanisms. Specifies IND-CCA2 safe KEM operation and Sec. 4.6.2 hybrid KEM combiners: naive KDF(K1 || K2) is insufficient; approved hybrid combiners must bind both shared secrets, public encapsulation keys, ciphertexts, and context.",
