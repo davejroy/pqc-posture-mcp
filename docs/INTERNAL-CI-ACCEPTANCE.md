@@ -17,6 +17,12 @@ The current `release-readiness` DAG covers the eight named jobs in this workflow
 
 The skip audit's test-ID universe currently comes from the uploaded pytest outcome logs. It detects tests that were collected but never ran in any expected job. It cannot detect a test omitted from collection by every job. Closing that gap requires a reviewed, versioned expected-collection inventory and an exact comparison against the union of job logs. Until that inventory is implemented, describe the audit narrowly as checking collected test IDs.
 
+### Collection inventory contract — follow-up, not yet implemented
+
+Keep a versioned, sorted inventory of pytest node IDs in the repository. Generate it from the locked test environment with the full, unfiltered collection command. Updating it is required when tests are added or removed and receives ordinary human review. The audit must compare the exact inventory set with the union of collected node IDs from every expected full-suite job. An inventory ID absent from every job, any unlisted collected ID, an empty collection, a collection error, or an unapproved deselection fails the gate. Do not infer the expected set from the same uploaded logs being audited.
+
+Each full-suite job must emit a collection manifest before execution and an outcome record after execution. Bind both to `run_id`, `run_attempt`, workflow identity, event commit SHA, pull-request head SHA when applicable, and stable matrix `job_id`. The audit must compare these values to the current workflow context and require exact agreement across every artifact. Keep artifact names scoped to the run and attempt, and reject missing, duplicate, stale, or cross-run records. Record explicit deselected IDs and fail unless a reviewed policy entry authorizes that exact selection. Platform and capability skips remain collected IDs and must be observed in the per-job records, then run successfully in at least one eligible job. Any platform/capability exception must be explicit in the reviewed inventory policy rather than silently disappearing from collection.
+
 Coverage floors are set at 90% for both measures. The initial Windows/Python 3.14 measurement on the #88 change was 95.78% statements and 93.62% branches, leaving a measurable margin above each floor. The floor applies independently to every supported OS coverage run.
 
 ## Provider signals and local controls
@@ -43,7 +49,7 @@ Use separate statement and branch thresholds, cross-platform type checks for cha
 
 ### Stage 3: close documentation and security evidence gaps
 
-Add explicit runnable-example and link validation. Make MCP schema snapshots and tool descriptions part of CI. Add release-digest-bound SBOM and provenance verification and ensure image scans are mandatory. Review every suppression narrowly and keep findings with no disposition as gate failures.
+Implement the collection inventory contract above. Add explicit runnable-example and link validation. Make MCP schema snapshots and tool descriptions part of CI. Add release-digest-bound SBOM and provenance verification and ensure image scans are mandatory. Review every suppression narrowly and keep findings with no disposition as gate failures.
 
 ### Stage 4: configure external enforcement after human review
 
