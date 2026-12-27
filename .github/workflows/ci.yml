@@ -79,8 +79,9 @@ jobs:
         if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
         run: uv run python scripts/check_coverage.py coverage.json --min-lines 90 --min-branches 90
       # Report delivery separately from measured coverage. An upload error blocks readiness.
+      # Manual internal qualification keeps the coverage gates above and defers external delivery.
       - name: Upload coverage to Codecov (pinned SHA)
-        if: (matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')
+        if: ((matrix.os == 'ubuntu-latest' && matrix.python == '3.13') || (matrix.os != 'ubuntu-latest' && matrix.python == '3.14')) && !(github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/internal-ci-'))
         uses: codecov/codecov-action@303a32d7a59b442fa8d48b6a1cc6825c09c847a5 # v7.1.1
         with:
           files: ./coverage.xml

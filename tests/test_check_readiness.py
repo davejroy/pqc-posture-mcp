@@ -84,7 +84,9 @@ def test_delivery_and_scan_steps_do_not_ignore_errors():
     upload, = [s for s in steps if s.get("uses", "").startswith("codecov/codecov-action@")]
     gate, = [s for s in steps if "check_coverage.py" in s.get("run", "")]
     assert steps.index(upload) > steps.index(gate)
-    assert upload["if"] == gate["if"]
+    internal = "github.event_name == 'workflow_dispatch' && startsWith(github.ref, 'refs/heads/codex/internal-ci-')"
+    assert upload["if"] == f"({gate['if']}) && !({internal})"
+    assert "github.ref" not in gate["if"] and "github.event_name" not in gate["if"]
     assert upload["with"]["fail_ci_if_error"] is True
     assert not upload.get("continue-on-error")
     oss = yaml.safe_load((workflows / "oss-security-scan.yml").read_text(encoding="utf-8"))
