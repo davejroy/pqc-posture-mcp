@@ -2,10 +2,11 @@
 # SPDX-License-Identifier: Apache-2.0
 """Mathematical Zero-Trust & PQC Optimization MCP tools (Phase 2 & Phase 3).
 
-Registers seven pure-Python, deterministic mathematical tools on ``pqc-posture-mcp``:
+Registers eight pure-Python, deterministic mathematical tools on ``pqc-posture-mcp``:
   - ``zt_analyze_topology``       Tropical (min,+) & Bottleneck semiring weakest-link PQC/AAL & attack paths
   - ``zt_optimize_segmentation``  Gomory-Hu all-pairs min-cut tree & optimal PEP / PQC-terminator placement
   - ``zt_verify_firewall_rules``  4D interval-algebra shadowing/redundancy, exposure & Flow Register check
+  - ``zt_review_design``          Rule-based review of a post-quantum micro-segmentation design
   - ``pqc_plan_migration``        Stochastic Mosca HNDL + budgeted greedy/DAG planner (exact for <= 15 assets)
   - ``pqc_drift_watch``           Page e-detector (ARL >= 1/alpha) + Ville e-process p-value over probe history
   - ``pqc_cbom_diversity``        Cryptographic hard-problem Shannon entropy & HHI concentration index
@@ -14,14 +15,14 @@ Registers seven pure-Python, deterministic mathematical tools on ``pqc-posture-m
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from fastmcp import FastMCP
 from fastmcp.exceptions import ToolError
 from pydantic import Field
 
 from pqc_mcp_common.brand import brand_metadata
-from pqc_posture_mcp import cbom, cert_strength, drift, fw_verify, migration_planner, zt_graph
+from pqc_posture_mcp import cbom, cert_strength, codescan, drift, fw_verify, migration_planner, segmentation, zt_graph
 from pqc_posture_mcp.store import Store
 
 SENSITIVITY_DOC = (
@@ -118,6 +119,38 @@ def register(mcp: FastMCP, db: Store) -> None:
             )
         except (ValueError, TypeError, KeyError, AttributeError) as exc:
             raise _tool_error(exc) from exc
+
+    @mcp.tool(annotations={**RO, "title": "Review a post-quantum segmentation design"}, tags={"zero-trust", "review"})
+    def zt_review_design(
+        design: Annotated[dict[str, Any] | None, Field(description="Design mapping (schema pqc-segmentation-design/1): segments, workloads, enforcement, flows, trust_anchors, exceptions, operations, optional network_policies or firewall_rules")] = None,
+        design_path: Annotated[str | None, Field(max_length=400, description="Design file under operator-configured PQC_CODE_SCAN_ROOTS (mutually exclusive with design)")] = None,
+        profile: Annotated[Literal["S", "T"] | None, Field(description="S (strict CNSA 2.0) or T (transition); omit to use the design's own profile")] = None,
+        horizon_year: Annotated[int, Field(ge=2026, le=2060, description="Assumed year recorded classical traffic becomes readable (default 2035)")] = segmentation.DEFAULT_HORIZON_YEAR,
+        alias_ids: Annotated[bool, Field(description="Replace every id with a position label such as S1, W3 or F2")] = False,
+        output: Annotated[Literal["json", "markdown"], Field(description="json (structured) or markdown (report text)")] = "json",
+    ) -> dict[str, Any]:
+        """Review a post-quantum zero trust micro-segmentation design against cited rules.
+
+        Use this to judge a whole design before or during a rollout. Use zt_analyze_topology,
+        zt_optimize_segmentation or zt_verify_firewall_rules for one calculation on raw flows or rules.
+
+        Deterministic and read-only: no probes and no cluster access. Raises ToolError on an unreadable
+        design. Returns a verdict, findings, open questions, reach per workload and an order of work.
+        """
+        if (design is None) == (design_path is None):
+            raise ToolError("give exactly one of design or design_path")
+        try:
+            if design_path is not None:
+                roots = codescan._allowed_roots()
+                if not roots:
+                    raise ToolError("reading a design file is off; the operator must set PQC_CODE_SCAN_ROOTS")
+                design = segmentation.load_design_file(design_path, roots=roots)
+            res = segmentation.review_design(design or {}, profile=profile, horizon_year=horizon_year, alias_ids=alias_ids)
+        except (ValueError, TypeError, KeyError, AttributeError) as exc:
+            raise _tool_error(exc) from exc
+        if output == "markdown":
+            return {"verdict": res["verdict"], "markdown": segmentation.to_markdown(res)}
+        return res
 
     @mcp.tool(annotations={**RO, "title": "Plan budgeted PQC migration (Mosca + greedy/exact)"}, tags={"pqc", "math", "planning"})
     def pqc_plan_migration(

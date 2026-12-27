@@ -51,6 +51,7 @@ pqc-all-mcp = "pqc_all_mcp.server:main"
 pqc-remote-mcp = "pqc_remote_mcp.server:main"
 pqc-setup = "pqc_setup.cli:main"
 pqc-scan = "pqc_posture_mcp.scan_cli:main"
+pqc-review-segmentation = "pqc_posture_mcp.segmentation_cli:main"
 
 [tool.hatch.build.targets.wheel]
 packages = [
@@ -138,10 +139,13 @@ files = [
   "src/pqc_posture_mcp/fw_verify.py",
   "src/pqc_posture_mcp/integrity.py",
   "src/pqc_posture_mcp/migration_planner.py",
+  "src/pqc_posture_mcp/netpol.py",
   "src/pqc_posture_mcp/remediate.py",
   "src/pqc_posture_mcp/sbom_bridge.py",
   "src/pqc_posture_mcp/scan_cli.py",
   "src/pqc_posture_mcp/scheduler.py",
+  "src/pqc_posture_mcp/segmentation.py",
+  "src/pqc_posture_mcp/segmentation_cli.py",
   "src/pqc_posture_mcp/ssh_probe.py",
   "src/pqc_posture_mcp/standards.py",
   "src/pqc_posture_mcp/tls_versions.py",

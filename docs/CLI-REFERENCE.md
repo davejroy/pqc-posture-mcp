@@ -6,11 +6,12 @@ Complete command-line manual for **Tyrvant Technologies `pqc-posture-mcp`**. Eve
 
 ## 1. Installed Command-Line Binaries
 
-Installing `pqc-posture-mcp` (via `uv tool install pqc-posture-mcp` or `pip install pqc-posture-mcp`) provides **6 console scripts**:
+Installing `pqc-posture-mcp` (via `uv tool install pqc-posture-mcp` or `pip install pqc-posture-mcp`) provides **7 console scripts**:
 
 | Command | Mode | Purpose |
 |---|---|---|
 | `pqc-scan` | Zero-LLM CLI | Local & CI/CD multi-format CNSA 2.0 cryptographic auditor, scorecard, SARIF/CBOM/OSCAL/HTML/Markdown/SVG exporter, and PR regression gate. |
+| `pqc-review-segmentation` | Zero-LLM CLI | Offline review of a post-quantum micro-segmentation design. Flags and design format: [`SEGMENTATION-REVIEW.md`](SEGMENTATION-REVIEW.md). |
 | `pqc-setup` | Setup & Diagnostics CLI | One-command MCP client installer (`install`, `uninstall`, `status`, `doctor`) for Claude, Codex, Gemini, Cursor, and FIPS 140-3 hosts. |
 | `pqc-all-mcp` | MCP Server (19 core / 23 compat tools) | Combined single-process MCP server (15 unified `pqc_<verb>_<noun>` posture/auditor/math tools + 4 `pqc_skills_*` tools). Default recommended server. |
 | `pqc-posture-mcp` | MCP Server (15 tools) | Unified 15-tool `pqc_<verb>_<noun>` server for live probes, multi-format auditor, CNSA 2.0 scorecard, SBOM bridge, remediation diffs, CBOM store, CMVP, KMS, and 7 math solvers. |
