@@ -71,11 +71,13 @@ def _proposal(num: int, last: bool, transforms: list[tuple[int, int, int | None]
 
 def build_sa(addke: int | None, groups: tuple[int, ...] = OFFER_GROUPS) -> bytes:
     """Two proposals: AES-GCM-256 (AEAD) and AES-CBC-256 with HMAC-SHA2. Same KE and ADDKE in both."""
-    ke = [(T_KE, g, None) for g in groups]
-    add = [(T_ADDKE1, addke, None)] if addke else []
-    prf = [(T_PRF, PRF_SHA2_384, None), (T_PRF, PRF_SHA2_256, None), (T_PRF, PRF_SHA2_512, None)]
-    p1 = [(T_ENCR, ENCR_AES_GCM_16, 256)] + prf + ke + add
-    p2 = ([(T_ENCR, ENCR_AES_CBC, 256)] + prf
+    ke: list[tuple[int, int, int | None]] = [(T_KE, g, None) for g in groups]
+    add: list[tuple[int, int, int | None]] = [(T_ADDKE1, addke, None)] if addke else []
+    prf: list[tuple[int, int, int | None]] = [
+        (T_PRF, PRF_SHA2_384, None), (T_PRF, PRF_SHA2_256, None), (T_PRF, PRF_SHA2_512, None),
+    ]
+    p1: list[tuple[int, int, int | None]] = [(T_ENCR, ENCR_AES_GCM_16, 256)] + prf + ke + add
+    p2: list[tuple[int, int, int | None]] = ([(T_ENCR, ENCR_AES_CBC, 256)] + prf
           + [(T_INTEG, AUTH_SHA2_384_192, None), (T_INTEG, AUTH_SHA2_256_128, None), (T_INTEG, AUTH_SHA2_512_256, None)]
           + ke + add)
     return _proposal(1, False, p1) + _proposal(2, True, p2)
@@ -281,7 +283,8 @@ def _one_round(sock, dest, natt, addke: int | None, timeout: float, budget: list
                 group, tried_group = g, True
                 pref[0] = g
                 continue
-            return "refused", rep, f"wants group {g} ({GROUPS.get(g, 'unknown')}), which the probe does not offer"
+            group_name = GROUPS.get(g, "unknown") if g is not None else "unknown"
+            return "refused", rep, f"wants group {g} ({group_name}), which the probe does not offer"
         if N_NO_PROPOSAL_CHOSEN in codes:
             return "refused", rep, "NO_PROPOSAL_CHOSEN"
         if rep.chosen:

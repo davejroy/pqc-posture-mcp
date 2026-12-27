@@ -94,6 +94,21 @@ class HandshakeEvidence:
     downgrade_notes: list[str] = field(default_factory=list)
 
 
+def _certificate_chain_item_der(item: object) -> bytes | None:
+    """Return DER bytes from an SSL certificate-chain item when its API is available."""
+    if isinstance(item, bytes):
+        return item
+    public_bytes = getattr(item, "public_bytes", None)
+    if not callable(public_bytes):
+        return None
+    try:
+        import _ssl
+        encoded = public_bytes(_ssl.ENCODING_DER)
+    except (AttributeError, OSError, TypeError, ValueError):
+        return None
+    return encoded if isinstance(encoded, bytes) else None
+
+
 def parse_certificate_der(der: bytes) -> dict[str, Any]:
     """Extract signature algorithm, key type/size and identity from one cert."""
     info: dict[str, Any] = {
@@ -253,16 +268,9 @@ def handshake_ssl(host: str, port: int, group: str, *, sni: str | None,
         if callable(getter):
             chain = getter() or []
             for item in chain:
-                if isinstance(item, bytes):
-                    ders.append(item)
-                else:
-                    raw = getattr(item, "public_bytes", None)
-                    if callable(raw):
-                        try:
-                            import ssl as _ssl
-                            ders.append(raw(_ssl.Encoding.DER))
-                        except Exception:
-                            pass
+                der = _certificate_chain_item_der(item)
+                if der is not None:
+                    ders.append(der)
         if not ders:
             one = ssock.getpeercert(binary_form=True)
             if one:
@@ -579,7 +587,9 @@ def _sclient_status_text(text: str) -> str:
 
 
 def _sclient_group_ok(group: str | None) -> bool:
-    return bool(group) and group.strip().lower() not in _SCLIENT_NULL_GROUPS
+    if group is None:
+        return False
+    return group.strip().lower() not in _SCLIENT_NULL_GROUPS
 
 
 def _sclient_handshake_completed(text: str, returncode: int) -> bool:

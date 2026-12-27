@@ -316,7 +316,7 @@ def _hrr_probe(host: str, port: int, group: str, *, sni: str | None,
     if ok and selected == code:
         return True, detail, suite_name
     if ok:
-        other = GROUP_NAMES.get(selected, hex(selected) if selected is not None else "none")
+        other = GROUP_NAMES.get(selected, hex(selected)) if selected is not None else "none"
         return False, f"server picked {other}", suite_name
     return False, detail, suite_name
 
@@ -486,9 +486,9 @@ def _cert_hostnames_without_sni(host: str, port: int, timeout: float) -> list[tu
     ctx.verify_mode = ssl.CERT_NONE  # NOSONAR - intentional unverified TLS probe to extract SAN/CN
     der: bytes | None = None
     try:
-        with socket.create_connection((host, port), timeout=min(timeout, 2.0)) as raw:
-            raw.settimeout(min(timeout, 2.0))
-            with ctx.wrap_socket(raw, server_hostname=None) as tls:
+        with socket.create_connection((host, port), timeout=min(timeout, 2.0)) as connection:
+            connection.settimeout(min(timeout, 2.0))
+            with ctx.wrap_socket(connection, server_hostname=None) as tls:
                 der = tls.getpeercert(binary_form=True)
     except (OSError, ssl.SSLError):
         return []
@@ -510,8 +510,8 @@ def _cert_hostnames_without_sni(host: str, port: int, timeout: float) -> list[tu
     for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
         raw_names.append((str(attr.value), "cert-cn"))
     out: list[tuple[str, str]] = []
-    for raw, src in raw_names:
-        cleaned = _clean_sni_candidate(raw)
+    for candidate, src in raw_names:
+        cleaned = _clean_sni_candidate(candidate)
         if cleaned and not any(c == cleaned for c, _ in out):
             out.append((cleaned, src))
     return out

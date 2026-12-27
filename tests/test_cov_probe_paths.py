@@ -479,6 +479,16 @@ def test_probe_group_falls_back_to_hrr_when_handshake_fails(monkeypatch, classic
     assert res.cipher_suite == "TLS_AES_128_GCM_SHA256"
 
 
+def test_probe_group_does_not_raise_when_hrr_group_is_missing(monkeypatch, classical_only_host):
+    monkeypatch.setattr(tls_probe, "complete_handshake",
+                        lambda *a, **k: HandshakeEvidence(False, "secp384r1", "python-ssl", "failed"))
+    _use_socket(monkeypatch, tls_probe, FakeSock(_record(22, b"reply")))
+    monkeypatch.setattr(tls_probe, "parse_server_response",
+                        lambda *_a: (True, "hello_retry_request", None, 0x1302))
+    result = tls_probe.probe_group("127.0.0.1", 443, "secp384r1", sni=None, starttls=None, timeout=1.0)
+    assert result.accepted is False and result.detail == "server picked none"
+
+
 @pytest.mark.parametrize("exc,detail,verification", [
     (socket.timeout(), "timeout", "timeout"),
     (ValueError("odd"), "probe error: ValueError", "rejected"),

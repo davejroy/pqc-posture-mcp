@@ -185,6 +185,15 @@ def test_tls_handshake_certs_and_helpers():
     assert tls_handshake.group_names_equivalent("P-384", "secp384r1") is True
     assert tls_handshake.is_classical_group("P-256") is True
     assert tls_handshake.is_classical_group("MLKEM1024") is False
+    import _ssl
+    class SslCertificate:
+        def public_bytes(self, encoding):
+            assert encoding == _ssl.ENCODING_DER
+            return b"certificate-der"
+
+    assert tls_handshake._certificate_chain_item_der(b"already-der") == b"already-der"
+    assert tls_handshake._certificate_chain_item_der(SslCertificate()) == b"certificate-der"
+    assert tls_handshake._certificate_chain_item_der(object()) is None
 
     # parse_certificate_der across RSA, EC, Ed25519, Ed448, and invalid DER
     der_rsa, pem_rsa = _make_cert_der("rsa2048")
