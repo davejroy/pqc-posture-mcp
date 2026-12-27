@@ -45,6 +45,7 @@ MAX_SEGMENTS, MAX_WORKLOADS, MAX_PEPS, MAX_FLOWS, MAX_ANCHORS, MAX_EXCEPTIONS = 
 MAX_POLICY_PAIRS = 40_000
 MAX_EXPANDED_FLOWS = 50_000  # workload pairs after whole-segment flows are expanded
 MAX_TARGETS_SHOWN = 25
+MAX_LISTED = 200  # open questions and chokepoints in one result; the rest is counted
 MAX_PORT_RANGES = 100  # per flow or firewall rule
 MAX_FIREWALL_WORK = 20_000_000  # squared address, protocol and port combinations, summed over the rules
 WIDE_PORTS, ANY_PORTS = 100, 32_768  # more ports than this is a wide range; more than this is as good as any port
@@ -1098,7 +1099,7 @@ class _Review:
         except zt_graph.TopologyError:
             return None
         seen: dict[tuple[str, str], None] = dict.fromkeys((e["src"], e["dst"]) for e in cut["optimal_pep_placements"])
-        return [{"src": a, "dst": b} for a, b in seen][:MAX_TARGETS_SHOWN]
+        return [{"src": a, "dst": b} for a, b in seen]
 
     # -- flows
     def flows(self) -> None:
@@ -1727,6 +1728,7 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
     findings = _group(r.hits)
     verdict, meaning = _verdict(findings)
     cuts = r.chokepoints()
+    asked = [{"target": h.target, "rule": h.rule, "question": h.note} for h in r.hits if h.status == UNKNOWN]
     graded = [f for f in d.flows.values() if f.grade != UNKNOWN]
     ok = [f for f in graded if r._judge(f, f.grade, False) is None]
     inner = [s for s in d.segments.values() if s.tier != "untrusted"]
@@ -1745,9 +1747,10 @@ def review_design(raw: dict[str, Any], *, profile: str | None = None, horizon_ye
         },
         "counts": {s: sum(f["count"] for f in findings if f["status"] == s) for s in STATUS_RANK},
         "findings": findings,
-        "questions": [{"target": h.target, "rule": h.rule, "question": h.note} for h in r.hits if h.status == UNKNOWN][:200],
+        "questions": asked[:MAX_LISTED], "questions_not_shown": max(0, len(asked) - MAX_LISTED),
         "order_of_work": _order(findings),
-        "reach": reach, "chokepoints": cuts or [], "chokepoints_worked_out": cuts is not None,
+        "reach": reach, "chokepoints": (cuts or [])[:MAX_LISTED],
+        "chokepoints_not_shown": max(0, len(cuts or []) - MAX_LISTED), "chokepoints_worked_out": cuts is not None,
         "policy_check": {"kubernetes": k8s, "firewall": fw},
         "sources": [{"id": f["id"], "source": f["source"], "checked": f["checked"], "status": f["status"]}
                     for f in standards.FACTS if f["id"] in cited],
@@ -1794,13 +1797,22 @@ def to_markdown(res: dict[str, Any]) -> str:
     if res["questions"]:
         lines += ["", "## Questions the design leaves open", ""]
         lines += [f"- `{q['target']}` ({q['rule']}): {q['question']}" for q in res["questions"]]
+        if res["questions_not_shown"]:
+            lines.append(f"- and {res['questions_not_shown']} more")
     if res["order_of_work"]:
         lines += ["", "## Order of work", ""]
         lines += [f"{i}. {s['step']}: {', '.join(s['rules'])}" for i, s in enumerate(res["order_of_work"], 1)]
     if res["chokepoints"]:
+        rest = res["chokepoints_not_shown"]
         lines += ["", "## Fewest flows to control first", "",
+                  f"It takes all {len(res['chokepoints']) + rest} flows to cut every listed path from untrusted and user segments to "
+                  f"protected ones. The first {len(res['chokepoints'])} are shown, and they are not enough on their own." if rest else
                   "Controlling these flows cuts every listed path from untrusted and user segments to protected ones.", ""]
         lines += [f"- `{c['src']}` to `{c['dst']}`" for c in res["chokepoints"]]
+        if rest:
+            lines.append(f"- and {rest} more")
+    elif not res["chokepoints_worked_out"]:
+        lines += ["", "## Fewest flows to control first", "", "Not worked out: the design has too many workload pairs."]
     lines += ["", "## Limits", ""] + [f"- {x}" for x in res["limits"]]
     lines += ["", "## Sources", ""] + [f"- {s['id']}: {s['source']} (checked {s['checked']})" for s in res["sources"]]
     return "\n".join(lines) + "\n"

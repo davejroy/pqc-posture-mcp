@@ -218,6 +218,30 @@ def test_reach_and_chokepoints() -> None:
     assert len(res["chokepoints"]) == 1
 
 
+@pytest.mark.parametrize(("users", "rest"), [(26, 0), (seg.MAX_LISTED + 5, 5)])
+def test_chokepoints_are_complete_or_say_they_are_not(users: int, rest: int) -> None:
+    d = good()
+    d["segments"].append({"id": "desks", "tier": "user", "ingress_default": "deny", "egress_default": "deny", "intra_segment": "deny"})
+    d["enforcement"][0]["segments"].append("desks")
+    for i in range(users):
+        d["workloads"].append({"id": f"u{i}", "segment": "desks"})
+        d["flows"].append({**d["flows"][0], "id": f"f{i}", "src": f"u{i}", "dst": "data"})
+    res = review(d)
+    assert len({c["src"] for c in res["chokepoints"]}) == users - rest and res["chokepoints_not_shown"] == rest
+    text = seg.to_markdown(res)
+    assert ("Controlling these flows cuts every listed path" in text) is (rest == 0)
+    assert (f"It takes all {users} flows" in text and "- and 5 more" in text) is (rest > 0)
+    assert res["questions_not_shown"] == max(0, res["counts"]["unknown"] - seg.MAX_LISTED)
+
+
+def test_open_questions_past_the_limit_are_counted() -> None:
+    d = good()
+    d["flows"] = [{"id": f"f{i}", "src": "app", "dst": "data", "port": i + 1} for i in range(100)]
+    res = review(d)
+    assert len(res["questions"]) == seg.MAX_LISTED and res["questions_not_shown"] > 0
+    assert f"- and {res['questions_not_shown']} more" in seg.to_markdown(res)
+
+
 # ---------------------------------------------------------------- exceptions
 def _exception(**kw: Any) -> dict[str, Any]:
     d = with_("flows.0.fallback", "classical")
@@ -883,6 +907,7 @@ def test_large_flat_design_finishes_quickly() -> None:
     start = time.perf_counter()
     res = review(d)
     assert time.perf_counter() - start < 30 and res["chokepoints_worked_out"] is False
+    assert "Not worked out" in seg.to_markdown(res)
     rule = {**_ALLOW, "proto": "any", "port": ",".join(str(i * 2 + 1) for i in range(100))}
     with pytest.raises(seg.DesignError, match="too many protocols and ports"):
         review(_firewall([rule] * 200))
