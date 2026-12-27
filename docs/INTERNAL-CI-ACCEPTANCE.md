@@ -14,7 +14,7 @@ For Windows FIPS posture, only a registry DWORD of 0 or 1 supplies a known polic
 
 Check the exact source commit, workflow, run and attempt for each receipt. The eight dependencies of release-readiness include the test matrix as one job. Its result alone cannot identify which matrix cells ran. Reconcile nine outcome logs and three coverage uploads separately. Treat missing or cancelled runs as unresolved. Never substitute a pull request head for a merge commit.
 
-Review Trivy, Semgrep, zizmor and Gitleaks in the OSS workflow, ClusterFuzzLite in the fuzz workflow and cnsa2-audit in dogfood. SARIF upload actions do not execute CodeQL analysis. No dedicated CodeQL analysis workflow is defined here. Confirm any default setup separately. A missing fuzz SARIF file gives no evidence of delivery. A dogfood score of 60 meets its numerical floor only. Review findings independently of that score. Unknown gate names, invalid score cutoffs and detected secrets fail enabled CLI gates.
+Review Trivy, Semgrep, zizmor and Gitleaks in the OSS workflow, ClusterFuzzLite in the fuzz workflow and cnsa2-audit in dogfood. Require both CodeQL jobs in oss-security-scan (Python and Actions, security-extended). Check processed analyses against the candidate SHA and review alerts separately. Successful analysis alone does not establish zero findings. A missing fuzz SARIF file gives no evidence of delivery. A dogfood score of 60 meets its numerical floor only. Review findings independently of that score. Unknown gate names, invalid score cutoffs and detected secrets fail enabled CLI gates.
 
 ## Required internal gates
 

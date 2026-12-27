@@ -584,6 +584,22 @@ def test_default_cert_names_become_sni_candidates(monkeypatch, der, expect):
     assert tls_probe._cert_hostnames_without_sni("192.0.2.10", 443, 1.0) == expect
 
 
+@pytest.mark.parametrize("duplicate", [True, False])
+def test_invalid_extensions_do_not_supply_fallback_sni(monkeypatch, duplicate):
+    from cryptography import x509
+
+    class BadCert:
+        @property
+        def extensions(self):
+            if duplicate:
+                raise x509.DuplicateExtension("duplicate", x509.ExtensionOID.SUBJECT_ALTERNATIVE_NAME)
+            raise ValueError("invalid extension")
+
+    _serve_cert(monkeypatch, b"mock")
+    monkeypatch.setattr(x509, "load_der_x509_certificate", lambda _: BadCert())
+    assert tls_probe._cert_hostnames_without_sni("192.0.2.10", 443, 1.0) == []
+
+
 def test_sni_candidates_are_deduplicated_across_sources(monkeypatch):
     monkeypatch.setattr(tls_probe, "_ptr_hostnames", lambda h, t: [("www.example.com", "reverse-dns")])
     monkeypatch.setattr(tls_probe, "_cert_hostnames_without_sni",

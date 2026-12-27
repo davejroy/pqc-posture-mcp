@@ -90,10 +90,21 @@ def test_delivery_and_scan_steps_do_not_ignore_errors():
     assert upload["with"]["fail_ci_if_error"] is True
     assert not upload.get("continue-on-error")
     oss = yaml.safe_load((workflows / "oss-security-scan.yml").read_text(encoding="utf-8"))
-    assert set(oss["jobs"]) == {"trivy", "semgrep", "zizmor", "gitleaks"}
+    assert set(oss["jobs"]) == {"trivy", "semgrep", "zizmor", "gitleaks", "codeql"}
     for job in oss["jobs"].values():
         assert not job.get("continue-on-error")
         assert all(not step.get("continue-on-error") for step in job["steps"])
+        if job is oss["jobs"]["codeql"]:
+            assert set(job["strategy"]["matrix"]["language"]) == {"python", "actions"}
+            checkout, init, analyze = job["steps"]
+            assert checkout["with"]["persist-credentials"] is False
+            assert init["uses"].startswith("github/codeql-action/init@")
+            assert init["with"]["languages"] == "${{ matrix.language }}"
+            assert init["with"]["queries"] == "security-extended"
+            assert analyze["uses"].startswith("github/codeql-action/analyze@")
+            assert analyze["with"]["wait-for-processing"] is True
+            assert all("if" not in s for s in job["steps"])
+            continue
         sarif, = [s for s in job["steps"] if "/upload-sarif@" in s.get("uses", "")]
         assert "success() ||" in sarif["if"]
     action = yaml.safe_load((root / "action.yml").read_text(encoding="utf-8"))

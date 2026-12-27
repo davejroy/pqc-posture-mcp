@@ -502,13 +502,18 @@ def _cert_hostnames_without_sni(host: str, port: int, timeout: float) -> list[tu
         return []
     raw_names: list[tuple[str, str]] = []
     try:
-        san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
-        for dns in san.get_values_for_type(x509.DNSName):
-            raw_names.append((dns, "cert-san"))
-    except x509.ExtensionNotFound:
-        pass
-    for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
-        raw_names.append((str(attr.value), "cert-cn"))
+        try:
+            san = cert.extensions.get_extension_for_class(x509.SubjectAlternativeName).value
+        except x509.ExtensionNotFound:
+            pass
+        else:
+            for dns in san.get_values_for_type(x509.DNSName):
+                raw_names.append((dns, "cert-san"))
+        for attr in cert.subject.get_attributes_for_oid(NameOID.COMMON_NAME):
+            raw_names.append((str(attr.value), "cert-cn"))
+    except (ValueError, x509.DuplicateExtension, x509.UnsupportedGeneralNameType):
+        # X.509 decodes extensions lazily. Discard all hints from a malformed peer.
+        return []
     out: list[tuple[str, str]] = []
     for candidate, src in raw_names:
         cleaned = _clean_sni_candidate(candidate)
