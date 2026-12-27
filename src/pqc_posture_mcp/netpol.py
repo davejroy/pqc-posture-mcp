@@ -462,6 +462,20 @@ def _way(pol: Policy, direction: str) -> list[tuple[dict[str, Any], list[dict[st
             for rule in (pol.egress if direction == "Egress" else pol.ingress)]
 
 
+def _check(pol: Policy) -> None:
+    """Refuse what a cluster would refuse, also in a policy or rule that no declared pod meets."""
+    nobody = Pod(namespace="", labels={}, namespace_labels={})
+    selector_matches(pol.pod_selector, {}, f"policy {pol.index} podSelector")
+    for direction in ("Ingress", "Egress"):
+        for rule, peers in _way(pol, direction):
+            rule_ports(rule, pol, None)
+            for peer in peers:
+                if peer.get("ipBlock") is not None:
+                    _block(peer, f"policy {pol.index} peer")
+                else:
+                    _peer_matches(peer, pol, nobody)
+
+
 @dataclass
 class _Rule:
     policy: Policy
@@ -502,16 +516,21 @@ class Evaluator:
         if sum(_size(p.pod_selector) for p in policies) * n > MAX_WORK or sum(
                 _size(r) for p in policies for r in (*p.ingress, *p.egress)) * n > MAX_WORK:
             raise NetworkPolicyError(_TOO_MUCH)
+        for p in policies:
+            _check(p)
         rules = {(p.index, d): [_Rule(p, r, peers, 1 + _size(r.get("ports"))) for r, peers in _way(p, d)]
                  for p in policies for d in p.types}
         self._outside: dict[tuple[int, str, tuple[Net, ...] | None, bool], tuple[PortSpace, PortSpace, Names]] = {}
         # For each pod and direction, the policies that select it: (surely or perhaps, its rules).
         self._chosen: dict[tuple[int, str], list[tuple[bool, list[_Rule]]]] = {}
+        self.selecting: set[int] = set()  # the policies that select a pod, or may
         work = 0
         for pod in pods:
             for d in ("Ingress", "Egress"):
-                found = [(says is True, rules[(p.index, d)]) for p in policies if (says := selects(p, pod, d)) is not False]
+                picks = [(p.index, says) for p in policies if (says := selects(p, pod, d)) is not False]
+                found = [(says is True, rules[(i, d)]) for i, says in picks]
                 self._chosen[(id(pod), d)] = found
+                self.selecting.update(i for i, _ in picks)
                 work += n * sum(r.weight for _, group in found for r in group)
                 if work > MAX_WORK:
                     raise NetworkPolicyError(_TOO_MUCH)

@@ -1297,6 +1297,9 @@ class _Review:
         if len(pods) ** 2 > MAX_POLICY_PAIRS:
             raise DesignError("too many Kubernetes workloads to compare in one review; split the design by namespace")
         ev = netpol.Evaluator(pols, list(pods.values()), len(self.d.workloads) - len(pods))
+        read = len(pols)
+        if pods and not unplaced:  # a policy for other pods says nothing about this design
+            pols = [p for p in pols if p.index in ev.selecting]
         self._addresses_agree()
         self._openings(pols, pods, unplaced)
         vague: set[str] = set()  # pods with an open question that can change what the policies mean for them
@@ -1366,7 +1369,7 @@ class _Review:
                     else:
                         self.need(None, "POL-07", fid, "Only an ipBlock allows this, and not every network plugin applies one to pods. Use a selector.")
         self._outside_the_cluster(ev, pods)
-        return {"policies": len(pols), "skipped": skipped, "pairs_compared": pairs}
+        return {"policies": read, "skipped": skipped, "select_no_declared_workload": read - len(pols), "pairs_compared": pairs}
 
     def _flows_of(self, wid: str, direction: str) -> list[tuple[str, netpol.PortSpace]]:
         """(far end, ports) of the listed flows of one workload in one direction."""
@@ -1402,7 +1405,6 @@ class _Review:
                 chosen[key].update(dict.fromkeys(unplaced))  # None: an open question decides whether it is selected
             left = []
             block = numbers.setdefault(x.blocks, len(numbers))
-            excused = False  # some answer leaves every selected workload with a flow that needs this
             for w, says in chosen[key].items():
                 want = (w, x.direction, x.kind, block)  # the kind too: "everyone" and "pods" both have no blocks
                 if want not in needed:
@@ -1411,11 +1413,9 @@ class _Review:
                 ports, names = netpol.rule_ports(x.rule, x.policy, pods.get(w) if x.direction == "Ingress" else None)
                 if names and says:
                     self.need(None, "POL-07", w if x.direction == "Ingress" else f"policy-{x.policy.index}", _PORTS)
-                if not netpol.subtract(ports, needed[want]):
-                    excused = True
-                elif says:
+                if says and netpol.subtract(ports, needed[want]):
                     left.append(w)
-            if excused and not left:
+            if not left:  # needed by a flow, or no declared workload is selected for certain
                 continue
             way = f"{x.direction.lower()} {'to' if x.direction == 'Egress' else 'from'}"
             if x.kind == "block":
@@ -1663,9 +1663,9 @@ class _Review:
         for rule in parsed:
             if rule.action == "allow" and rule.rule_id not in reported:
                 into = [y for b in rule.boxes for n in declared if (y := _clip(b, "dst", n)) is not None]
-                if unplaced:  # an end without an address may be anywhere the rule reaches
+                if unplaced:  # an end without an address or a segment range may be anywhere that is not declared
                     rest, ok = fw_verify._subtract_boxes(list(rule.boxes), seen, budget)
-                    rest, ok2 = fw_verify._subtract_boxes(rest, listed + maybe, budget)
+                    rest, ok2 = fw_verify._subtract_boxes(rest, listed + maybe + [_side("dst", n) for n in declared], budget)
                     exact = exact and ok and ok2
                     if rest and ok and ok2:
                         hidden.update(dict.fromkeys(unplaced))

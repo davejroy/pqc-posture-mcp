@@ -1449,3 +1449,37 @@ def test_an_exception_for_the_design_itself_works_with_aliases() -> None:
     d = with_("operations.rollback_plan", "no")
     d["exceptions"] = [{"id": "x", "rule": "OPS-02", "targets": ["design"], "owner": "team", "control": "manual steps", "expires": "2027-06-30"}]
     assert review(d)["verdict"] == review(d, alias_ids=True)["verdict"] == "no_open_findings"
+
+
+def test_a_policy_for_other_pods_changes_nothing() -> None:
+    clean = review(_k8s())
+    for ns, selector in (("elsewhere", {}), ("vault", {"matchLabels": {"app": "other"}})):
+        for rule in ({"ports": [{"port": 443}]}, {"from": [{"ipBlock": {"cidr": "203.0.113.0/24"}}]},
+                     {"from": [{"namespaceSelector": {"matchLabels": {"env": "prod"}}}]}):
+            d = _k8s()
+            d["network_policies"].append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"namespace": ns, "name": "x"},
+                                          "spec": {"podSelector": selector, "policyTypes": ["Ingress"], "ingress": [rule]}})
+            res = review(d)
+            assert res["findings"] == clean["findings"] and res["verdict"] == "no_open_findings"
+            assert res["policy_check"]["kubernetes"]["select_no_declared_workload"] == 1
+    d["workloads"][1]["k8s"].pop("labels")  # now it may select this one, so it is asked about
+    res = review(d)
+    assert "data" in hits(res, "POL-07", "unknown") and not hits(res, "POL-06")
+
+
+def test_internet_rule_does_not_ask_about_addresses_it_cannot_reach() -> None:
+    out = {**_ALLOW, "dst": "any", "port": 443}
+    d = _egress([_ALLOW, {**_DENY, "dst": "0.0.0.0/1"}, {**_DENY, "dst": "128.0.0.0/2"}, {**_DENY, "dst": "198.51.100.0/24"}, out, _DENY])
+    d["segments"].append({**d["segments"][0], "id": "rest", "cidrs": ["192.0.0.0/2"]})
+    del d["workloads"][2]["address"]
+    assert not any("meant for the internet" in n for _, n in hits(review(d), "POL-07", "unknown").values())
+
+
+@pytest.mark.parametrize("rule", [{"from": [{"namespaceSelector": {"matchLabel": {}}}]}, {"from": [{"ipBlock": {"cidr": "x"}}]}, {"ports": [{"port": 0}]},
+                                  {"from": [{"podSelector": {"matchExpressions": [{"key": "a", "operator": "Is"}]}}]}])
+def test_mistakes_are_refused_in_policies_for_other_pods_too(rule: dict) -> None:
+    d = _k8s()
+    d["network_policies"].append({"apiVersion": "networking.k8s.io/v1", "kind": "NetworkPolicy", "metadata": {"namespace": "elsewhere"},
+                                  "spec": {"podSelector": {}, "policyTypes": ["Ingress"], "ingress": [rule]}})
+    with pytest.raises(seg.DesignError, match="network_policies"):
+        review(d)
