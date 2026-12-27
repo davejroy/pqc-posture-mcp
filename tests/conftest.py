@@ -11,6 +11,7 @@ A pure-Python fake SSH server covers every SSH grade, so OpenSSH is optional.
 from __future__ import annotations
 
 import ipaddress
+import json
 import os
 import shutil
 import socket
@@ -300,6 +301,8 @@ def store(tmp_path):
 # Schema v1 records each collected node as not executed until a call-phase report arrives.
 
 _OUTCOMES: dict[str, dict[str, object]] = {}
+_DESELECTED_IDS: set[str] = set()
+_MODULE_SKIP_IDS: set[str] = set()
 
 
 def pytest_addoption(parser):
@@ -307,6 +310,14 @@ def pytest_addoption(parser):
                      help="write test execution outcomes as JSON for scripts/check_skips.py")
     parser.addoption("--outcome-job-id", default="local",
                      help="stable CI job identity included in the outcome log")
+    parser.addoption("--collection-manifest", default=None,
+                     help="write run-bound collection evidence JSON")
+    parser.addoption("--collection-run-id", default=None)
+    parser.addoption("--collection-run-attempt", default=None)
+    parser.addoption("--collection-workflow-ref", default=None)
+    parser.addoption("--collection-event-sha", default=None)
+    parser.addoption("--collection-head-sha", default=None)
+    parser.addoption("--collection-inventory-sha512", default=None)
 
 
 def _skip_reason(report) -> str:
@@ -332,19 +343,69 @@ def pytest_runtest_logreport(report):
         _OUTCOMES[report.nodeid] = {"ran": not skipped, "reason": _skip_reason(report) if skipped else ""}
 
 
+def pytest_deselected(items):
+    _DESELECTED_IDS.update(item.nodeid for item in items)
+
+
 def pytest_collectreport(report):
     # Module-level skips have no item reports, so retain the module ID as the audit unit.
     if report.skipped and report.nodeid and "::" not in report.nodeid:
+        _MODULE_SKIP_IDS.add(report.nodeid)
         _OUTCOMES.setdefault(report.nodeid, {"ran": False, "reason": _skip_reason(report)})
 
 
 def pytest_sessionfinish(session):
     path = session.config.getoption("--outcome-log")
     if path:
-        import json
         payload = {
             "schema_version": 1,
             "job_id": session.config.getoption("--outcome-job-id"),
             "outcomes": _OUTCOMES,
         }
         Path(path).write_text(json.dumps(payload, indent=0, sort_keys=True), encoding="utf-8")
+
+    manifest_path = session.config.getoption("--collection-manifest")
+    if manifest_path:
+        import re
+
+        options = {
+            "run_id": session.config.getoption("--collection-run-id"),
+            "run_attempt": session.config.getoption("--collection-run-attempt"),
+            "workflow_ref": session.config.getoption("--collection-workflow-ref"),
+            "event_sha": session.config.getoption("--collection-event-sha"),
+            "head_sha": session.config.getoption("--collection-head-sha"),
+            "inventory_sha512": session.config.getoption("--collection-inventory-sha512"),
+        }
+        missing = [key for key, value in options.items() if not value]
+        try:
+            if missing:
+                raise ValueError(f"missing collection metadata: {sorted(missing)}")
+            attempt = int(options["run_attempt"])
+            if attempt < 1:
+                raise ValueError("run_attempt must be positive")
+            for key in ("event_sha", "head_sha"):
+                if not re.fullmatch(r"[0-9a-f]{40}", options[key]):
+                    raise ValueError(f"{key} must be a lowercase 40-character commit SHA")
+            if not re.fullmatch(r"[0-9a-f]{128}", options["inventory_sha512"]):
+                raise ValueError("inventory_sha512 must be a lowercase 128-character digest")
+            collected = sorted(item.nodeid for item in session.items)
+            module_skips = sorted(_MODULE_SKIP_IDS)
+            outcome_ids = set(collected) | set(module_skips)
+            outcomes = {
+                nodeid: _OUTCOMES.get(nodeid, {"ran": False, "reason": "no call-phase execution"})
+                for nodeid in sorted(outcome_ids)
+            }
+            manifest = {
+                "schema_version": 1,
+                **options,
+                "run_attempt": attempt,
+                "job_id": session.config.getoption("--outcome-job-id"),
+                "collected_test_ids": collected,
+                "module_skip_ids": module_skips,
+                "deselected_test_ids": sorted(_DESELECTED_IDS),
+                "outcomes": outcomes,
+            }
+            Path(manifest_path).write_text(json.dumps(manifest, indent=0, sort_keys=True), encoding="utf-8")
+        except (OSError, TypeError, ValueError) as exc:
+            print(f"collection manifest error: {exc}", file=sys.stderr)
+            session.exitstatus = pytest.ExitCode.USAGE_ERROR
