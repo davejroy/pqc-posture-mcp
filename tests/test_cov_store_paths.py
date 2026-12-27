@@ -474,6 +474,7 @@ def test_tighten_dir_mode_refuses_symlink_and_reparse_point(tmp_path: Path, monk
 
 @posix_modes
 def test_tighten_dir_mode_chmods_own_writable_dir(tmp_path: Path):
+    assert stat.S_IMODE(tmp_path.stat().st_mode) & 0o077 == 0
     d = tmp_path / "open"
     d.mkdir()
     os.chmod(d, 0o777)  # noqa: S103 - world-writable on purpose: the guard under test must tighten it
@@ -485,12 +486,17 @@ def test_tighten_dir_mode_chmods_own_writable_dir(tmp_path: Path):
 
 
 @posix_modes
-def test_tighten_dir_mode_skips_mode_check_without_getuid(tmp_path: Path, monkeypatch):
+def test_store_refuses_unverifiable_posix_ownership(tmp_path: Path, monkeypatch):
+    assert stat.S_IMODE(tmp_path.stat().st_mode) & 0o077 == 0
     d = tmp_path / "open"
     d.mkdir()
     os.chmod(d, 0o777)  # noqa: S103 - world-writable on purpose for the guard under test
     monkeypatch.delattr(os, "getuid")
-    sm._tighten_dir_mode(str(d))
+    with pytest.raises(sm.StoreError, match="without getuid"):
+        sm.Store(d)
+    with pytest.raises(sm.StoreError, match="without getuid"):
+        sm._check_owned_regular(_fake_stat(stat.S_IFREG | 0o600), "store")
+    assert not list(d.iterdir())
     assert stat.S_IMODE(os.lstat(d).st_mode) == 0o777
 
 

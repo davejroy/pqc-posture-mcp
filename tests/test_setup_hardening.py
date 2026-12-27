@@ -60,6 +60,7 @@ def test_codex_header_lookalike_in_multiline_string_fails_closed(tmp_path):
 
 @pytest.mark.skipif(os.name == "nt", reason="symlinks need privileges on Windows")
 def test_atomic_write_follows_symlink_and_keeps_mode(tmp_path):
+    assert tmp_path.stat().st_mode & 0o077 == 0
     real = tmp_path / "dotfiles" / "claude.json"
     real.parent.mkdir()
     real.write_text("{}")

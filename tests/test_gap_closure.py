@@ -709,6 +709,7 @@ def test_tls_probe_auto_discovers_sni_and_completes_scan(test_cert, monkeypatch)
     assert res.tls13 is True
     assert "x25519" in (res.accepted_groups or res.advertised_groups)
     assert res.sni == "app.example.test" and res.sni_auto_discovered is True
+    assert res.host == "127.0.0.1" and res.peer_authentication == "not_performed"
     assert any("auto-discovered SNI 'app.example.test'" in n for n in res.notes)
 
 
@@ -721,7 +722,8 @@ def test_reports_include_tyrvant_attribution_feedback_and_cnsa_playbook():
     md = rep["markdown"]
     assert "info@tyrvant.com" in md
     assert "Provided to you from daveroythecyberguy at Tyrvant Technologies LLC" in md
-    assert "tyrvant.com" in md and "daveroythecyberguy.com" in md
+    assert "[tyrvant.com](https://tyrvant.com)" in md
+    assert "[daveroythecyberguy.com](https://daveroythecyberguy.com)" in md
     assert "CNSA 2.0 Concrete Remediation Playbook" in md
     assert "ssl_ecdh_curve MLKEM1024:SecP384r1MLKEM1024" in md
     assert "\u2014" not in md and "\u2013" not in md

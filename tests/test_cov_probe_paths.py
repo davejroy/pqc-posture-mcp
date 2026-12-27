@@ -132,7 +132,7 @@ ALERT_HANDSHAKE_FAILURE = b"\x02\x28"
 def test_legacy_hello_carries_sni_only_when_asked():
     with_sni = tls_versions.build_legacy_hello(0x0303, [0xC02F], "www.example.com")
     without = tls_versions.build_legacy_hello(0x0303, [0xC02F], None)
-    assert b"www.example.com" in with_sni
+    assert with_sni.count(b"www.example.com") == 1
     assert b"www.example.com" not in without
     # server_name entry: type 0 (host_name) + 2-byte length + name
     assert b"\x00\x00\x0fwww.example.com" in with_sni
@@ -708,6 +708,25 @@ def test_legacy_versions_lists_what_answers_and_stops_at_a_transport_error(monke
 
 
 # =========================================================================== ike_probe
+
+
+@pytest.mark.parametrize("group", [19, 20, 21, 31])
+def test_ike_init_uses_only_public_encoding(monkeypatch, group):
+    from cryptography.hazmat.primitives.asymmetric import ec, x25519
+    from cryptography.hazmat.primitives.serialization import Encoding, PublicFormat
+
+    # Expose only public_key(). An exchange or private export would fail this test.
+    if group == 31:
+        public = x25519.X25519PrivateKey.generate().public_key()
+        expected = public.public_bytes(Encoding.Raw, PublicFormat.Raw)
+        monkeypatch.setattr(x25519, "X25519PrivateKey", SimpleNamespace(generate=lambda: key))
+    else:
+        curve = {19: ec.SECP256R1, 20: ec.SECP384R1, 21: ec.SECP521R1}[group]()
+        public = ec.generate_private_key(curve).public_key()
+        expected = public.public_bytes(Encoding.X962, PublicFormat.UncompressedPoint)[1:]
+        monkeypatch.setattr(ec, "generate_private_key", lambda _: key)
+    key = SimpleNamespace(public_key=lambda: public)
+    assert ike_probe.ke_public(group) == expected
 
 
 def test_ke_public_sizes_and_unsupported_group():

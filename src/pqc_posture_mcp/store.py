@@ -574,6 +574,8 @@ def _nofollow_flags(*bits: int) -> int:
 def _check_owned_regular(st: os.stat_result, what: str) -> None:
     if not stat.S_ISREG(st.st_mode):
         raise StoreError(f"{what} must be a regular file")
+    if os.name == "posix" and not hasattr(os, "getuid"):
+        raise StoreError(f"cannot verify {what} ownership without getuid")
     if hasattr(os, "getuid") and st.st_uid != os.getuid():
         raise StoreError(f"{what} must be owned by the current user")
 
@@ -750,8 +752,10 @@ def _tighten_dir_mode(path: str) -> None:
     if not stat.S_ISDIR(st.st_mode):
         raise StoreError("store directory must be a directory")
     # POSIX group/world-write bits are meaningless on Windows (os.lstat always reports 0o777).
-    if os.name == "nt" or not hasattr(os, "getuid"):
+    if os.name == "nt":
         return
+    if not hasattr(os, "getuid"):
+        raise StoreError("cannot verify store directory ownership without getuid")
     mode = stat.S_IMODE(st.st_mode)
     if mode & 0o022:
         if st.st_uid == os.getuid():

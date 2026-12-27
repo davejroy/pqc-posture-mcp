@@ -19,11 +19,16 @@ from pqc_remote_mcp.server import create_server as create_remote
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def test_cli_reports_secret_metadata_only(tmp_path, capsys):
+@pytest.mark.parametrize("filename,template", [
+    ("config.js", 'const signing_key = "MARKER";'),
+    ("config.py", 'import hashlib; signing_key = "MARKER"; hashlib.md5(b"demo")'),
+    ("config.json", '{"password":"MARKER","tls_verify":false}'),
+])
+def test_cli_reports_secret_metadata_only(tmp_path, capsys, filename, template):
     source = tmp_path / "input"
     source.mkdir()
     marker = "abcd1234fedc9876" * 3
-    (source / "config.js").write_text(f'const signing_key = "{marker}";', encoding="utf-8")
+    (source / filename).write_text(template.replace("MARKER", marker), encoding="utf-8")
     argv = [str(source), "--format", "json", "--fail-on", "high"]
     for fmt in scan_cli._EMIT_FORMATS:
         argv.extend(["--emit", f"{fmt}={tmp_path / fmt}"])

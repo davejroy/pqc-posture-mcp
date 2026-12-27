@@ -111,7 +111,7 @@ def test_installers_pin_uv_bootstrap_and_https_only():
 def test_ghcr_push_step_passes_its_tag_as_an_action_input():
     """tags must sit under `with:`; under `env:` build-push-action pushes with no tag and the job fails."""
     push = next(s for s in _wf("release.yml")["jobs"]["docker"]["steps"] if s.get("id") == "push")
-    assert push["with"]["tags"].startswith("ghcr.io/")
+    assert push["with"]["tags"] == "ghcr.io/${{ github.repository }}:${{ github.ref_name }}"
     assert "tags" not in push.get("env", {})
 
 

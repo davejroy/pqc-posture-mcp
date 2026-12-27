@@ -408,6 +408,8 @@ def test_inspect_endpoint_falls_back_to_sclient(monkeypatch, ec_der):
     monkeypatch.setattr(certs, "fetch_chain_sclient", sclient)
     out = certs.inspect_endpoint("192.0.2.10", 8443, "svc.example", 30.0)
     assert out["fetch_method"] == "openssl-s_client" and out["count"] == 1
+    assert out["peer_authentication"] == "not_performed"
+    assert out["verification"] == certs.CLAIMED_BASIS
     assert (seen["addr"], seen["port"], seen["sni"]) == ("192.0.2.10", 8443, "svc.example")
     assert 0.3 <= seen["left"] <= 30.0
 

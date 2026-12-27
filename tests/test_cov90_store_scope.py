@@ -90,7 +90,7 @@ def test_scope_embedded_ipv4_and_canonical_address():
 
 def test_scope_load_and_resolve_target_errors():
     sc = scope.load_scope("192.0.2.0/24,api.example.com,${UNSET_VAR}")
-    assert "api.example.com" in sc.hostnames
+    assert sc.hostnames == frozenset({"localhost", "api.example.com"})
     with pytest.raises(scope.ScopeError):
         scope.load_scope("bad host with spaces!")
 
